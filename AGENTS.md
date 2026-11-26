@@ -1,0 +1,25 @@
+# Project Rules – UsbAmpControl (ESP32-S3 Hypex Fusion Controller)
+
+## Language & Communication
+- **No specific conversation language is required:** Always reply in the language used by the user in the current conversation (concise, direct, and technically precise).
+
+## Hardware & Architecture
+- **Target Hardware:** ESP32-S3 (`CONFIG_IDF_TARGET="esp32s3"`) with USB-OTG Host (`GPIO 19` D- / `GPIO 20` D+) connected to a **Hypex Fusion** series DSP amplifier (e.g., FA253).
+- **Power & GPIO Control (`main/power_control.c` / `main/power_control.h`):**
+  - Active-low 12V optocoupler trigger inputs (`GPIO_PULLUP_ENABLE` + hardware pin glitch filters + software debounce): `GPIO 4` (Preset 1), `GPIO 5` (Preset 2), `GPIO 6` (Preset 3).
+  - Amplifier mains power relay output: `GPIO 14` (active-high, early safe-low boot init, unified `AUTO` / `FORCE_ON` / `FORCE_OFF` state machine, 10 s power-off delay, and 10 s SMPS NTC power-off cooldown persisted in `RTC_NOINIT_ATTR` across warm resets).
+- **USB HID Protocol (`main/usb_driver.c` / `main/usb_driver.h`):**
+  - Hardware-verified 64-byte interrupt transfers against Hypex `DSP3-213` (`VID 0x345E` / `PID 0x03E8`, `OUT 0x01` commands, `IN 0x81` status responses): `0x05` settings writes copy `Bytes 0..43` (preserving display/dim config at `Bytes 35..36`, zeroing read-only/scratch indices `1, 5, 23, 26, 32..34` and telemetry tail `44..63`), controlling presets (`1`–`3`, preserving current volume across switches), volume (`-99.0` to `+18.0 dB` as little-endian `int16_t` centi-dB `dB × 100`), mute (`Byte 6` bit 7), input sources (`SCAN`, `XLR`, `RCA`, `SPDIF`, `AES`, `OPT`, `EXT`), per-preset EQ flags, and active DSP filter names (`0x03 0x08`, refreshed on preset switches).
+- **Networking, Blind Testing & Web UI (`main/wifi_manager.c`, `main/blind_test.c`, `main/web_server.c`):**
+  - Wi-Fi STA (`WIFI_PS_NONE` low-latency mode + exponential reconnect backoff), NVS erase-retry recovery, and mDNS responder (`http://amp.local`, `_http._tcp` port 80).
+  - Embedded single-page web UI (`main/index.html`, `main/index.css`, `main/index.js`, `main/favicon.ico` via `EMBED_TXTFILES` / `EMBED_FILES`), `/ws` `Origin`/`Host` validation, real-time WebSocket state sync marshaled via `httpd_queue_work`, and server-managed Blind A/B & ABX preset comparison modes with identity masking.
+- **FreeRTOS Task Layout:** USB Host library (`usb_host`) & class driver (`driver`) tasks run pinned to **Core 1**; `app_main` state dispatcher, `trigger_monitor`, `blind_test`, Wi-Fi/mDNS, and `esp_http_server` (`httpd`) tasks run pinned to **Core 0** (`CONFIG_FREERTOS_HZ=1000`).
+
+## Build & Verification (Windows / ESP-IDF)
+- Activate the local ESP-IDF environment (`C:\Espressif\tools\Microsoft.v5.4.4.PowerShell_profile.ps1`) and build directly in `C:\dev\UsbAmpControl` using `idf.py build` (see `.agents/skills/espidf-workflow/SKILL.md`). Keep intentional Kconfig settings synchronized in `sdkconfig.defaults`.
+- Ensure `main/secrets.h` exists (copied from `main/secrets.h.example` if missing) before building.
+- Always run `idf.py build` and verify zero build errors after modifying C code, CMake files, or embedded web assets (`index.html`, `index.css`, `index.js`).
+
+## Git & Security
+- Repository: `origin` → `Turbopsych/UsbAmpControl` (public GitHub repository, branch `main`).
+- **Never** commit `main/secrets.h`, real Wi-Fi SSIDs/passwords, local IP addresses, or generated directories (`build/`, `managed_components/`, `sdkconfig.old`).

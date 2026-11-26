@@ -1,0 +1,33 @@
+# UsbAmpControl – ESP32-S3 Production Defaults (ESP-IDF v5.4+)
+CONFIG_IDF_TARGET="esp32s3"
+
+# Flash & Partition Table (fits 2 MB+ flash; switch to TWO_OTA on >=4 MB boards for OTA)
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+
+# Size optimization & stack-smashing protection
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+CONFIG_COMPILER_STACK_CHECK_MODE_NORM=y
+
+# HTTP & WebSocket Server (Origin/Host CSWSH pre-handshake hook)
+CONFIG_HTTPD_WS_SUPPORT=y
+CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT=y
+
+# FreeRTOS 1 kHz tick & task stack sizing
+CONFIG_FREERTOS_HZ=1000
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
+
+# Task Watchdog recovery on hang
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_INIT=y
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=5
+
+# Socket headroom for HTTP static assets + WebSocket clients + mDNS
+CONFIG_LWIP_MAX_SOCKETS=16
+
+# Trim unused network stacks to save flash & RAM
+CONFIG_ETH_ENABLED=n
+CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=n
+CONFIG_MDNS_ENABLE_CONSOLE_CLI=n

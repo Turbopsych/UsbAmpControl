@@ -1,24 +1,27 @@
 idf_component_register(
   SRCS
     "main.c"
-    "usb_driver.h"
+    "power_control.c"
     "usb_driver.c"
-    "web_server.h"
+    "wifi_manager.c"
+    "blind_test.c"
     "web_server.c"
-    "secrets.h"
   INCLUDE_DIRS "."
   EMBED_TXTFILES
-    index.html
-    index.css
-    index.js
+    "index.html"
+    "index.css"
+    "index.js"
   EMBED_FILES
     "favicon.ico"
-  REQUIRES
-    driver
-    usb
-    json
+  PRIV_REQUIRES
+    esp_driver_gpio
     esp_event
     esp_http_server
+    esp_netif
+    esp_system
+    esp_timer
     esp_wifi
+    json
     nvs_flash
+    usb
 )

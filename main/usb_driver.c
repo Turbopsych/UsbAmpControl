@@ -1,456 +1,1056 @@
 #include "usb_driver.h"
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "usb/usb_host.h"
 
-// #define TEST_MODE
+#define CLIENT_NUM_EVENT_MSG 8
+#define COMMAND_QUEUE_LENGTH 16
 
-// Uncomment if volume should not be reset upon preset change.
-#define PRESET_CHANGE_RESET_VOLUME_DB -3.0f
+#define HYPEX_INTF_NUM 0U
+#define HYPEX_ALT_SETTING 0U
+#define HYPEX_EP_OUT_ADDR 0x01U
+#define HYPEX_EP_IN_ADDR 0x81U
 
-#define MAX_VOLUME 18
-#define MIN_VOLUME -99
+#define HYPEX_REPORT_ID_FILTER_NAME 0x03U
+#define HYPEX_REPORT_ID_STATE 0x05U
+#define HYPEX_CMD_GET_STATE_0 0x06U
+#define HYPEX_CMD_GET_STATE_1 0x02U
+#define HYPEX_CMD_GET_FILTER_0 0x03U
+#define HYPEX_CMD_GET_FILTER_1 0x08U
+/* Official HFD copies bytes [0..43] from IN 0x05 (preserving display/dim/system
+ * settings at bytes [35..36]), zeroes read-only/scratch indices
+ * [1, 5, 23, 26, 32, 33, 34], and zeroes live telemetry tail [44..63]. */
+#define HYPEX_SETTINGS_PAYLOAD_LEN 44U
 
-#define DEFAULT_MUTE_STATE 0  // 1 for MUTE
+#define CLIENT_IDLE_WAIT_MS 100U
+#define STATE_ACK_TIMEOUT_MS 40U
+#define INIT_REQ_RETRY_INTERVAL_MS 250U
+#define MAX_STATE_REQ_RETRIES 20U
+#define MAX_FILTER_REQ_RETRIES 5U
+#define MAX_EP_RECOVERY_RETRIES 5U
+#define MAX_CMD_SUBMIT_RETRIES 3U
 
-#define CLIENT_NUM_EVENT_MSG 5
-#define PACKET_SIZE 64
-
-#define COMMAND_QUEUE_LENGTH 10
-
-static const char *TAG = "CLASS-DRIVER";
-static SemaphoreHandle_t hypex_state_updated;
-
-// Transfer semaphore
-static StaticSemaphore_t usb_out_transfer_sem_buffer;
-static SemaphoreHandle_t usb_out_transfer_sem;
-static StaticSemaphore_t poll_callback_sem_buffer;
-static SemaphoreHandle_t poll_callback_pending;
-
-// Data new structure
-static SemaphoreHandle_t state_cache_mutex;
-static StaticSemaphore_t state_cache_mutex_buffer;
-static uint8_t state_cache[PACKET_SIZE] = {0x00};
-static SemaphoreHandle_t filter_name_mutex;
-static StaticSemaphore_t filter_name_mutex_buffer;
-static char filter_name[FILTER_NAME_MAX_LEN];
-
-#define ACTION_OPEN_DEV (1 << 0)
-#define ACTION_TRANSFER (1 << 1)
-#define ACTION_CLOSE_DEV (1 << 2)
-#define ACTION_POLL (1 << 3)
-#define ACTION_GET_STATE (1 << 4)
-#define ACTION_GET_FILTER_NAME (1 << 5)
+#define ACTION_OPEN_DEV (1U << 0)
+#define ACTION_TRANSFER (1U << 1)
+#define ACTION_CLOSE_DEV (1U << 2)
+#define ACTION_POLL (1U << 3)
+#define ACTION_GET_STATE (1U << 4)
+#define ACTION_GET_FILTER_NAME (1U << 5)
 
 typedef struct {
   uint32_t actions;
-  uint8_t dev_addr;
+  uint8_t pending_dev_addr;
+  uint8_t open_dev_addr;
   usb_host_client_handle_t client_hdl;
   usb_device_handle_t dev_hdl;
   usb_transfer_t *out_transfer;
   usb_transfer_t *in_transfer;
+  bool interface_claimed;
+  bool out_inflight;
+  bool in_inflight;
+  bool ep_out_halted;
+  bool ep_in_halted;
+  bool device_gone_seen;
+  bool awaiting_state_ack;
+  TickType_t state_ack_start_tick;
+  TickType_t last_init_req_tick;
+  bool init_req_sent_once;
+  uint8_t state_req_retries;
+  uint8_t filter_req_retries;
+  uint8_t ep_out_recovery_count;
+  uint8_t ep_in_recovery_count;
+  uint8_t cmd_submit_retries;
 } class_driver_t;
 
-static const char *TAG_DRIVER = "DRIVER";
-static volatile bool device_is_connected = false;
+static const char *TAG_HOST = "USB_HOST";
+static const char *TAG_CLASS = "USB_CLASS";
+static const char *TAG_DRIVER = "USB_DRIVER";
 
-static StaticQueue_t command_queue_buffer;
-uint8_t ucQueueStorageArea[COMMAND_QUEUE_LENGTH * sizeof(control_action_t)];
-QueueHandle_t command_queue;
+static usb_state_change_cb_t s_state_change_cb = NULL;
+static void *s_state_change_ctx = NULL;
 
-bool is_device_connected(void) { return device_is_connected; }
+static StaticSemaphore_t s_host_installed_sem_buf;
+static SemaphoreHandle_t s_host_installed_sem = NULL;
 
-static void cache_hypex_state_buffer(uint8_t *data) {
-  ESP_LOGI(TAG_DRIVER, "********** Received state data **********");
-  ESP_LOG_BUFFER_HEX(TAG_DRIVER, data, PACKET_SIZE);
-  bool state_changed = false;
-  if (xSemaphoreTake(state_cache_mutex, portMAX_DELAY) == pdTRUE) {
-    if (memcmp(data, state_cache, 64) != 0) {
-      state_changed = true;
-      memcpy(state_cache, data, 64);
-    }
-    xSemaphoreGive(state_cache_mutex);
+static StaticSemaphore_t s_state_mutex_buf;
+static SemaphoreHandle_t s_state_mutex = NULL;
+static uint8_t s_state_cache[HYPEX_PACKET_SIZE] = {0};
+static uint8_t s_shadow_settings[HYPEX_SETTINGS_PAYLOAD_LEN] = {0};
+static char s_filter_name[HYPEX_FILTER_NAME_MAX_LEN] = {0};
+
+static volatile bool s_dev_opened = false;
+static volatile bool s_device_connected = false;
+static volatile bool s_has_valid_state = false;
+static volatile usb_host_client_handle_t s_client_hdl = NULL;
+
+static StaticQueue_t s_command_queue_buf;
+static uint8_t
+    s_command_queue_storage[COMMAND_QUEUE_LENGTH * sizeof(control_action_t)];
+static QueueHandle_t s_command_queue = NULL;
+
+static TaskHandle_t s_host_task_hdl = NULL;
+static TaskHandle_t s_driver_task_hdl = NULL;
+
+static TickType_t ms_to_ticks_min1(uint32_t ms) {
+  if (ms == 0U) {
+    return 0;
   }
-  if (state_changed) {
-    xSemaphoreGive(hypex_state_updated);
-  }
+  TickType_t ticks = pdMS_TO_TICKS(ms);
+  return (ticks > 0) ? ticks : 1;
 }
 
-void read_hypex_state_buffer(uint8_t *data) {
-  // Set packages for the current settings are only first 32 bytes.
-  // FYI: DIM state of display is not in the first 32!
-  memset(data, 0x00, PACKET_SIZE);
-  if (xSemaphoreTake(state_cache_mutex, portMAX_DELAY) == pdTRUE) {
-    memcpy(data, state_cache, 32);
-    xSemaphoreGive(state_cache_mutex);
-  }
-  // The amp is responding the current source here but if we set it here the
-  // command is rejected.
-  data[1] = 0x00;
-  // Always 0x00 in request different in response ¯\_(ツ)_/¯
-  data[5] = 0x00;
-  data[23] = 0x00;
-  data[26] = 0x00;
-}
-
-void get_state(state_t *state) {
-  if (xSemaphoreTake(state_cache_mutex, portMAX_DELAY) == pdTRUE) {
-    state->preset = state_cache[2];
-    int16_t v = (state_cache[4] << 8) | state_cache[3];
-    state->volume_db = (float)v / 100.0f;
-    state->is_muted = (state_cache[6] & 0x80) ? true : false;
-    state->current_source = (input_source_t)(state_cache[50]);
-    state->preset_source[0] = (input_source_t)(state_cache[12] & 0x0F);
-    state->preset_source[1] = (input_source_t)(state_cache[13] & 0x0F);
-    state->preset_source[2] = (input_source_t)(state_cache[14] & 0x0F);
-    state->is_eq_on[0] = (state_cache[12] & 0x10) ? true : false;
-    state->is_eq_on[1] = (state_cache[13] & 0x10) ? true : false;
-    state->is_eq_on[2] = (state_cache[14] & 0x10) ? true : false;
-    xSemaphoreGive(state_cache_mutex);
+static void notify_state_updated(void) {
+  if (s_state_change_cb != NULL) {
+    s_state_change_cb(s_state_change_ctx);
   }
 }
 
-void get_filter_name(char *name) {
-  xSemaphoreTake(filter_name_mutex, portMAX_DELAY);
-  strcpy(name, filter_name);
-  xSemaphoreGive(filter_name_mutex);
-}
+/* ========================================================================== *
+ * 1. Hypex 64-Byte HID Protocol Codec & State Cache                          *
+ * ========================================================================== */
 
-static void cache_filter_name(const uint8_t *data) {
-  xSemaphoreTake(filter_name_mutex, portMAX_DELAY);
-  strncpy(filter_name, (const char *)&data[2], FILTER_NAME_MAX_LEN - 1);
-  filter_name[FILTER_NAME_MAX_LEN - 1] = '\0';
-  xSemaphoreGive(filter_name_mutex);
-}
-
-static void clear_caches(void) {
-  xSemaphoreTake(state_cache_mutex, portMAX_DELAY);
-  memset(state_cache, 0x00, PACKET_SIZE);
-  xSemaphoreGive(state_cache_mutex);
-  xSemaphoreTake(filter_name_mutex, portMAX_DELAY);
-  memset(filter_name, 0x00, PACKET_SIZE);
-  xSemaphoreGive(filter_name_mutex);
-}
-
-static void set_volume_in_packet(uint8_t *paket, int8_t db_value) {
-  int16_t volume_value = (int16_t)(db_value * 100.0f);
-  paket[3] = volume_value & 0xFF;
-  paket[4] = (volume_value >> 8) & 0xFF;
-}
-
-static void in_transfer_callback(usb_transfer_t *transfer) {
-  ESP_LOGI(TAG_DRIVER, "Received IN transfer callback");
-  if (transfer->status == USB_TRANSFER_STATUS_COMPLETED) {
-    if (transfer->actual_num_bytes > 0) {
-      if (transfer->data_buffer[0] == 0x05) {
-        ESP_LOGI(TAG_DRIVER, "Received state data.");
-        cache_hypex_state_buffer(transfer->data_buffer);
-      } else if (transfer->data_buffer[0] == 0x03) {
-        ESP_LOGI(TAG_DRIVER, "Received filter name data.");
-
-        cache_filter_name(transfer->data_buffer);
-      } else {
-        ESP_LOGI(TAG_DRIVER, "Unkown data package.");
-        ESP_LOG_BUFFER_HEX(TAG_DRIVER, transfer->data_buffer,
-                           transfer->actual_num_bytes);
-      }
-    }
-  } else {
-    ESP_LOGW(TAG_DRIVER, "Command error status: %d.", transfer->status);
-  }
-  xSemaphoreGive(poll_callback_pending);
-}
-
-static void out_transfer_callback(usb_transfer_t *transfer) {
-  ESP_LOGI(TAG_DRIVER, "Received OUT transfer callback");
-  if (transfer->status == USB_TRANSFER_STATUS_COMPLETED) {
-    ESP_LOGI(TAG_DRIVER,
-             "Ack for sending (%d bytes):", transfer->actual_num_bytes);
-  } else {
-    ESP_LOGW(TAG_DRIVER, "Command error status: %d.", transfer->status);
-  }
-  xSemaphoreGive(usb_out_transfer_sem);
-}
-
-static esp_err_t send_single_command(class_driver_t *driver_obj) {
-  ESP_LOGI(TAG_DRIVER, "Sending data:");
-  ESP_LOG_BUFFER_HEX(TAG_DRIVER, driver_obj->out_transfer->data_buffer,
-                     PACKET_SIZE);
-#ifdef TEST_MODE
-  cache_hypex_state_buffer(driver_obj->out_transfer->data_buffer);
-#endif  // TEST_MODE
-
-  if (!device_is_connected) {  // TODO remove as I now have the
-                               // class_driver_t *driver_obj?
-    ESP_LOGE(TAG_DRIVER, "Not connected.");
-    // TODO have own error class?
-    return ESP_ERR_NOT_FOUND;
-  }
-
-  esp_err_t err = usb_host_transfer_submit(driver_obj->out_transfer);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG_DRIVER, "Transfer failed.");
-    return err;
-  }
-
-  // TODO maybe don't sleep?
-  // Sleep until transfer completed
-  // if (xSemaphoreTake(usb_out_transfer_sem, portMAX_DELAY) != pdTRUE) {
-  //   ESP_LOGE(TAG_DRIVER, "*** Transfer timed out:");
-  //   ESP_LOG_BUFFER_HEX(TAG_DRIVER, hid_paket, paket_size);
-  //   ESP_LOGE(TAG_DRIVER, " *** Transfer timed out");
-
-  //   xSemaphoreGive(usb_out_transfer_sem);
-  //   return ESP_ERR_TIMEOUT;
-  // }
-  return ESP_OK;
-}
-
-void enqueue_command(control_action_t command) {
-  // Validation
-  switch (command.action) {
-    case ACTION_SET_PRESET:
-      if (command.value < 1 || command.value > 3) {
-        ESP_LOGE(TAG, "Invalid preset value %d. Must be between 1 and 3.",
-                 command.value);
-        return;
-      }
-      break;
-    case ACTION_SET_VOLUME:
-      if (command.value < MIN_VOLUME || command.value > MAX_VOLUME) {
-        ESP_LOGE(TAG, "Invalid volume value %d. Must be between %d and %d.",
-                 command.value, MIN_VOLUME, MAX_VOLUME);
-        return;
-      }
-      break;
-    case ACTION_SET_SOURCE_P1:
-    case ACTION_SET_SOURCE_P2:
-    case ACTION_SET_SOURCE_P3:
-      // SOURCE_SCAN   = 0,
-      // SOURCE_XLR    = 1,
-      // SOURCE_RCA    = 2,
-      // SOURCE_SPDIF  = 4,
-      // SOURCE_AES    = 5,
-      // SOURCE_OPT    = 6,
-      // SOURCTE_EXT   = 7
-      if (command.value < 0 || command.value > 7 || command.value == 3) {
-        ESP_LOGE(TAG, "Invalid source value %d.", command.value);
-        return;
-      }
-      break;
-    case ACTION_SET_MUTE:
-    case ACTION_SET_EQ_P1:
-    case ACTION_SET_EQ_P2:
-    case ACTION_SET_EQ_P3:
-      // No validation needed
-      break;
-  }
-
-  BaseType_t status = xQueueSend(command_queue, &command, portMAX_DELAY);
-  if (status != pdPASS) {
-    ESP_LOGE(TAG_DRIVER, "Failed to add command %d to the queue.",
-             command.action);
-  } else {
-    ESP_LOGI(TAG_DRIVER, "Added command %d to the queue.", command.action);
-  }
-}
-
-static void set_preset(class_driver_t *driver_obj, int8_t preset) {
-  read_hypex_state_buffer(driver_obj->out_transfer->data_buffer);
-
-  driver_obj->out_transfer->data_buffer[2] = preset;
-#ifdef PRESET_CHANGE_RESET_VOLUME_DB
-  set_volume_in_packet(driver_obj->out_transfer->data_buffer,
-                       PRESET_CHANGE_RESET_VOLUME_DB);
-#endif  // PRESET_CHANGE_RESET_VOLUME_DB
-  send_single_command(driver_obj);
-}
-
-static void set_volume(class_driver_t *driver_obj, float volume_db) {
-  read_hypex_state_buffer(driver_obj->out_transfer->data_buffer);
-
-  set_volume_in_packet(driver_obj->out_transfer->data_buffer, volume_db);
-  send_single_command(driver_obj);
-}
-
-static void set_mute(class_driver_t *driver_obj, bool mute) {
-  read_hypex_state_buffer(driver_obj->out_transfer->data_buffer);
-
-  // Mute bit is (Byte 6, Bit 7)
-  uint8_t mask = (1 << 7);
-  if (mute) {
-    driver_obj->out_transfer->data_buffer[6] |= mask;
-  } else {
-    driver_obj->out_transfer->data_buffer[6] &= ~mask;
-  }
-
-  send_single_command(driver_obj);
-}
-
-static void set_source(class_driver_t *driver_obj, preset_t preset,
-                       uint8_t preset_source) {
-  assert(preset >= 1 && preset <= 3);
-  read_hypex_state_buffer(driver_obj->out_transfer->data_buffer);
-  driver_obj->out_transfer->data_buffer[11 + (uint8_t)preset] =
-      (driver_obj->out_transfer->data_buffer[11 + (uint8_t)preset] & 0xF0) |
-      (uint8_t)(preset_source & 0x0F);
-
-  send_single_command(driver_obj);
-}
-
-static void set_eq(class_driver_t *driver_obj, preset_t preset, bool enable) {
-  assert(preset >= 1 && preset <= 3);
-  read_hypex_state_buffer(driver_obj->out_transfer->data_buffer);
-
-  uint8_t mask = (1 << 4);
-
-  if (enable) {
-    driver_obj->out_transfer->data_buffer[11 + (uint8_t)preset] |= mask;
-  } else {
-    driver_obj->out_transfer->data_buffer[11 + (uint8_t)preset] &= ~mask;
-  }
-
-  send_single_command(driver_obj);
-}
-
-static void action_execute_command(class_driver_t *driver_obj) {
-  control_action_t command;
-  BaseType_t status = xQueueReceive(command_queue, &command, portMAX_DELAY);
-  if (status != pdPASS) {
-    ESP_LOGE(TAG_DRIVER, "Failed to get command from queue");
+/**
+ * @brief Copy and sanitize a raw USB filter-name byte slice into valid UTF-8.
+ *
+ * Stops at the first NUL byte, allows printable ASCII (0x20..0x7E) and valid
+ * RFC 3629 multi-byte UTF-8 sequences, and replaces control or malformed bytes
+ * with '?' so outbound WebSocket JSON frames never violate RFC 6455 UTF-8 rules.
+ */
+static void sanitize_filter_name_utf8(const uint8_t *src, size_t max_src_bytes,
+                                      char *dst, size_t dst_size) {
+  if (dst == NULL || dst_size == 0U) {
     return;
   }
 
-  ESP_LOGI(TAG_DRIVER,
-           "************** Executing command from queue **************");
-  ESP_LOGI(TAG_DRIVER, "Command: %d with value: %d", command.action,
-           command.value);
+  size_t out_idx = 0U;
+  size_t out_cap = dst_size - 1U;
+  size_t i = 0U;
+
+  while (i < max_src_bytes && out_idx < out_cap) {
+    uint8_t b0 = src[i];
+    if (b0 == 0x00U) {
+      break;
+    }
+
+    /* Printable ASCII */
+    if (b0 >= 0x20U && b0 <= 0x7EU) {
+      dst[out_idx++] = (char)b0;
+      i++;
+      continue;
+    }
+
+    /* 2-byte UTF-8: C2..DF, 80..BF */
+    if (b0 >= 0xC2U && b0 <= 0xDFU) {
+      if ((i + 1U) < max_src_bytes && (out_idx + 2U) <= out_cap) {
+        uint8_t b1 = src[i + 1U];
+        if ((b1 & 0xC0U) == 0x80U) {
+          dst[out_idx++] = (char)b0;
+          dst[out_idx++] = (char)b1;
+          i += 2U;
+          continue;
+        }
+      }
+      dst[out_idx++] = '?';
+      i++;
+      continue;
+    }
+
+    /* 3-byte UTF-8: E0..EF, excluding overlongs and UTF-16 surrogates */
+    if (b0 >= 0xE0U && b0 <= 0xEFU) {
+      if ((i + 2U) < max_src_bytes && (out_idx + 3U) <= out_cap) {
+        uint8_t b1 = src[i + 1U];
+        uint8_t b2 = src[i + 2U];
+        bool valid_b1 = ((b1 & 0xC0U) == 0x80U) &&
+                        !(b0 == 0xE0U && b1 < 0xA0U) &&
+                        !(b0 == 0xEDU && b1 >= 0xA0U);
+        if (valid_b1 && ((b2 & 0xC0U) == 0x80U)) {
+          dst[out_idx++] = (char)b0;
+          dst[out_idx++] = (char)b1;
+          dst[out_idx++] = (char)b2;
+          i += 3U;
+          continue;
+        }
+      }
+      dst[out_idx++] = '?';
+      i++;
+      continue;
+    }
+
+    /* 4-byte UTF-8: F0..F4, <= U+10FFFF */
+    if (b0 >= 0xF0U && b0 <= 0xF4U) {
+      if ((i + 3U) < max_src_bytes && (out_idx + 4U) <= out_cap) {
+        uint8_t b1 = src[i + 1U];
+        uint8_t b2 = src[i + 2U];
+        uint8_t b3 = src[i + 3U];
+        bool valid_b1 = ((b1 & 0xC0U) == 0x80U) &&
+                        !(b0 == 0xF0U && b1 < 0x90U) &&
+                        !(b0 == 0xF4U && b1 >= 0x90U);
+        if (valid_b1 && ((b2 & 0xC0U) == 0x80U) && ((b3 & 0xC0U) == 0x80U)) {
+          dst[out_idx++] = (char)b0;
+          dst[out_idx++] = (char)b1;
+          dst[out_idx++] = (char)b2;
+          dst[out_idx++] = (char)b3;
+          i += 4U;
+          continue;
+        }
+      }
+      dst[out_idx++] = '?';
+      i++;
+      continue;
+    }
+
+    /* Control characters (0x01..0x1F, 0x7F) or invalid UTF-8 bytes */
+    dst[out_idx++] = '?';
+    i++;
+  }
+
+  dst[out_idx] = '\0';
+}
+
+static void sanitize_shadow_reserved_bytes(uint8_t *buf) {
+  buf[0] = HYPEX_REPORT_ID_STATE;
+  buf[1] = 0x00;
+  buf[5] = 0x00;
+  buf[23] = 0x00;
+  buf[26] = 0x00;
+  buf[32] = 0x00;
+  buf[33] = 0x00;
+  buf[34] = 0x00;
+}
+
+static bool exported_amp_fields_differ(const uint8_t *a, const uint8_t *b) {
+  return (a[2] != b[2]) || (a[3] != b[3]) || (a[4] != b[4]) ||
+         ((a[6] & 0x80U) != (b[6] & 0x80U)) ||
+         ((a[12] & 0x1FU) != (b[12] & 0x1FU)) ||
+         ((a[13] & 0x1FU) != (b[13] & 0x1FU)) ||
+         ((a[14] & 0x1FU) != (b[14] & 0x1FU)) || (a[50] != b[50]);
+}
+
+static bool cache_hypex_state_buffer(const uint8_t *data,
+                                     bool sync_shadow_settings) {
+  ESP_LOGD(TAG_DRIVER, "Received Hypex state report:");
+  ESP_LOG_BUFFER_HEX_LEVEL(TAG_DRIVER, data, HYPEX_PACKET_SIZE, ESP_LOG_DEBUG);
+
+  bool state_changed = false;
+  bool preset_changed = false;
+  if (xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
+    bool first_valid = !s_has_valid_state;
+    if (!first_valid && s_state_cache[2] != data[2]) {
+      preset_changed = true;
+    }
+    if (first_valid || exported_amp_fields_differ(data, s_state_cache)) {
+      state_changed = true;
+    }
+    if (first_valid || memcmp(data, s_state_cache, HYPEX_PACKET_SIZE) != 0) {
+      memcpy(s_state_cache, data, HYPEX_PACKET_SIZE);
+    }
+
+    if (first_valid || sync_shadow_settings) {
+      memcpy(s_shadow_settings, data, HYPEX_SETTINGS_PAYLOAD_LEN);
+      sanitize_shadow_reserved_bytes(s_shadow_settings);
+    }
+
+    s_has_valid_state = true;
+    if (s_dev_opened && !s_device_connected) {
+      s_device_connected = true;
+      state_changed = true;
+    }
+    xSemaphoreGive(s_state_mutex);
+  }
+
+  if (state_changed) {
+    notify_state_updated();
+  }
+  return preset_changed;
+}
+
+static void build_hypex_settings_packet(uint8_t *packet) {
+  /* Settings write packets carry bytes [0..43] of the shadow settings (keeping
+   * display/dim/system config at [35..36]) while [44..63] telemetry is 0x00. */
+  memset(packet, 0x00, HYPEX_PACKET_SIZE);
+  if (xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
+    memcpy(packet, s_shadow_settings, HYPEX_SETTINGS_PAYLOAD_LEN);
+    xSemaphoreGive(s_state_mutex);
+  }
+  sanitize_shadow_reserved_bytes(packet);
+}
+
+static void commit_shadow_settings(const uint8_t *packet) {
+  if (xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
+    memcpy(s_shadow_settings, packet, HYPEX_SETTINGS_PAYLOAD_LEN);
+    sanitize_shadow_reserved_bytes(s_shadow_settings);
+    xSemaphoreGive(s_state_mutex);
+  }
+}
+
+static void cache_filter_name(const uint8_t *data, size_t actual_bytes) {
+  if (actual_bytes <= 2U) {
+    return;
+  }
+
+  size_t payload_avail = actual_bytes - 2U;
+  size_t max_copy = HYPEX_FILTER_NAME_MAX_LEN - 1U;
+  if (payload_avail < max_copy) {
+    max_copy = payload_avail;
+  }
+
+  char sanitized[HYPEX_FILTER_NAME_MAX_LEN];
+  sanitize_filter_name_utf8(&data[2], max_copy, sanitized, sizeof(sanitized));
+
+  bool changed = false;
+  bool can_notify = false;
+  if (xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
+    if (strcmp(sanitized, s_filter_name) != 0) {
+      memcpy(s_filter_name, sanitized, sizeof(s_filter_name));
+      changed = true;
+    }
+    can_notify = s_has_valid_state;
+    xSemaphoreGive(s_state_mutex);
+  }
+
+  if (changed) {
+    ESP_LOGI(TAG_CLASS, "Active DSP filter: \"%s\"", sanitized);
+    if (can_notify) {
+      notify_state_updated();
+    }
+  }
+}
+
+static void clear_caches(void) {
+  if (xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
+    memset(s_state_cache, 0x00, sizeof(s_state_cache));
+    memset(s_shadow_settings, 0x00, sizeof(s_shadow_settings));
+    memset(s_filter_name, 0x00, sizeof(s_filter_name));
+    s_has_valid_state = false;
+    s_device_connected = false;
+    xSemaphoreGive(s_state_mutex);
+  }
+}
+
+static void encode_volume_in_packet(uint8_t *packet, int16_t volume_centi_db) {
+  if (volume_centi_db < HYPEX_VOLUME_MIN_CENTI_DB) {
+    volume_centi_db = HYPEX_VOLUME_MIN_CENTI_DB;
+  } else if (volume_centi_db > HYPEX_VOLUME_MAX_CENTI_DB) {
+    volume_centi_db = HYPEX_VOLUME_MAX_CENTI_DB;
+  }
+  uint16_t raw = (uint16_t)volume_centi_db;
+  packet[3] = (uint8_t)(raw & 0xFFU);
+  packet[4] = (uint8_t)((raw >> 8) & 0xFFU);
+}
+
+void usb_driver_get_state(usb_amp_state_t *out_state) {
+  if (out_state == NULL) {
+    return;
+  }
+  memset(out_state, 0, sizeof(*out_state));
+
+  if (s_state_mutex != NULL &&
+      xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
+    out_state->usb_connected = s_device_connected;
+    out_state->has_valid_state = s_has_valid_state;
+    if (s_has_valid_state) {
+      out_state->preset = (preset_t)s_state_cache[2];
+      int16_t centi_db =
+          (int16_t)(((uint16_t)s_state_cache[4] << 8) | s_state_cache[3]);
+      out_state->volume_centi_db = centi_db;
+      out_state->volume_db = (float)centi_db / 100.0f;
+      out_state->is_muted = (s_state_cache[6] & 0x80U) != 0;
+      out_state->current_source = (input_source_t)s_state_cache[50];
+      out_state->preset_source[0] = (input_source_t)(s_state_cache[12] & 0x0FU);
+      out_state->preset_source[1] = (input_source_t)(s_state_cache[13] & 0x0FU);
+      out_state->preset_source[2] = (input_source_t)(s_state_cache[14] & 0x0FU);
+      out_state->is_eq_on[0] = (s_state_cache[12] & 0x10U) != 0;
+      out_state->is_eq_on[1] = (s_state_cache[13] & 0x10U) != 0;
+      out_state->is_eq_on[2] = (s_state_cache[14] & 0x10U) != 0;
+    }
+    memcpy(out_state->filter_name, s_filter_name,
+           sizeof(out_state->filter_name));
+    xSemaphoreGive(s_state_mutex);
+  }
+}
+
+void usb_driver_get_filter_name(char *out_name, size_t max_len) {
+  if (out_name == NULL || max_len == 0U) {
+    return;
+  }
+  if (s_state_mutex != NULL &&
+      xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
+    strncpy(out_name, s_filter_name, max_len - 1U);
+    out_name[max_len - 1U] = '\0';
+    xSemaphoreGive(s_state_mutex);
+  } else {
+    out_name[0] = '\0';
+  }
+}
+
+bool usb_driver_is_connected(void) { return s_device_connected; }
+
+bool usb_driver_has_valid_state(void) { return s_has_valid_state; }
+
+/* ========================================================================== *
+ * 2. USB Interrupt Transfer & Command Queue Execution                        *
+ * ========================================================================== */
+
+static void in_transfer_callback(usb_transfer_t *transfer) {
+  class_driver_t *driver_obj = (class_driver_t *)transfer->context;
+  if (driver_obj != NULL) {
+    driver_obj->in_inflight = false;
+  }
+
+  ESP_LOGD(TAG_DRIVER, "IN transfer callback (status=%d, bytes=%d)",
+           (int)transfer->status, transfer->actual_num_bytes);
+
+  if (transfer->status == USB_TRANSFER_STATUS_COMPLETED) {
+    if (driver_obj != NULL) {
+      driver_obj->ep_in_recovery_count = 0U;
+    }
+    if (transfer->actual_num_bytes > 0) {
+      uint8_t report_id = transfer->data_buffer[0];
+      if (report_id == HYPEX_REPORT_ID_STATE) {
+        if ((size_t)transfer->actual_num_bytes == HYPEX_PACKET_SIZE) {
+          bool sync_shadow = true;
+          if (driver_obj != NULL) {
+            if ((driver_obj->actions & ACTION_GET_STATE) != 0U) {
+              driver_obj->actions &= ~ACTION_GET_STATE;
+              driver_obj->init_req_sent_once = false;
+            }
+            driver_obj->awaiting_state_ack = false;
+            sync_shadow = !driver_obj->out_inflight &&
+                          (uxQueueMessagesWaiting(s_command_queue) == 0U);
+          }
+          bool preset_changed =
+              cache_hypex_state_buffer(transfer->data_buffer, sync_shadow);
+          /* Official HFD re-queries 0x03 0x08 after preset switches */
+          if (preset_changed && driver_obj != NULL) {
+            driver_obj->actions |= ACTION_GET_FILTER_NAME;
+            driver_obj->filter_req_retries = 0U;
+            driver_obj->init_req_sent_once = false;
+          }
+        } else {
+          ESP_LOGW(TAG_DRIVER,
+                   "Ignoring truncated Hypex state packet (%d bytes).",
+                   transfer->actual_num_bytes);
+        }
+      } else if (report_id == HYPEX_REPORT_ID_FILTER_NAME) {
+        if (transfer->actual_num_bytes >= 3 &&
+            (size_t)transfer->actual_num_bytes <= HYPEX_PACKET_SIZE) {
+          if (driver_obj != NULL) {
+            driver_obj->actions &= ~ACTION_GET_FILTER_NAME;
+          }
+          cache_filter_name(transfer->data_buffer,
+                            (size_t)transfer->actual_num_bytes);
+        } else {
+          ESP_LOGW(TAG_DRIVER,
+                   "Ignoring malformed filter name packet (%d bytes).",
+                   transfer->actual_num_bytes);
+        }
+      } else {
+        ESP_LOGD(TAG_DRIVER, "Unhandled HID packet (0x%02X, %d bytes).",
+                 report_id, transfer->actual_num_bytes);
+        ESP_LOG_BUFFER_HEX_LEVEL(TAG_DRIVER, transfer->data_buffer,
+                                 (size_t)transfer->actual_num_bytes,
+                                 ESP_LOG_DEBUG);
+      }
+    }
+    return;
+  }
+
+  if (transfer->status == USB_TRANSFER_STATUS_NO_DEVICE ||
+      transfer->status == USB_TRANSFER_STATUS_CANCELED) {
+    if (driver_obj != NULL &&
+        transfer->status == USB_TRANSFER_STATUS_NO_DEVICE) {
+      driver_obj->device_gone_seen = true;
+      driver_obj->actions &= ~ACTION_POLL;
+    }
+    return;
+  }
+
+  ESP_LOGW(TAG_DRIVER, "IN transfer error status: %d", (int)transfer->status);
+  if (driver_obj != NULL) {
+    driver_obj->ep_in_halted = true;
+  }
+}
+
+static void out_transfer_callback(usb_transfer_t *transfer) {
+  class_driver_t *driver_obj = (class_driver_t *)transfer->context;
+  if (driver_obj != NULL) {
+    driver_obj->out_inflight = false;
+  }
+
+  ESP_LOGD(TAG_DRIVER, "OUT transfer callback (status=%d, bytes=%d)",
+           (int)transfer->status, transfer->actual_num_bytes);
+
+  if (transfer->status == USB_TRANSFER_STATUS_COMPLETED) {
+    if (driver_obj != NULL) {
+      driver_obj->ep_out_recovery_count = 0U;
+    }
+    return;
+  }
+
+  if (transfer->status == USB_TRANSFER_STATUS_NO_DEVICE ||
+      transfer->status == USB_TRANSFER_STATUS_CANCELED) {
+    if (driver_obj != NULL &&
+        transfer->status == USB_TRANSFER_STATUS_NO_DEVICE) {
+      driver_obj->device_gone_seen = true;
+    }
+    return;
+  }
+
+  ESP_LOGW(TAG_DRIVER, "OUT transfer error status: %d", (int)transfer->status);
+  if (driver_obj != NULL) {
+    driver_obj->ep_out_halted = true;
+  }
+}
+
+static esp_err_t submit_out_packet(class_driver_t *driver_obj) {
+  if (!s_dev_opened || driver_obj->dev_hdl == NULL ||
+      driver_obj->device_gone_seen) {
+    return ESP_ERR_NOT_FOUND;
+  }
+  if (driver_obj->out_inflight) {
+    return ESP_ERR_NOT_FINISHED;
+  }
+
+  ESP_LOGD(TAG_DRIVER, "Submitting OUT packet:");
+  ESP_LOG_BUFFER_HEX_LEVEL(TAG_DRIVER, driver_obj->out_transfer->data_buffer,
+                           HYPEX_PACKET_SIZE, ESP_LOG_DEBUG);
+
+  driver_obj->out_transfer->num_bytes = HYPEX_PACKET_SIZE;
+  esp_err_t err = usb_host_transfer_submit(driver_obj->out_transfer);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG_DRIVER, "OUT transfer submit failed: %s",
+             esp_err_to_name(err));
+    if (err == ESP_ERR_INVALID_STATE) {
+      driver_obj->ep_out_halted = true;
+    }
+    return err;
+  }
+
+  driver_obj->out_inflight = true;
+  return ESP_OK;
+}
+
+esp_err_t usb_driver_enqueue_command(control_action_t command) {
+  if (s_command_queue == NULL || !s_dev_opened) {
+    ESP_LOGW(TAG_CLASS,
+             "Dropping command %d: USB amplifier not open/connected.",
+             (int)command.action);
+    return ESP_ERR_INVALID_STATE;
+  }
 
   switch (command.action) {
     case ACTION_SET_PRESET:
-      set_preset(driver_obj, command.value);
+      if (command.value < PRESET_1 || command.value > PRESET_3) {
+        ESP_LOGE(TAG_CLASS, "Invalid preset %d (expected 1..3).",
+                 (int)command.value);
+        return ESP_ERR_INVALID_ARG;
+      }
       break;
     case ACTION_SET_VOLUME:
-      set_volume(driver_obj, command.value);
+      if (command.value < HYPEX_VOLUME_MIN_CENTI_DB ||
+          command.value > HYPEX_VOLUME_MAX_CENTI_DB) {
+        ESP_LOGE(TAG_CLASS, "Invalid volume %d centi-dB (expected %d..%d).",
+                 (int)command.value, HYPEX_VOLUME_MIN_CENTI_DB,
+                 HYPEX_VOLUME_MAX_CENTI_DB);
+        return ESP_ERR_INVALID_ARG;
+      }
       break;
     case ACTION_SET_SOURCE_P1:
-      set_source(driver_obj, PRESET_1, command.value);
-      break;
     case ACTION_SET_SOURCE_P2:
-      set_source(driver_obj, PRESET_2, command.value);
-      break;
     case ACTION_SET_SOURCE_P3:
-      set_source(driver_obj, PRESET_3, command.value);
+      if (!usb_driver_is_valid_source(command.value)) {
+        ESP_LOGE(TAG_CLASS, "Invalid input source %d.", (int)command.value);
+        return ESP_ERR_INVALID_ARG;
+      }
       break;
     case ACTION_SET_MUTE:
-      set_mute(driver_obj, command.value);
-      break;
     case ACTION_SET_EQ_P1:
-      set_eq(driver_obj, PRESET_1, command.value);
-      break;
     case ACTION_SET_EQ_P2:
-      set_eq(driver_obj, PRESET_2, command.value);
-      break;
     case ACTION_SET_EQ_P3:
-      set_eq(driver_obj, PRESET_3, command.value);
+      command.value = (command.value != 0) ? 1 : 0;
+      break;
+    default:
+      ESP_LOGE(TAG_CLASS, "Unknown command action %d.", (int)command.action);
+      return ESP_ERR_INVALID_ARG;
+  }
+
+  if (xQueueSend(s_command_queue, &command, 0) != pdPASS) {
+    ESP_LOGW(TAG_DRIVER, "Command queue full; dropping command %d.",
+             (int)command.action);
+    return ESP_ERR_TIMEOUT;
+  }
+
+  ESP_LOGD(TAG_DRIVER, "Enqueued command %d (value=%d).", (int)command.action,
+           (int)command.value);
+
+  usb_host_client_handle_t client_hdl = s_client_hdl;
+  if (client_hdl != NULL) {
+    (void)usb_host_client_unblock(client_hdl);
+  }
+  return ESP_OK;
+}
+
+static void prepare_command_packet(uint8_t *buf, control_action_t command) {
+  build_hypex_settings_packet(buf);
+
+  switch (command.action) {
+    case ACTION_SET_PRESET:
+      /* Decision #1: Switching presets ALWAYS preserves current volume */
+      buf[2] = (uint8_t)command.value;
+      break;
+
+    case ACTION_SET_VOLUME:
+      encode_volume_in_packet(buf, command.value);
+      break;
+
+    case ACTION_SET_MUTE: {
+      const uint8_t mask = (1U << 7);
+      if (command.value != 0) {
+        buf[6] |= mask;
+      } else {
+        buf[6] &= (uint8_t)~mask;
+      }
+      break;
+    }
+
+    case ACTION_SET_SOURCE_P1:
+    case ACTION_SET_SOURCE_P2:
+    case ACTION_SET_SOURCE_P3: {
+      size_t preset_idx =
+          1U + (size_t)(command.action - ACTION_SET_SOURCE_P1); /* 1..3 */
+      size_t byte_idx = 11U + preset_idx;
+      buf[byte_idx] = (uint8_t)((buf[byte_idx] & 0xF0U) |
+                                ((uint8_t)command.value & 0x0FU));
+      break;
+    }
+
+    case ACTION_SET_EQ_P1:
+    case ACTION_SET_EQ_P2:
+    case ACTION_SET_EQ_P3: {
+      const uint8_t mask = (1U << 4);
+      size_t preset_idx =
+          1U + (size_t)(command.action - ACTION_SET_EQ_P1); /* 1..3 */
+      size_t byte_idx = 11U + preset_idx;
+      if (command.value != 0) {
+        buf[byte_idx] |= mask;
+      } else {
+        buf[byte_idx] &= (uint8_t)~mask;
+      }
+      break;
+    }
+
+    default:
       break;
   }
-  ESP_LOGI(TAG_DRIVER,
-           "************* Finished executing command from queue *************");
 }
+
+static void action_execute_command(class_driver_t *driver_obj) {
+  if (driver_obj->out_inflight) {
+    return;
+  }
+
+  control_action_t command;
+  if (xQueuePeek(s_command_queue, &command, 0) != pdPASS) {
+    return;
+  }
+
+  /* Coalesce consecutive volume slider updates so rapid drags jump straight to
+   * the latest target volume without queue build-up. */
+  if (command.action == ACTION_SET_VOLUME) {
+    control_action_t popped;
+    (void)xQueueReceive(s_command_queue, &popped, 0);
+    command = popped;
+    control_action_t next_cmd;
+    while (xQueuePeek(s_command_queue, &next_cmd, 0) == pdPASS &&
+           next_cmd.action == ACTION_SET_VOLUME) {
+      (void)xQueueReceive(s_command_queue, &command, 0);
+    }
+
+    prepare_command_packet(driver_obj->out_transfer->data_buffer, command);
+    if (submit_out_packet(driver_obj) == ESP_OK) {
+      commit_shadow_settings(driver_obj->out_transfer->data_buffer);
+      driver_obj->awaiting_state_ack = true;
+      driver_obj->state_ack_start_tick = xTaskGetTickCount();
+      driver_obj->cmd_submit_retries = 0U;
+      ESP_LOGD(TAG_DRIVER, "Dispatched coalesced volume (%d centi-dB).",
+               (int)command.value);
+    }
+    return;
+  }
+
+  prepare_command_packet(driver_obj->out_transfer->data_buffer, command);
+  esp_err_t err = submit_out_packet(driver_obj);
+  if (err == ESP_OK) {
+    control_action_t popped;
+    (void)xQueueReceive(s_command_queue, &popped, 0);
+    commit_shadow_settings(driver_obj->out_transfer->data_buffer);
+    driver_obj->awaiting_state_ack = true;
+    driver_obj->state_ack_start_tick = xTaskGetTickCount();
+    driver_obj->cmd_submit_retries = 0U;
+    ESP_LOGD(TAG_DRIVER, "Dispatched command %d (value=%d).",
+             (int)command.action, (int)command.value);
+  } else {
+    driver_obj->cmd_submit_retries++;
+    if (driver_obj->cmd_submit_retries >= MAX_CMD_SUBMIT_RETRIES ||
+        err == ESP_ERR_NOT_FOUND || err == ESP_ERR_INVALID_ARG) {
+      control_action_t dropped;
+      (void)xQueueReceive(s_command_queue, &dropped, 0);
+      driver_obj->cmd_submit_retries = 0U;
+      ESP_LOGW(TAG_DRIVER, "Dropping command %d after submit error: %s",
+               (int)command.action, esp_err_to_name(err));
+    } else {
+      vTaskDelay(ms_to_ticks_min1(5U));
+    }
+  }
+}
+
+static esp_err_t action_request_initial_state(class_driver_t *driver_obj) {
+  ESP_LOGI(TAG_CLASS, "Requesting initial Hypex state (attempt %u)",
+           (unsigned)(driver_obj->state_req_retries + 1U));
+  memset(driver_obj->out_transfer->data_buffer, 0x00, HYPEX_PACKET_SIZE);
+  driver_obj->out_transfer->data_buffer[0] = HYPEX_CMD_GET_STATE_0;
+  driver_obj->out_transfer->data_buffer[1] = HYPEX_CMD_GET_STATE_1;
+  return submit_out_packet(driver_obj);
+}
+
+static esp_err_t action_request_filter_name(class_driver_t *driver_obj) {
+  ESP_LOGD(TAG_CLASS, "Requesting active DSP filter name (attempt %u)",
+           (unsigned)(driver_obj->filter_req_retries + 1U));
+  memset(driver_obj->out_transfer->data_buffer, 0x00, HYPEX_PACKET_SIZE);
+  driver_obj->out_transfer->data_buffer[0] = HYPEX_CMD_GET_FILTER_0;
+  driver_obj->out_transfer->data_buffer[1] = HYPEX_CMD_GET_FILTER_1;
+  return submit_out_packet(driver_obj);
+}
+
+/* ========================================================================== *
+ * 3. USB Host Library & Client Lifecycle Tasks                               *
+ * ========================================================================== */
 
 static void client_event_cb(const usb_host_client_event_msg_t *event_msg,
                             void *arg) {
-  // This function is called from within usb_host_client_handle_events().
-  // Do not block and try to keep it short
   class_driver_t *driver_obj = (class_driver_t *)arg;
   switch (event_msg->event) {
     case USB_HOST_CLIENT_EVENT_NEW_DEV:
-      driver_obj->actions = ACTION_OPEN_DEV;
-      driver_obj->dev_addr = event_msg->new_dev.address;
+      driver_obj->pending_dev_addr = event_msg->new_dev.address;
+      driver_obj->actions |= ACTION_OPEN_DEV;
       break;
     case USB_HOST_CLIENT_EVENT_DEV_GONE:
-      driver_obj->actions = ACTION_CLOSE_DEV;
+      if (driver_obj->dev_hdl == NULL ||
+          event_msg->dev_gone.dev_hdl == driver_obj->dev_hdl) {
+        driver_obj->device_gone_seen = true;
+        driver_obj->actions |= ACTION_CLOSE_DEV;
+      }
       break;
     default:
       break;
   }
 }
 
-static void action_request_initial_state(class_driver_t *driver_obj) {
-  ESP_LOGI(TAG, "Requesting initial state");
-  memset(driver_obj->out_transfer->data_buffer, 0x00, PACKET_SIZE);
-  driver_obj->out_transfer->data_buffer[0] = 0x06;
-  driver_obj->out_transfer->data_buffer[1] = 0x02;
-  send_single_command(driver_obj);
+static bool validate_hypex_descriptors(usb_device_handle_t dev_hdl) {
+  const usb_device_desc_t *dev_desc = NULL;
+  const usb_config_desc_t *cfg_desc = NULL;
+
+  if (usb_host_get_device_descriptor(dev_hdl, &dev_desc) != ESP_OK ||
+      dev_desc == NULL) {
+    ESP_LOGE(TAG_CLASS, "Failed to read USB device descriptor.");
+    return false;
+  }
+
+  if (usb_host_get_active_config_descriptor(dev_hdl, &cfg_desc) != ESP_OK ||
+      cfg_desc == NULL) {
+    ESP_LOGE(TAG_CLASS, "Failed to read active USB configuration descriptor.");
+    return false;
+  }
+
+  ESP_LOGI(TAG_CLASS, "Enumerated USB device VID=0x%04X PID=0x%04X",
+           dev_desc->idVendor, dev_desc->idProduct);
+
+  const usb_intf_desc_t *intf_desc = usb_parse_interface_descriptor(
+      cfg_desc, HYPEX_INTF_NUM, HYPEX_ALT_SETTING, NULL);
+  if (intf_desc == NULL) {
+    ESP_LOGW(TAG_CLASS, "Interface %u alt %u not found on USB device.",
+             HYPEX_INTF_NUM, HYPEX_ALT_SETTING);
+    return false;
+  }
+
+  const usb_ep_desc_t *ep_out = usb_parse_endpoint_descriptor_by_address(
+      cfg_desc, HYPEX_INTF_NUM, HYPEX_ALT_SETTING, HYPEX_EP_OUT_ADDR, NULL);
+  const usb_ep_desc_t *ep_in = usb_parse_endpoint_descriptor_by_address(
+      cfg_desc, HYPEX_INTF_NUM, HYPEX_ALT_SETTING, HYPEX_EP_IN_ADDR, NULL);
+  if (ep_out == NULL || ep_in == NULL) {
+    ESP_LOGW(TAG_CLASS,
+             "Required HID endpoints (OUT 0x%02X / IN 0x%02X) missing.",
+             HYPEX_EP_OUT_ADDR, HYPEX_EP_IN_ADDR);
+    return false;
+  }
+
+  uint16_t mps_out = USB_EP_DESC_GET_MPS(ep_out);
+  uint16_t mps_in = USB_EP_DESC_GET_MPS(ep_in);
+  if (mps_out == 0U || mps_in == 0U || (HYPEX_PACKET_SIZE % mps_in) != 0U) {
+    ESP_LOGW(TAG_CLASS,
+             "Incompatible endpoint MPS (OUT=%u, IN=%u for %u-byte reports).",
+             (unsigned)mps_out, (unsigned)mps_in, (unsigned)HYPEX_PACKET_SIZE);
+    return false;
+  }
+
+  return true;
 }
 
-static void action_request_filter_name(class_driver_t *driver_obj) {
-  memset(driver_obj->out_transfer->data_buffer, 0x00, PACKET_SIZE);
-  driver_obj->out_transfer->data_buffer[0] = 0x03;
-  driver_obj->out_transfer->data_buffer[1] = 0x08;
-  send_single_command(driver_obj);
-}
+static bool action_open_dev(class_driver_t *driver_obj) {
+  if (driver_obj->dev_hdl != NULL) {
+    ESP_LOGW(TAG_CLASS,
+             "Ignoring NEW_DEV (addr %u): device addr %u already open.",
+             driver_obj->pending_dev_addr, driver_obj->open_dev_addr);
+    return false;
+  }
 
-static void action_open_dev(class_driver_t *driver_obj) {
-  ESP_LOGI(TAG, "Opening device at address %d", driver_obj->dev_addr);
-  ESP_ERROR_CHECK(usb_host_device_open(
-      driver_obj->client_hdl, driver_obj->dev_addr, &driver_obj->dev_hdl));
-  ESP_ERROR_CHECK(usb_host_interface_claim(driver_obj->client_hdl,
-                                           driver_obj->dev_hdl, 0, 0));
-  driver_obj->in_transfer->device_handle = driver_obj->dev_hdl;
-  driver_obj->out_transfer->device_handle = driver_obj->dev_hdl;
-  device_is_connected = true;
+  uint8_t addr = driver_obj->pending_dev_addr;
+  if (addr == 0U) {
+    return false;
+  }
+
+  ESP_LOGI(TAG_CLASS, "Opening USB device at address %u", addr);
+  usb_device_handle_t dev_hdl = NULL;
+  esp_err_t err =
+      usb_host_device_open(driver_obj->client_hdl, addr, &dev_hdl);
+  if (err != ESP_OK || dev_hdl == NULL) {
+    ESP_LOGW(TAG_CLASS, "usb_host_device_open(addr=%u) failed: %s", addr,
+             esp_err_to_name(err));
+    return false;
+  }
+
+  if (!validate_hypex_descriptors(dev_hdl)) {
+    (void)usb_host_device_close(driver_obj->client_hdl, dev_hdl);
+    return false;
+  }
+
+  err = usb_host_interface_claim(driver_obj->client_hdl, dev_hdl,
+                                 HYPEX_INTF_NUM, HYPEX_ALT_SETTING);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG_CLASS, "usb_host_interface_claim failed: %s",
+             esp_err_to_name(err));
+    (void)usb_host_device_close(driver_obj->client_hdl, dev_hdl);
+    return false;
+  }
+
+  clear_caches();
+  xQueueReset(s_command_queue);
+
+  driver_obj->dev_hdl = dev_hdl;
+  driver_obj->open_dev_addr = addr;
+  driver_obj->pending_dev_addr = 0U;
+  driver_obj->interface_claimed = true;
+  driver_obj->out_inflight = false;
+  driver_obj->in_inflight = false;
+  driver_obj->ep_out_halted = false;
+  driver_obj->ep_in_halted = false;
+  driver_obj->device_gone_seen = false;
+  driver_obj->awaiting_state_ack = false;
+  driver_obj->init_req_sent_once = false;
+  driver_obj->state_req_retries = 0U;
+  driver_obj->filter_req_retries = 0U;
+  driver_obj->ep_out_recovery_count = 0U;
+  driver_obj->ep_in_recovery_count = 0U;
+  driver_obj->cmd_submit_retries = 0U;
+
+  driver_obj->in_transfer->device_handle = dev_hdl;
+  driver_obj->out_transfer->device_handle = dev_hdl;
+  s_dev_opened = true;
+  return true;
 }
 
 static void action_close_dev(class_driver_t *driver_obj) {
-  device_is_connected = false;
-  // Remove pending commands
-  xQueueReset(command_queue);
-  // Close device
-  ESP_LOGI(TAG, "Closing device at address %d", driver_obj->dev_addr);
-  usb_host_interface_release(driver_obj->client_hdl, driver_obj->dev_hdl, 0);
+  bool was_connected = s_device_connected || s_has_valid_state;
+  s_dev_opened = false;
+  s_device_connected = false;
+  xQueueReset(s_command_queue);
 
-  usb_host_device_close(driver_obj->client_hdl, driver_obj->dev_hdl);
-  clear_caches();
+  if (driver_obj->dev_hdl != NULL) {
+    ESP_LOGI(TAG_CLASS, "Closing USB device at address %u",
+             driver_obj->open_dev_addr);
+
+    if (driver_obj->interface_claimed) {
+      /* Halt & flush both endpoints and drain pending client URB completions so
+       * usb_host_interface_release() never fails with ESP_ERR_INVALID_STATE. */
+      (void)usb_host_endpoint_halt(driver_obj->dev_hdl, HYPEX_EP_OUT_ADDR);
+      (void)usb_host_endpoint_flush(driver_obj->dev_hdl, HYPEX_EP_OUT_ADDR);
+      (void)usb_host_endpoint_halt(driver_obj->dev_hdl, HYPEX_EP_IN_ADDR);
+      (void)usb_host_endpoint_flush(driver_obj->dev_hdl, HYPEX_EP_IN_ADDR);
+      (void)usb_host_client_handle_events(driver_obj->client_hdl, 0);
+
+      esp_err_t rel_err = usb_host_interface_release(
+          driver_obj->client_hdl, driver_obj->dev_hdl, HYPEX_INTF_NUM);
+      if (rel_err != ESP_OK) {
+        ESP_LOGW(TAG_CLASS, "usb_host_interface_release returned %s",
+                 esp_err_to_name(rel_err));
+      }
+      driver_obj->interface_claimed = false;
+    }
+
+    esp_err_t close_err =
+        usb_host_device_close(driver_obj->client_hdl, driver_obj->dev_hdl);
+    if (close_err != ESP_OK) {
+      ESP_LOGW(TAG_CLASS, "usb_host_device_close returned %s",
+               esp_err_to_name(close_err));
+    }
+  }
+
+  driver_obj->in_transfer->device_handle = NULL;
+  driver_obj->out_transfer->device_handle = NULL;
   driver_obj->dev_hdl = NULL;
-  driver_obj->dev_addr = 0;
-  driver_obj->actions = 0;
-  xSemaphoreGive(hypex_state_updated);
+  driver_obj->open_dev_addr = 0U;
+  driver_obj->out_inflight = false;
+  driver_obj->in_inflight = false;
+  driver_obj->ep_out_halted = false;
+  driver_obj->ep_in_halted = false;
+  driver_obj->device_gone_seen = false;
+  driver_obj->awaiting_state_ack = false;
+  driver_obj->init_req_sent_once = false;
+
+  clear_caches();
+  if (was_connected) {
+    notify_state_updated();
+  }
 }
 
-void usb_driver_task(void *arg) {
-  ESP_LOGI(TAG_DRIVER, "  ************** Staring USB driver **************");
-  // Initialize static structures
-  command_queue =
-      xQueueCreateStatic(COMMAND_QUEUE_LENGTH, sizeof(control_action_t),
-                         ucQueueStorageArea, &command_queue_buffer);
-  if (command_queue == 0) {
-    ESP_LOGE(TAG_DRIVER, "Failed to create xQueue.");
+static void recover_halted_endpoint(class_driver_t *driver_obj,
+                                    uint8_t ep_addr, bool *halted_flag,
+                                    uint8_t *retry_counter) {
+  if (!(*halted_flag)) {
+    return;
   }
-  state_cache_mutex = xSemaphoreCreateMutexStatic(&state_cache_mutex_buffer);
-  filter_name_mutex = xSemaphoreCreateMutexStatic(&filter_name_mutex_buffer);
-  usb_out_transfer_sem =
-      xSemaphoreCreateBinaryStatic(&usb_out_transfer_sem_buffer);
-  poll_callback_pending =
-      xSemaphoreCreateBinaryStatic(&poll_callback_sem_buffer);
+  *halted_flag = false;
 
-  // Negate the semaphore so we can ensure we only have one pending in
-  // connection
-  xSemaphoreGive(poll_callback_pending);
+  if (driver_obj->dev_hdl == NULL || driver_obj->device_gone_seen ||
+      (driver_obj->actions & ACTION_CLOSE_DEV) != 0U) {
+    return;
+  }
 
-  hypex_state_updated = (SemaphoreHandle_t)arg;
+  (*retry_counter)++;
+  if (*retry_counter > MAX_EP_RECOVERY_RETRIES) {
+    ESP_LOGE(TAG_DRIVER,
+             "Endpoint 0x%02X recovery exceeded %u attempts; closing device.",
+             ep_addr, (unsigned)MAX_EP_RECOVERY_RETRIES);
+    driver_obj->actions |= ACTION_CLOSE_DEV;
+    return;
+  }
+
+  ESP_LOGW(TAG_DRIVER, "Clearing halted endpoint 0x%02X (attempt %u)", ep_addr,
+           (unsigned)(*retry_counter));
+  (void)usb_host_endpoint_halt(driver_obj->dev_hdl, ep_addr);
+  (void)usb_host_endpoint_flush(driver_obj->dev_hdl, ep_addr);
+  esp_err_t err = usb_host_endpoint_clear(driver_obj->dev_hdl, ep_addr);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG_DRIVER, "usb_host_endpoint_clear(0x%02X) failed: %s", ep_addr,
+             esp_err_to_name(err));
+  }
+  vTaskDelay(ms_to_ticks_min1(10U));
+}
+
+static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
+  const TickType_t idle_ticks = ms_to_ticks_min1(CLIENT_IDLE_WAIT_MS);
+  const TickType_t init_retry_ticks = ms_to_ticks_min1(INIT_REQ_RETRY_INTERVAL_MS);
+  const TickType_t ack_timeout_ticks = ms_to_ticks_min1(STATE_ACK_TIMEOUT_MS);
+  TickType_t now = xTaskGetTickCount();
+
+  if ((driver_obj->actions & (ACTION_CLOSE_DEV | ACTION_OPEN_DEV)) != 0U) {
+    return 0;
+  }
+  if (driver_obj->ep_in_halted || driver_obj->ep_out_halted) {
+    return 0;
+  }
+  if ((driver_obj->actions & ACTION_POLL) != 0U && !driver_obj->in_inflight &&
+      !driver_obj->device_gone_seen) {
+    return 0;
+  }
+
+  TickType_t wait_ticks = idle_ticks;
+
+  if (!driver_obj->out_inflight && !driver_obj->device_gone_seen &&
+      driver_obj->dev_hdl != NULL) {
+    bool get_state_pending = (driver_obj->actions & ACTION_GET_STATE) != 0U;
+    bool get_filter_pending =
+        !get_state_pending &&
+        ((driver_obj->actions & ACTION_GET_FILTER_NAME) != 0U) &&
+        s_has_valid_state && !driver_obj->awaiting_state_ack &&
+        (uxQueueMessagesWaiting(s_command_queue) == 0U);
+
+    if (get_state_pending || get_filter_pending) {
+      if (!driver_obj->init_req_sent_once) {
+        return 0;
+      }
+      TickType_t elapsed = now - driver_obj->last_init_req_tick;
+      if (elapsed >= init_retry_ticks) {
+        return 0;
+      }
+      TickType_t rem = init_retry_ticks - elapsed;
+      if (rem < wait_ticks) {
+        wait_ticks = rem;
+      }
+    }
+
+    if ((driver_obj->actions & ACTION_TRANSFER) != 0U && s_has_valid_state &&
+        uxQueueMessagesWaiting(s_command_queue) > 0U) {
+      if (!driver_obj->awaiting_state_ack) {
+        return 0;
+      }
+      TickType_t elapsed = now - driver_obj->state_ack_start_tick;
+      if (elapsed >= ack_timeout_ticks) {
+        return 0;
+      }
+      TickType_t rem = ack_timeout_ticks - elapsed;
+      if (rem < wait_ticks) {
+        wait_ticks = rem;
+      }
+    }
+  }
+
+  return wait_ticks;
+}
+
+static void usb_host_lib_task(void *arg) {
+  SemaphoreHandle_t installed_sem = (SemaphoreHandle_t)arg;
+  ESP_LOGI(TAG_HOST, "Installing USB Host Library");
+
+  usb_host_config_t host_config = {
+      .skip_phy_setup = false,
+      .intr_flags = ESP_INTR_FLAG_LEVEL1,
+  };
+  ESP_ERROR_CHECK(usb_host_install(&host_config));
+
+  xSemaphoreGive(installed_sem);
+  vTaskDelay(ms_to_ticks_min1(10U));
+
+  while (1) {
+    uint32_t event_flags = 0;
+    esp_err_t err = usb_host_lib_handle_events(portMAX_DELAY, &event_flags);
+    if (err != ESP_OK && err != ESP_ERR_TIMEOUT) {
+      ESP_LOGE(TAG_HOST, "usb_host_lib_handle_events error: %s",
+               esp_err_to_name(err));
+    }
+    if (event_flags & USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS) {
+      ESP_LOGI(TAG_HOST, "No more USB clients registered");
+    }
+    if (event_flags & USB_HOST_LIB_EVENT_FLAGS_ALL_FREE) {
+      ESP_LOGD(TAG_HOST, "All USB devices freed");
+    }
+  }
+}
+
+static void usb_driver_task(void *arg) {
+  (void)arg;
+  ESP_LOGI(TAG_DRIVER, "Starting Hypex USB class driver task");
 
   class_driver_t driver_obj = {0};
-
-  // DO NOT SUBMIT testing only
-  driver_obj.actions = ACTION_TRANSFER;
 
   usb_host_client_config_t client_config = {
       .is_synchronous = false,
@@ -458,64 +1058,169 @@ void usb_driver_task(void *arg) {
       .async =
           {
               .client_event_callback = client_event_cb,
-              .callback_arg = (void *)&driver_obj,
+              .callback_arg = &driver_obj,
           },
   };
   ESP_ERROR_CHECK(
       usb_host_client_register(&client_config, &driver_obj.client_hdl));
-  // OUT transfer
-  ESP_ERROR_CHECK(
-      usb_host_transfer_alloc(PACKET_SIZE, 0, &driver_obj.out_transfer));
-  driver_obj.out_transfer->bEndpointAddress = 0x01;  // OUT
-  driver_obj.out_transfer->callback = out_transfer_callback;
-  driver_obj.out_transfer->context = NULL;
-  driver_obj.out_transfer->num_bytes = PACKET_SIZE;
+  s_client_hdl = driver_obj.client_hdl;
 
-  // IN transfer
+  /* Allocate interrupt OUT (0x01) transfer */
+  ESP_ERROR_CHECK(usb_host_transfer_alloc(HYPEX_PACKET_SIZE, 0,
+                                          &driver_obj.out_transfer));
+  driver_obj.out_transfer->bEndpointAddress = HYPEX_EP_OUT_ADDR;
+  driver_obj.out_transfer->callback = out_transfer_callback;
+  driver_obj.out_transfer->context = &driver_obj;
+  driver_obj.out_transfer->num_bytes = HYPEX_PACKET_SIZE;
+
+  /* Allocate interrupt IN (0x81) transfer */
   ESP_ERROR_CHECK(
-      usb_host_transfer_alloc(PACKET_SIZE, 0, &driver_obj.in_transfer));
-  driver_obj.in_transfer->bEndpointAddress = 0x81;  // IN
+      usb_host_transfer_alloc(HYPEX_PACKET_SIZE, 0, &driver_obj.in_transfer));
+  driver_obj.in_transfer->bEndpointAddress = HYPEX_EP_IN_ADDR;
   driver_obj.in_transfer->callback = in_transfer_callback;
-  driver_obj.in_transfer->context = NULL;
-  driver_obj.in_transfer->num_bytes = PACKET_SIZE;
+  driver_obj.in_transfer->context = &driver_obj;
+  driver_obj.in_transfer->num_bytes = HYPEX_PACKET_SIZE;
+
+  const TickType_t init_retry_ticks =
+      ms_to_ticks_min1(INIT_REQ_RETRY_INTERVAL_MS);
+  const TickType_t ack_timeout_ticks = ms_to_ticks_min1(STATE_ACK_TIMEOUT_MS);
 
   while (1) {
-    usb_host_client_handle_events(driver_obj.client_hdl, 100);
+    TickType_t wait_ticks = compute_client_wait_ticks(&driver_obj);
+    (void)usb_host_client_handle_events(driver_obj.client_hdl, wait_ticks);
 
-    // Only one action before polling
-    if (driver_obj.actions & ACTION_OPEN_DEV) {
-      action_open_dev(&driver_obj);
-      driver_obj.actions = ACTION_GET_STATE | ACTION_POLL;
-    } else if (driver_obj.actions & ACTION_CLOSE_DEV) {
+    /* 1. Always process CLOSE before OPEN so rapid VBUS/relay bounces never
+     *    overwrite an active handle or leak HCD channels. */
+    if ((driver_obj.actions & ACTION_CLOSE_DEV) != 0U) {
+      uint32_t keep_open = driver_obj.actions & ACTION_OPEN_DEV;
       action_close_dev(&driver_obj);
-      driver_obj.actions = 0;
-      // break;
-    } else if (driver_obj.actions & ACTION_GET_STATE) {
-      action_request_initial_state(&driver_obj);
-      driver_obj.actions = ACTION_GET_FILTER_NAME | ACTION_POLL;
-    } else if (driver_obj.actions & ACTION_GET_FILTER_NAME) {
-      action_request_filter_name(&driver_obj);
-      driver_obj.actions = ACTION_TRANSFER | ACTION_POLL;
-    } else if (driver_obj.actions & ACTION_TRANSFER &&
-               uxQueueMessagesWaiting(command_queue) > 0) {
-      ESP_LOGI(TAG, "Messages waiting %d",
-               uxQueueMessagesWaiting(command_queue));
-
-      action_execute_command(&driver_obj);
+      driver_obj.actions = keep_open;
+      continue;
     }
 
-    // Always poll if initalized and no pending poll
-    if (driver_obj.actions & ACTION_POLL) {
-      if (xSemaphoreTake(poll_callback_pending, 0) != pdTRUE) {
-        continue;
+    if ((driver_obj.actions & ACTION_OPEN_DEV) != 0U) {
+      driver_obj.actions &= ~ACTION_OPEN_DEV;
+      if (action_open_dev(&driver_obj)) {
+        driver_obj.actions |= (ACTION_POLL | ACTION_GET_STATE |
+                               ACTION_GET_FILTER_NAME | ACTION_TRANSFER);
       }
-      if (usb_host_transfer_submit(driver_obj.in_transfer) != ESP_OK) {
-        ESP_LOGE(TAG_DRIVER, "Polling failed.");
-        xSemaphoreGive(poll_callback_pending);
+    }
+
+    /* 2. Recover halted pipes on STALL or transient EMI bus error */
+    recover_halted_endpoint(&driver_obj, HYPEX_EP_OUT_ADDR,
+                            &driver_obj.ep_out_halted,
+                            &driver_obj.ep_out_recovery_count);
+    recover_halted_endpoint(&driver_obj, HYPEX_EP_IN_ADDR,
+                            &driver_obj.ep_in_halted,
+                            &driver_obj.ep_in_recovery_count);
+    if ((driver_obj.actions & ACTION_CLOSE_DEV) != 0U) {
+      continue;
+    }
+
+    /* 3. Keep IN 0x81 interrupt poll armed before issuing OUT requests so fast
+     *    device responses are captured immediately. */
+    if ((driver_obj.actions & ACTION_POLL) != 0U && !driver_obj.in_inflight &&
+        !driver_obj.device_gone_seen && driver_obj.dev_hdl != NULL) {
+      driver_obj.in_transfer->num_bytes = HYPEX_PACKET_SIZE;
+      esp_err_t poll_err = usb_host_transfer_submit(driver_obj.in_transfer);
+      if (poll_err == ESP_OK) {
+        driver_obj.in_inflight = true;
+      } else {
+        ESP_LOGW(TAG_DRIVER, "IN polling submit failed: %s",
+                 esp_err_to_name(poll_err));
+        driver_obj.ep_in_halted = true;
+      }
+    }
+
+    /* 4. Expire 0x05 state-ack pacing window if the DSP suppressed a duplicate
+     *    report on an idempotent command. */
+    TickType_t now = xTaskGetTickCount();
+    if (driver_obj.awaiting_state_ack &&
+        (now - driver_obj.state_ack_start_tick) >= ack_timeout_ticks) {
+      driver_obj.awaiting_state_ack = false;
+    }
+
+    /* 5. Dispatch at most one OUT transfer when OUT 0x01 is idle */
+    if (!driver_obj.out_inflight && !driver_obj.device_gone_seen &&
+        driver_obj.dev_hdl != NULL) {
+      bool init_due = !driver_obj.init_req_sent_once ||
+                      ((now - driver_obj.last_init_req_tick) >= init_retry_ticks);
+
+      if ((driver_obj.actions & ACTION_GET_STATE) != 0U && init_due) {
+        if (driver_obj.state_req_retries >= MAX_STATE_REQ_RETRIES) {
+          ESP_LOGE(TAG_CLASS,
+                   "Hypex initial state timed out after %u attempts; closing.",
+                   (unsigned)MAX_STATE_REQ_RETRIES);
+          driver_obj.actions |= ACTION_CLOSE_DEV;
+        } else if (action_request_initial_state(&driver_obj) == ESP_OK) {
+          driver_obj.state_req_retries++;
+          driver_obj.init_req_sent_once = true;
+          driver_obj.last_init_req_tick = now;
+        }
+      } else if ((driver_obj.actions & ACTION_TRANSFER) != 0U &&
+                 s_has_valid_state && !driver_obj.awaiting_state_ack &&
+                 uxQueueMessagesWaiting(s_command_queue) > 0U) {
+        action_execute_command(&driver_obj);
+      } else if ((driver_obj.actions & ACTION_GET_FILTER_NAME) != 0U &&
+                 s_has_valid_state && !driver_obj.awaiting_state_ack &&
+                 init_due) {
+        if (driver_obj.filter_req_retries >= MAX_FILTER_REQ_RETRIES) {
+          ESP_LOGW(TAG_CLASS,
+                   "DSP filter name request timed out; continuing without name.");
+          driver_obj.actions &= ~ACTION_GET_FILTER_NAME;
+        } else if (action_request_filter_name(&driver_obj) == ESP_OK) {
+          driver_obj.filter_req_retries++;
+          driver_obj.init_req_sent_once = true;
+          driver_obj.last_init_req_tick = now;
+        }
       }
     }
   }
-  usb_host_transfer_free(driver_obj.out_transfer);
-  usb_host_transfer_free(driver_obj.in_transfer);
-  usb_host_client_deregister(driver_obj.client_hdl);
+}
+
+esp_err_t usb_driver_init(usb_state_change_cb_t on_state_change, void *cb_ctx) {
+  s_state_change_cb = on_state_change;
+  s_state_change_ctx = cb_ctx;
+
+  s_command_queue =
+      xQueueCreateStatic(COMMAND_QUEUE_LENGTH, sizeof(control_action_t),
+                         s_command_queue_storage, &s_command_queue_buf);
+  s_state_mutex = xSemaphoreCreateMutexStatic(&s_state_mutex_buf);
+  s_host_installed_sem =
+      xSemaphoreCreateBinaryStatic(&s_host_installed_sem_buf);
+
+  if (s_command_queue == NULL || s_state_mutex == NULL ||
+      s_host_installed_sem == NULL) {
+    return ESP_ERR_NO_MEM;
+  }
+
+  s_dev_opened = false;
+  s_device_connected = false;
+  s_has_valid_state = false;
+  clear_caches();
+  return ESP_OK;
+}
+
+esp_err_t usb_driver_start(UBaseType_t host_lib_prio,
+                           UBaseType_t class_driver_prio,
+                           BaseType_t core_id) {
+  /* Keep USB Host library task at >= class driver priority on the same core so
+   * bus-level pipe flush / DEV_GONE processing completes atomically. */
+  if (host_lib_prio < class_driver_prio) {
+    host_lib_prio = class_driver_prio;
+  }
+
+  BaseType_t created = xTaskCreatePinnedToCore(
+      usb_host_lib_task, "usb_host", 4096, s_host_installed_sem, host_lib_prio,
+      &s_host_task_hdl, core_id);
+  if (created != pdTRUE) {
+    return ESP_ERR_NO_MEM;
+  }
+
+  xSemaphoreTake(s_host_installed_sem, portMAX_DELAY);
+
+  created =
+      xTaskCreatePinnedToCore(usb_driver_task, "usb_driver", 4096, NULL,
+                              class_driver_prio, &s_driver_task_hdl, core_id);
+  return (created == pdTRUE) ? ESP_OK : ESP_ERR_NO_MEM;
 }

@@ -1,37 +1,62 @@
-<!DOCTYPE HTML>
-<html>
+<!DOCTYPE html>
+<html lang="en">
 
 <head>
     <title>Amp Control</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Web interface for USB Amp Control">
-    <meta name="theme-color" content="#2A3443" />
+    <meta name="description" content="Web interface for Hypex Fusion USB Amp Control">
+    <meta name="theme-color" content="#1e1e1e">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="stylesheet" type="text/css" href="index.css">
     <link rel="icon" href="/favicon.ico" type="image/x-icon">
-    <link rel="manifest" href="manifest.json">
 </head>
 
 <body>
-    <div class="container">
+    <main class="container">
 
-        <!-- Control view -->
+        <!-- Persistent Power & Telemetry Header -->
+        <section class="control-group status-panel" aria-label="Amplifier Power and Status">
+            <div class="status-header">
+                <span id="systemStatusBadge" class="status-badge status-offline" role="status" aria-live="polite">
+                    Connecting…
+                </span>
+                <span id="triggerStatusBadge" class="trigger-badge" aria-live="polite">
+                    12V Trigger: --
+                </span>
+            </div>
+
+            <div class="status-item filter-row">
+                <span class="status-label">DSP Filter:</span>
+                <span id="filterName" class="status-value" aria-live="polite">NOT CONNECTED</span>
+            </div>
+
+            <div class="power-mode-section">
+                <span class="field-caption" id="powerModeGroupLabel">Power Mode</span>
+                <div class="power-mode-grid" role="group" aria-labelledby="powerModeGroupLabel">
+                    <button id="powerAutoBtn" type="button" class="ws-control" data-power-mode="0"
+                        aria-pressed="true" disabled>Auto (12V)</button>
+                    <button id="powerOnBtn" type="button" class="ws-control" data-power-mode="1"
+                        aria-pressed="false" disabled>Force On</button>
+                    <button id="powerOffBtn" type="button" class="ws-control" data-power-mode="2"
+                        aria-pressed="false" disabled>Off</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- Main Amplifier Control View -->
         <div id="mainControlView">
-            <div class="control-group">
-                <div class="status-item"><span>Filter:</span> <span id="filterName" class="status-value">NOT
-                        CONNECTED</span>
-                </div>
-            </div>
-
-            <div class="control-group">
-                <h3>Presets</h3>
+            <section class="control-group" aria-labelledby="presetsHeading">
+                <h3 id="presetsHeading">Presets</h3>
                 <div class="presets-grid">
-                    <button id="preset1" onclick="setPreset(1)" disabled>Preset 1</button>
-                    <button id="eqBtn1" onclick="toggleEq(1)" disabled>EQ</button>
-                    <select id="source1" onchange="setSource(1)" disabled>
+                    <button id="preset1" type="button" class="amp-control" data-preset="1"
+                        aria-pressed="false" disabled>Preset 1</button>
+                    <button id="eqBtn1" type="button" class="amp-control" data-preset="1"
+                        aria-label="Preset 1 EQ" aria-pressed="false" disabled>EQ</button>
+                    <select id="source1" class="amp-control" data-preset="1"
+                        aria-label="Preset 1 Input Source" disabled>
                         <option value="0">Scan</option>
                         <option value="1">XLR</option>
                         <option value="2">RCA</option>
@@ -39,12 +64,14 @@
                         <option value="5">AES</option>
                         <option value="6">OPT</option>
                         <option value="7">EXT</option>
-
                     </select>
 
-                    <button id="preset2" onclick="setPreset(2)" disabled>Preset 2</button>
-                    <button id="eqBtn2" onclick="toggleEq(2)" disabled>EQ</button>
-                    <select id="source2" onchange="setSource(2)" disabled>
+                    <button id="preset2" type="button" class="amp-control" data-preset="2"
+                        aria-pressed="false" disabled>Preset 2</button>
+                    <button id="eqBtn2" type="button" class="amp-control" data-preset="2"
+                        aria-label="Preset 2 EQ" aria-pressed="false" disabled>EQ</button>
+                    <select id="source2" class="amp-control" data-preset="2"
+                        aria-label="Preset 2 Input Source" disabled>
                         <option value="0">Scan</option>
                         <option value="1">XLR</option>
                         <option value="2">RCA</option>
@@ -52,12 +79,14 @@
                         <option value="5">AES</option>
                         <option value="6">OPT</option>
                         <option value="7">EXT</option>
-
                     </select>
 
-                    <button id="preset3" onclick="setPreset(3)" disabled>Preset 3</button>
-                    <button id="eqBtn3" onclick="toggleEq(3)" disabled>EQ</button>
-                    <select id="source3" onchange="setSource(3)" disabled>
+                    <button id="preset3" type="button" class="amp-control" data-preset="3"
+                        aria-pressed="false" disabled>Preset 3</button>
+                    <button id="eqBtn3" type="button" class="amp-control" data-preset="3"
+                        aria-label="Preset 3 EQ" aria-pressed="false" disabled>EQ</button>
+                    <select id="source3" class="amp-control" data-preset="3"
+                        aria-label="Preset 3 Input Source" disabled>
                         <option value="0">Scan</option>
                         <option value="1">XLR</option>
                         <option value="2">RCA</option>
@@ -65,207 +94,259 @@
                         <option value="5">AES</option>
                         <option value="6">OPT</option>
                         <option value="7">EXT</option>
-
                     </select>
                 </div>
-            </div>
-            <div class="control-group">
-                <h3>Volume</h3>
-                <div class="status-item">
-                    <input type="range" min="-99" max="18" value="0" id="volumeSlider" oninput="updateVolumeLabel()"
-                        onchange="setVolume()" disabled>
-                    <span id="volumeValue" class="volumeValue">0.0 dB</span>
+            </section>
+
+            <section class="control-group" aria-labelledby="volumeHeading">
+                <div class="volume-header">
+                    <h3 id="volumeHeading">Volume</h3>
+                    <span id="volumeValue" class="volumeValue" aria-live="off">--.- dB</span>
                 </div>
-                <div class="btn-group">
-                    <button id="muteBtn" onclick="toggleMute()" disabled>Mute</button>
+
+                <div class="volume-slider-row">
+                    <input type="range" min="-99" max="0" step="0.5" value="-40" id="volumeSlider"
+                        class="amp-control" aria-label="Master Volume in dB"
+                        aria-valuemin="-99" aria-valuemax="0" aria-valuenow="-40" disabled>
                 </div>
-            </div>
-            <div class="control-group">
-                <h3>Testing</h3>
+
+                <p id="volumeClampNotice" class="inline-hint" role="status" aria-live="polite" hidden></p>
+
+                <div class="volume-actions-grid">
+                    <button id="volDownBtn" type="button" class="amp-control"
+                        aria-label="Decrease volume by 0.5 dB" disabled>&minus;0.5 dB</button>
+                    <button id="muteBtn" type="button" class="amp-control"
+                        aria-pressed="false" disabled>Mute</button>
+                    <button id="volUpBtn" type="button" class="amp-control"
+                        aria-label="Increase volume by 0.5 dB" disabled>+0.5 dB</button>
+                </div>
+
+                <div class="boost-row">
+                    <button id="boostUnlockBtn" type="button" class="amp-control boost-toggle-btn"
+                        aria-pressed="false" disabled>Unlock +18 dB Boost (0 dB Cap Active)</button>
+                </div>
+            </section>
+
+            <section class="control-group" aria-labelledby="testingHeading">
+                <h3 id="testingHeading">Blind Testing</h3>
                 <div class="button-grid">
-                    <button onclick="switchView('abControlView')" class="primary-btn" disabled>AB</button>
-                    <button onclick="switchView('abxControlView')" class="primary-btn" disabled>ABX</button>
+                    <button id="openAbViewBtn" type="button" class="primary-btn amp-control" disabled>AB</button>
+                    <button id="openAbxViewBtn" type="button" class="primary-btn amp-control" disabled>ABX</button>
                 </div>
-            </div>
+            </section>
         </div>
 
-
-        <!-- AB Test View -->
+        <!-- Blind A/B Setup View -->
         <div id="abControlView" style="display:none;">
             <h2>AB Preset Test</h2>
-
-            <!-- Setup View -->
-            <div id="setupView">
+            <div id="abSetupView">
                 <div class="control-group">
                     <h3>Test Configuration</h3>
                     <div class="form-grid">
                         <label for="abPresetA">Preset A:</label>
-                        <select id="abPresetA" oninput="sanitizePresetSelection('abPresetA', 'abPresetB')">
-                            <option value="1">1</option>
+                        <select id="abPresetA" class="amp-control">
+                            <option value="1" selected>1</option>
                             <option value="2">2</option>
                             <option value="3">3</option>
                         </select>
 
                         <label for="abPresetB">Preset B:</label>
-                        <select id="abPresetB" oninput="sanitizePresetSelection('abPresetB', 'abPresetA')">
+                        <select id="abPresetB" class="amp-control">
                             <option value="1">1</option>
                             <option value="2" selected>2</option>
                             <option value="3">3</option>
                         </select>
 
                         <label for="minTime">Min. Time (s):</label>
-                        <input type="number" id="minTime" value="5">
+                        <input type="number" id="minTime" class="amp-control" min="1" max="3599" step="1" value="5">
 
                         <label for="maxTime">Max. Time (s):</label>
-                        <input type="number" id="maxTime" value="20">
+                        <input type="number" id="maxTime" class="amp-control" min="2" max="3600" step="1" value="20">
                     </div>
                 </div>
+
                 <div class="control-group">
-                    <div class="form-grid">
-                        <input type="checkbox" id="ab_mute" name="ab_mute" checked disabled />
+                    <div class="checkbox-row">
+                        <input type="checkbox" id="ab_mute" name="ab_mute" class="amp-control" checked>
                         <label for="ab_mute">
                             <span>Mute during switching</span>
-                            <span class="label-description">masks switching between presets with and w/o FIR</span>
+                            <span class="label-description">Masks DSP reload transients between FIR and IIR presets</span>
                         </label>
                     </div>
                 </div>
+
+                <p id="abSetupWarning" class="inline-hint" role="status" aria-live="polite" hidden></p>
+                <p id="abValidationMsg" class="validation-error" role="alert" hidden></p>
+
                 <div class="btn-group">
-                    <button onclick="startABTest()" class="primary-btn">Start Test</button>
-                    <button id="backToMainBtn" onclick="switchView('mainControlView')">Back to Main Control</button>
+                    <button id="startAbBtn" type="button" class="primary-btn amp-control">Start Test</button>
+                    <button id="abSetupBackBtn" type="button" class="nav-btn">Back to Main Control</button>
                 </div>
             </div>
         </div>
 
-        <!-- Active Test View -->
+        <!-- Blind A/B Active View -->
         <div id="abActiveView" style="display:none;">
             <div class="control-group">
-                <h3>Test in Progress...</h3>
+                <h3>AB Test in Progress</h3>
                 <div class="status-item">
                     <span>Elapsed time:</span>
                     <span id="timer" class="ab-status-value">00:00</span>
                 </div>
-                <button onclick="logLike()" class="like-btn">I like this one!</button>
-            </div>
-            <button onclick="stopABTest()" class="stop-btn">Stop Test</button>
-        </div>
-
-        <!-- Results View -->
-        <div id="abResultsView" style="display:none;">
-            <div class="control-group">
-                <h3>Test Results</h3>
                 <div class="status-item">
-                    <span>Likes for Preset <span id="resultPresetA"></span>:</span>
-                    <span id="likesA" class="ab-status-value">0</span>
+                    <span>Status:</span>
+                    <span id="abSwitchStatus" class="status-value" aria-live="polite">Listening</span>
                 </div>
                 <div class="status-item">
-                    <span>Likes for Preset <span id="resultPresetB"></span>:</span>
+                    <span>Likes recorded:</span>
+                    <span id="abLikesTotal" class="ab-status-value" aria-live="polite">0</span>
+                </div>
+                <button id="abLikeBtn" type="button" class="like-btn amp-control">I like this one!</button>
+            </div>
+            <button id="stopAbBtn" type="button" class="stop-btn nav-btn">Stop Test</button>
+        </div>
+
+        <!-- Blind A/B Results View -->
+        <div id="abResultsView" style="display:none;">
+            <div class="control-group">
+                <h3>AB Test Results</h3>
+                <div class="status-item">
+                    <span>Preset <span id="resultPresetA">1</span> Likes:</span>
+                    <span id="likesA" class="ab-status-value">0</span>
+                </div>
+                <div class="status-item sub-metric">
+                    <span>Preset A Exposure:</span>
+                    <span id="exposureA" class="status-value">00:00</span>
+                </div>
+                <div class="status-item">
+                    <span>Preset <span id="resultPresetB">2</span> Likes:</span>
                     <span id="likesB" class="ab-status-value">0</span>
+                </div>
+                <div class="status-item sub-metric">
+                    <span>Preset B Exposure:</span>
+                    <span id="exposureB" class="status-value">00:00</span>
                 </div>
             </div>
             <div class="btn-group">
-                <button onclick="resetABTest()" class="primary-btn">New Test</button>
-                <button id="backToMainBtn" onclick="stopABTestMode()">Back to Main Control</button>
+                <button id="resetAbBtn" type="button" class="primary-btn ws-control">New Test</button>
+                <button id="abResultsBackBtn" type="button" class="nav-btn">Back to Main Control</button>
             </div>
         </div>
 
+        <!-- Blind ABX Setup View -->
         <div id="abxControlView" style="display:none;">
-            <!-- ABX Test View -->
             <h2>ABX Preset Test</h2>
-
-            <!-- Setup View -->
-            <div id="setupView">
+            <div id="abxSetupView">
                 <div class="control-group">
                     <h3>Test Configuration</h3>
                     <div class="form-grid">
                         <label for="abxPresetA">Preset A:</label>
-                        <select id="abxPresetA" oninput="sanitizePresetSelection('abxPresetA', 'abxPresetB')">
-                            <option value="1">1</option>
+                        <select id="abxPresetA" class="amp-control">
+                            <option value="1" selected>1</option>
                             <option value="2">2</option>
                             <option value="3">3</option>
                         </select>
 
                         <label for="abxPresetB">Preset B:</label>
-                        <select id="abxPresetB" oninput="sanitizePresetSelection('abxPresetB', 'abxPresetA')">
+                        <select id="abxPresetB" class="amp-control">
                             <option value="1">1</option>
                             <option value="2" selected>2</option>
                             <option value="3">3</option>
                         </select>
-                        <label for="abxTrials">Trials:</label>
-                        <input type="number" id="abxTrials" value="16">
+
+                        <label for="abxTrials">Trials (5–100):</label>
+                        <input type="number" id="abxTrials" class="amp-control" min="5" max="100" step="1" value="16">
                     </div>
                 </div>
+
                 <div class="control-group">
-                    <div class="form-grid">
-                        <input type="checkbox" id="abx_mute" name="abx_mute" checked disabled />
+                    <div class="checkbox-row">
+                        <input type="checkbox" id="abx_mute" name="abx_mute" class="amp-control" checked>
                         <label for="abx_mute">
                             <span>Mute during switching</span>
-                            <span class="label-description">masks switching between presets with and w/o FIR</span>
+                            <span class="label-description">Masks DSP reload transients between FIR and IIR presets</span>
                         </label>
                     </div>
                 </div>
+
+                <p id="abxSetupWarning" class="inline-hint" role="status" aria-live="polite" hidden></p>
+                <p id="abxValidationMsg" class="validation-error" role="alert" hidden></p>
+
                 <div class="btn-group">
-                    <button onclick="startAbxTest()" class="primary-btn">Start Test</button>
-                    <button id="backToMainBtn" onclick="switchView('mainControlView')">Back to Main Control</button>
+                    <button id="startAbxBtn" type="button" class="primary-btn amp-control">Start Test</button>
+                    <button id="abxSetupBackBtn" type="button" class="nav-btn">Back to Main Control</button>
                 </div>
             </div>
         </div>
 
-        <!-- Active Test View -->
+        <!-- Blind ABX Active View -->
         <div id="abxActiveView" style="display:none;">
             <div class="control-group">
-                <h3>Test in Progress... (<span id="abxIteration">0</span>/<span id="abxOverallTrials">0</span>)</h3>
+                <h3>Trial <span id="abxIteration">1</span> of <span id="abxOverallTrials">16</span></h3>
+                <div class="status-item">
+                    <span>Status:</span>
+                    <span id="abxSwitchStatus" class="status-value" aria-live="polite">Listening to A</span>
+                </div>
                 <div class="btn-group">
-                    <div class="button-grid">
-                        <button onclick="presetABX('abxPresetABtn')" id="abxPresetABtn" disabled>A</button>
-                        <button onclick="presetABX('abxPresetBBtn')" id="abxPresetBBtn" disabled>B</button>
+                    <div class="button-grid" role="group" aria-label="Reference Presets">
+                        <button id="abxPresetABtn" type="button" class="amp-control" data-slot="0"
+                            aria-pressed="true" disabled>Listen A</button>
+                        <button id="abxPresetBBtn" type="button" class="amp-control" data-slot="1"
+                            aria-pressed="false" disabled>Listen B</button>
                     </div>
-                    <button onclick="presetABX('abxPresetXBtn')" id="abxPresetXBtn" disabled>X</button>
+                    <button id="abxPresetXBtn" type="button" class="amp-control" data-slot="2"
+                        aria-pressed="false" disabled>Listen X</button>
                 </div>
             </div>
+
             <div class="control-group">
-                <div class="button-grid">
-                    <button onclick="xIs('presetA')" disabled>X is A</button>
-                    <button onclick="xIs('presetB')" disabled>X is B</button>
+                <div class="button-grid" role="group" aria-label="Identify Preset X">
+                    <button id="abxGuessABtn" type="button" class="amp-control" data-guess="true" disabled>X is A</button>
+                    <button id="abxGuessBBtn" type="button" class="amp-control" data-guess="false" disabled>X is B</button>
                 </div>
             </div>
-            <button onclick="stopABXTest()" class="stop-btn">Stop Test</button>
+
+            <button id="stopAbxBtn" type="button" class="stop-btn nav-btn">Stop Test</button>
         </div>
 
-        <!-- Results View -->
+        <!-- Blind ABX Results View -->
         <div id="abxResultsView" style="display:none;">
             <div class="control-group">
-                <h3>Test Results</h3>
+                <h3>ABX Test Results</h3>
                 <div class="status-item">
-                    <span>A: </span>
-                    <span class="ab-status-value">Preset <span id="abxResultPresetA">0</span></span>
+                    <span>Slot A:</span>
+                    <span class="ab-status-value">Preset <span id="abxResultPresetA">1</span></span>
                 </div>
                 <div class="status-item">
-                    <span>B: </span>
-                    <span class="ab-status-value">Preset <span id="abxResultPresetB">0</span></span>
+                    <span>Slot B:</span>
+                    <span class="ab-status-value">Preset <span id="abxResultPresetB">2</span></span>
                 </div>
             </div>
+
             <div class="control-group">
                 <div class="status-item">
-                    <span>Total Trials (n): </span>
+                    <span>Completed Trials (n):</span>
                     <span class="ab-status-value" id="abxResultTrials">0</span>
                 </div>
                 <div class="status-item">
-                    <span>Correct Answers (k): </span>
+                    <span>Correct Answers (k):</span>
                     <span class="ab-status-value" id="abxResultCorrect">0</span>
                 </div>
                 <div class="status-item">
-                    <span>P-Value: </span>
-                    <span id="abxResultPValue">0</span>
+                    <span>P-Value:</span>
+                    <span id="abxResultPValue">N/A</span>
                 </div>
             </div>
-            <div class="control-group interpretation" id="interpretation">
-            </div>
+
+            <div class="control-group interpretation" id="interpretation" aria-live="polite"></div>
+
             <div class="btn-group">
-                <button onclick="resetABXTest()" class="primary-btn">New Test</button>
-                <button id="backToMainBtn" onclick="switchView('mainControlView')">Back to Main Control</button>
+                <button id="resetAbxBtn" type="button" class="primary-btn ws-control">New Test</button>
+                <button id="abxResultsBackBtn" type="button" class="nav-btn">Back to Main Control</button>
             </div>
         </div>
-    </div>
+
+    </main>
 
     <script src="index.js"></script>
 </body>

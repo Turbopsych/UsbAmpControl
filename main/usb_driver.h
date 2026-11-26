@@ -2,12 +2,23 @@
 #define USB_DRIVER_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
-#include <esp_err.h>
+#include "esp_err.h"
+#include "freertos/FreeRTOS.h"
 
-#define FILTER_NAME_MAX_LEN 64
+#define HYPEX_PACKET_SIZE 64
+#define HYPEX_FILTER_NAME_MAX_LEN 64
 
+#define HYPEX_VOLUME_MIN_DB (-99)
+#define HYPEX_VOLUME_MAX_DB (18)
+#define HYPEX_VOLUME_MIN_CENTI_DB (-9900)
+#define HYPEX_VOLUME_MAX_CENTI_DB (1800)
+
+/**
+ * @brief Hypex Fusion amplifier input source identifiers.
+ */
 typedef enum {
   SOURCE_SCAN = 0,
   SOURCE_XLR = 1,
@@ -15,47 +26,110 @@ typedef enum {
   SOURCE_SPDIF = 4,
   SOURCE_AES = 5,
   SOURCE_OPT = 6,
-  SOURCE_EXT = 7
+  SOURCE_EXT = 7,
 } input_source_t;
 
+/**
+ * @brief Hypex Fusion preset slot identifiers.
+ */
 typedef enum {
+  PRESET_NONE = 0,
   PRESET_1 = 1,
   PRESET_2 = 2,
-  PRESET_3 = 3
+  PRESET_3 = 3,
 } preset_t;
 
+/**
+ * @brief Complete thread-safe snapshot of the Hypex DSP amplifier state.
+ */
 typedef struct {
+  bool usb_connected;
+  bool has_valid_state;
   preset_t preset;
+  int16_t volume_centi_db;
   float volume_db;
   bool is_muted;
   input_source_t current_source;
   input_source_t preset_source[3];
   bool is_eq_on[3];
-} state_t;
+  char filter_name[HYPEX_FILTER_NAME_MAX_LEN];
+} usb_amp_state_t;
 
+/**
+ * @brief Command types accepted by the USB HID control queue.
+ */
 typedef enum {
-  ACTION_SET_PRESET,
-  ACTION_SET_VOLUME,
-  ACTION_SET_SOURCE_P1,
-  ACTION_SET_SOURCE_P2,
-  ACTION_SET_SOURCE_P3,
-  ACTION_SET_MUTE,
-  ACTION_SET_EQ_P1,
-  ACTION_SET_EQ_P2,
-  ACTION_SET_EQ_P3,
+  ACTION_SET_PRESET = 0, /**< value: 1..3 */
+  ACTION_SET_VOLUME,     /**< value: centi-dB (dB * 100), [-9900..1800] */
+  ACTION_SET_SOURCE_P1,  /**< value: input_source_t */
+  ACTION_SET_SOURCE_P2,  /**< value: input_source_t */
+  ACTION_SET_SOURCE_P3,  /**< value: input_source_t */
+  ACTION_SET_MUTE,       /**< value: 0 (unmute) or 1 (mute) */
+  ACTION_SET_EQ_P1,      /**< value: 0 (off) or 1 (on) */
+  ACTION_SET_EQ_P2,      /**< value: 0 (off) or 1 (on) */
+  ACTION_SET_EQ_P3,      /**< value: 0 (off) or 1 (on) */
 } control_action_type_t;
 
+/**
+ * @brief Queued control command sent to the USB HID driver task.
+ *
+ * Uses int16_t so centi-dB volume values (-9900..+1800) pass without narrowing.
+ */
 typedef struct {
   control_action_type_t action;
-  int8_t value;
+  int16_t value;
 } control_action_t;
 
-void usb_driver_task(void *arg);
+/**
+ * @brief Callback invoked whenever cached Hypex USB state or connection changes.
+ */
+typedef void (*usb_state_change_cb_t)(void *ctx);
 
-void enqueue_command(control_action_t command);
+/**
+ * @brief Return true if @p source is a valid Hypex input_source_t enum value.
+ */
+static inline bool usb_driver_is_valid_source(int source) {
+  return (source >= SOURCE_SCAN && source <= SOURCE_EXT && source != 3);
+}
 
-void get_state(state_t *state);
-void get_filter_name(char *name);
-bool is_device_connected(void);
+/**
+ * @brief Initialize USB driver queues, mutexes, and state-change callback.
+ *
+ * Must be called before spawning tasks that invoke usb_driver_enqueue_command()
+ * or usb_driver_get_state().
+ */
+esp_err_t usb_driver_init(usb_state_change_cb_t on_state_change, void *cb_ctx);
+
+/**
+ * @brief Start the USB Host library task and Hypex class driver task on @p core_id.
+ */
+esp_err_t usb_driver_start(UBaseType_t host_lib_prio,
+                           UBaseType_t class_driver_prio,
+                           BaseType_t core_id);
+
+/**
+ * @brief Validate and enqueue an amplifier control command.
+ */
+esp_err_t usb_driver_enqueue_command(control_action_t command);
+
+/**
+ * @brief Populate @p out_state with an atomic snapshot of the cached amplifier state.
+ */
+void usb_driver_get_state(usb_amp_state_t *out_state);
+
+/**
+ * @brief Copy the cached active DSP filter name into @p out_name (NUL-terminated).
+ */
+void usb_driver_get_filter_name(char *out_name, size_t max_len);
+
+/**
+ * @brief Return true if the Hypex USB device is currently enumerated and open.
+ */
+bool usb_driver_is_connected(void);
+
+/**
+ * @brief Return true once at least one valid 0x05 status report has been cached.
+ */
+bool usb_driver_has_valid_state(void);
 
 #endif  // USB_DRIVER_H

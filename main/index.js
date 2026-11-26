@@ -1,486 +1,1340 @@
-var gateway = `ws://${window.location.hostname}/ws`;
-var websocket;
+(function () {
+    'use strict';
 
-// AB
-var currentPreset = 0;
-const abData = {
-    mutedSwitch: false,
-    likesA: 0,
-    likesB: 0,
-};
+    /* ====================================================================== *
+     * 1. Protocol Constants & Centralized Application State                  *
+     * ====================================================================== */
 
-// ABX
-const abxData = {
-    mutedSwitch: false,
-    presetA: 0,
-    presetB: 0,
-    trials: 0,
-    correct: 0,
-    iteration: 1,
-    presetX: 0,
-};
+    const VIEW_IDS = [
+        'mainControlView',
+        'abControlView',
+        'abActiveView',
+        'abResultsView',
+        'abxControlView',
+        'abxActiveView',
+        'abxResultsView',
+    ];
 
-// websocket
-window.addEventListener('load', onLoad);
-
-function onLoad(event) {
-    initWebSocket();
-}
-
-function initWebSocket() {
-    if (window.location.hostname === "127.0.0.1") {
-        console.log('Detected localhost: Entering test mode');
-        websocket = { send: wsSendMock, readyState: WebSocket.OPEN };
-        onOpen();
-        return;
-    }
-    console.log('Trying to open a WebSocket connection...');
-    websocket = new WebSocket(gateway);
-    websocket.onopen = onOpen;
-    websocket.onclose = onClose;
-    websocket.onmessage = onMessage;
-}
-
-function onOpen(event) {
-    console.log('Connection opened');
-    sendCommand('get_state', 0);
-}
-
-function onClose(event) {
-    console.log('Connection closed');
-    websocket = null;
-    setTimeout(initWebSocket, 2000);
-}
-
-function onMessage(event) {
-    console.log('Received: ', event.data);
-    const state = JSON.parse(event.data);
-    updateUI(state);
-}
-
-var wsSendMock = function (jsonString) {
-    const data = JSON.parse(jsonString);
-    const action = data.action;
-    const value = data.value;
-
-    var response;
-    switch (action) {
-        case 'start_test':
-            response = {
-                ab_test: {
-                    preset_a: value.preset_a,
-                    preset_b: value.preset_b,
-                    is_running: true,
-                    is_finished: false
-                }
-            };
-            break;
-        case 'stop_test':
-            response = {
-                ab_test: {
-                    is_running: false,
-                    is_finished: true
-                }
-            };
-            break;
-        case 'get_state':
-            response = {
-                amp_state: {
-                    filter_name: 'test mode',
-                    is_muted: false,
-                    preset: 1,
-                    eq_on: [false, true, true],
-                    preset_source: [4, 1, 0],
-                    current_source: 2,
-                    volume_db: -42
-                }
-            }
-            break;
-        default:
-            return;
-    }
-    onMessage({ data: JSON.stringify(response) });
-}
-
-function sendCommand(action, value) {
-    const data = { action: action, value: value };
-    const jsonString = JSON.stringify(data);
-    if (websocket && websocket.readyState === WebSocket.OPEN) {
-        websocket.send(jsonString);
-        return;
-    }
-    console.log('Websocket not connected failed to send data ' + jsonString);
-}
-
-// Control
-function setPreset(preset) {
-    updatePresetButtons(preset);
-    sendCommand('set_preset', preset);
-}
-
-function setVolume() {
-    var volume = document.getElementById('volumeSlider').value;
-    sendCommand('set_volume', parseInt(volume));
-}
-
-function updateVolumeLabel() {
-    var volume = document.getElementById('volumeSlider').value;
-    document.getElementById('volumeValue').innerHTML = parseInt(volume).toFixed(1) + ' dB';
-}
-
-function toggleMute() {
-    var mute = document.getElementById('muteBtn').classList.toggle('active');
-    sendCommand('set_mute', mute);
-}
-
-function toggleEq(preset) {
-    var turnOnEq = document.getElementById('eqBtn' + preset).classList.toggle('active');
-    sendCommand('set_eq_p' + preset, turnOnEq);
-}
-
-function setSource(preset) {
-    var source = document.getElementById('source' + preset).value;
-    sendCommand('set_source_p' + preset, parseInt(source));
-}
-
-
-// ABX tests
-
-// p-value
-// Function to calculate factorial
-function factorial(n) {
-    if (n < 0) return NaN;
-    if (n === 0 || n === 1) return 1;
-    let result = 1;
-    for (let i = 2; i <= n; i++) {
-        result *= i;
-    }
-    return result;
-}
-
-// Function to calculate binomial coefficient C(n, k)
-function combinations(n, k) {
-    if (k < 0 || k > n) {
-        return 0;
-    }
-    if (k === 0 || k === n) {
-        return 1;
-    }
-    if (k > n / 2) {
-        k = n - k;
-    }
-    let res = 1;
-    for (let i = 1; i <= k; i++) {
-        res = res * (n - i + 1) / i;
-    }
-    return res;
-}
-
-// Function to calculate binomial probability mass function P(X=k)
-function binomialPMF(n, k) {
-    const p = 0.5; // Probability of success for ABX test
-    const C_nk = combinations(n, k);
-    return C_nk * Math.pow(p, k) * Math.pow(1 - p, n - k);
-}
-
-// Function to calculate the p-value for an ABX test
-// This is the cumulative probability of getting k or more correct answers
-function calculateABXPValue(totalTrials, correctAnswers) {
-    if (totalTrials < 0 || correctAnswers < 0 || correctAnswers > totalTrials) {
-        return NaN; // Invalid input
-    }
-
-    let pValue = 0;
-    for (let i = correctAnswers; i <= totalTrials; i++) {
-        pValue += binomialPMF(totalTrials, i);
-    }
-    return pValue;
-}
-
-function updateABXPresetButtons(enabledPresetBtnId) {
-    ['abxPresetABtn', 'abxPresetBBtn', 'abxPresetXBtn'].forEach((id) => {
-        document.getElementById(id).className = (enabledPresetBtnId === id) ? 'active' : '';
-    });
-}
-
-function presetABX(presetBtnId) {
-    updateABXPresetButtons(presetBtnId);
-    if (abxData.mutedSwitch) {
-        sendCommand('set_mute', true);
-    }
-    switch (presetBtnId) {
-        case 'abxPresetABtn':
-            setPreset(abxData.presetA);
-            break;
-        case 'abxPresetBBtn':
-            setPreset(abxData.presetB);
-            break;
-        case 'abxPresetXBtn':
-            setPreset(abxData.presetX);
-            break;
-    }
-    if (abxData.mutedSwitch) {
-        setTimeout(sendCommand, 1000, 'set_mute', false);
-    }
-}
-
-function startAbxTest() {
-    abxData.mutedSwitch = document.getElementById('abx_mute').checked;
-    abxData.presetA = parseInt(document.getElementById('abxPresetA').value);
-    abxData.presetB = parseInt(document.getElementById('abxPresetB').value);
-    abxData.trials = parseInt(document.getElementById('abxTrials').value);
-    abxData.correct = 0;
-    abxData.iteration = 0;
-    abxData.presetX = Math.random() < 0.5 ? abxData.presetA : abxData.presetB;
-
-    document.getElementById('abxOverallTrials').textContent = abxData.trials;
-
-    // start with A
-    presetABX('abxPresetABtn');
-    switchView('abxActiveView');
-}
-
-function resetABXTest() {
-    switchView('abxControlView');
-}
-
-function stopABXTest() {
-    const pValue = calculateABXPValue(abxData.trials, abxData.correct);
-    document.getElementById('abxResultPresetA').textContent = abxData.presetA;
-    document.getElementById('abxResultPresetB').textContent = abxData.presetB;
-    document.getElementById('abxResultTrials').textContent = abxData.iteration;
-    document.getElementById('abxResultCorrect').textContent = abxData.correct;
-
-    const abxResultPValue = document.getElementById('abxResultPValue');
-    abxResultPValue.textContent = pValue.toFixed(4);
-    const interpretationDisplay = document.getElementById('interpretation');
-    // Interpretation (common significance level alpha = 0.05)
-    const alpha = 0.05;
-    if (pValue <= alpha) {
-        interpretationDisplay.textContent =
-            `Since the chance of the results being random is very low (${pValue.toFixed(4) * 100}%) — well below the 5% cutoff — we can conclude there is a real, significant difference.`;
-        abxResultPValue.classList.remove('abx-fail');
-        abxResultPValue.classList.add('abx-success');
-    } else {
-        interpretationDisplay.textContent =
-            `Since the ${pValue.toFixed(4) * 100}% chance of the results being random is well above the 5% cutoff, we cannot conclude there's a real difference.`;
-        abxResultPValue.classList.remove('abx-success');
-        abxResultPValue.classList.add('abx-fail');
-    }
-
-    switchView('abxResultsView');
-}
-
-function getAbxPresetNumber(preset) {
-    switch (preset) {
-        case 'presetA':
-            return abxData.presetA;
-        case 'presetB':
-            return abxData.presetB;
-    }
-}
-
-function xIs(preset) {
-    if (abxData.presetX === getAbxPresetNumber(preset)) {
-        abxData.correct++;
-    }
-    abxData.iteration++;
-    if (abxData.iteration >= abxData.trials) {
-        stopABXTest();
-    }
-    // New X
-    abxData.presetX = Math.random() < 0.5 ? abxData.presetA : abxData.presetB;
-    document.getElementById('abxIteration').textContent = abxData.iteration;
-    console.log(abxData.presetX);
-}
-
-// AB tests
-const timerEl = document.getElementById('timer');
-var startTime;
-var timerInterval; // Stores the interval ID for updating the stopwatch
-
-function formatTime(timeInMs) {
-    const totalSeconds = Math.floor(timeInMs / 1000); // Convert to total seconds
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-
-    // Pad with leading zeros
-    const pad = (num, length = 2) => num.toString().padStart(length, '0');
-
-    return `${pad(minutes)}:${pad(seconds)}`;
-}
-
-function updateTimer() {
-    // Calculate current elapsed time: current time - start time + previously elapsed time
-    const currentTime = Date.now();
-    const elapsedTime = currentTime - startTime;
-    timerEl.textContent = formatTime(elapsedTime);
-}
-
-function startTimer() {
-    timerEl.textContent = '00:00';
-    startTime = Date.now();
-    timerInterval = setInterval(updateTimer, 1000);
-}
-
-function startABTest() {
-    abData.mutedSwitch = document.getElementById('ab_mute').checked;
-    abData.presetA = parseInt(document.getElementById('abPresetA').value);
-    abData.presetB = parseInt(document.getElementById('abPresetB').value);
-    abData.likesA = 0;
-    abData.likesB = 0;
-
-    const testConfig = {
-        preset_a: abData.presetA,
-        preset_b: abData.presetB,
-        min_time: parseInt(document.getElementById('minTime').value),
-        max_time: parseInt(document.getElementById('maxTime').value),
+    const POWER_MODE = {
+        AUTO: 0,
+        FORCE_ON: 1,
+        FORCE_OFF: 2,
     };
 
-    if (testConfig.min_time >= testConfig.max_time) {
-        alert("Min. time must be less than max. time.");
-        return;
+    const POWER_STATE = {
+        OFF: 0,
+        COOLDOWN: 1,
+        POWERING_ON: 2,
+        ON: 3,
+        SHUTTING_DOWN: 4,
+    };
+
+    const BLIND_MODE = {
+        NONE: 0,
+        AB: 1,
+        ABX: 2,
+    };
+
+    const ABX_SLOT = {
+        A: 0,
+        B: 1,
+        X: 2,
+    };
+
+    const VOLUME_MIN_DB = -99.0;
+    const VOLUME_SOFT_MAX_DB = 0.0;
+    const VOLUME_BOOST_MAX_DB = 18.0;
+    const VOLUME_STEP_DB = 0.5;
+    const VOLUME_MAX_TAP_JUMP_DB = 6.0;
+    const VOLUME_THROTTLE_MS = 100;
+    const VOLUME_ECHO_SETTLE_MS = 280;
+
+    const WS_RECONNECT_MIN_MS = 1000;
+    const WS_RECONNECT_MAX_MS = 15000;
+
+    const SCAN_SOURCE_LABELS = {
+        1: 'Scan (XLR)',
+        2: 'Scan (RCA)',
+        4: 'Scan (SPDIF)',
+        5: 'Scan (AES)',
+        6: 'Scan (OPT)',
+        7: 'Scan (EXT)',
+    };
+
+    const SOURCE_NAMES = {
+        0: 'Scan',
+        1: 'XLR',
+        2: 'RCA',
+        4: 'SPDIF',
+        5: 'AES',
+        6: 'OPT',
+        7: 'EXT',
+    };
+
+    const AppState = {
+        wsConnected: false,
+        usbConnected: false,
+        hasSyncedVolume: false,
+        activeView: 'mainControlView',
+        currentPreset: 0,
+        presetSources: [0, 0, 0],
+        serverTestMode: BLIND_MODE.NONE,
+        isTestSwitching: false,
+
+        power: {
+            mode: POWER_MODE.AUTO,
+            state: POWER_STATE.OFF,
+            relayOn: false,
+            activeTriggerPreset: 0,
+            offDelayRemainingMs: 0,
+            cooldownRemainingMs: 0,
+            receivedAtMs: 0,
+            countdownInterval: null,
+        },
+
+        volume: {
+            currentDb: -40.0,
+            boostUnlocked: false,
+            isDragging: false,
+            pointerJustStarted: false,
+            ignoreEchoUntilMs: 0,
+            throttleTimer: null,
+            pendingSendDb: null,
+            clampHintTimer: null,
+        },
+
+        ab: {
+            startTimeMs: 0,
+            timerInterval: null,
+        },
+    };
+
+    /* ====================================================================== *
+     * 2. Helpers, View Router, & Scoped Control Enablement                   *
+     * ====================================================================== */
+
+    function snapHalfDb(value) {
+        return Math.round(value * 2) / 2;
     }
-    switchView('abActiveView');
-    sendCommand('start_test', testConfig);
-}
 
-function resetABTest() {
-    switchView('abControlView');
-}
-
-function stopABTest() {
-    sendCommand('stop_test', 0);
-
-    clearInterval(timerInterval);
-
-    document.getElementById('likesA').textContent = abData.likesA;
-    document.getElementById('likesB').textContent = abData.likesB;
-    switchView('abResultsView');
-}
-
-function stopABTestMode() {
-    sendCommand('disable_test_mode', 0);
-    switchView('mainControlView');
-}
-
-function stopABXTestMode() {
-    sendCommand('disable_test_mode', 0);
-    switchView('mainControlView');
-}
-
-function logLike() {
-    switch (currentPreset) {
-        case abData.presetA:
-            abData.likesA++;
-            break;
-        case abData.presetB:
-            abData.likesB++;
-            break;
-        default:
-            console.error('Trying to log like for unkown preset ' + currentPreset);
+    function clampVolume(db, boostUnlocked) {
+        const maxDb = boostUnlocked ? VOLUME_BOOST_MAX_DB : VOLUME_SOFT_MAX_DB;
+        return Math.min(maxDb, Math.max(VOLUME_MIN_DB, snapHalfDb(db)));
     }
-}
 
-// UI things
-function sanitizePresetSelection(a, b) {
-    const x = parseInt(document.getElementById(a).value);
-    const y = parseInt(document.getElementById(b).value);
-    if (x === y) {
-        document.getElementById(b).value = [1, 2, 3].filter(value => value !== x)[0];
+    function formatDb(db) {
+        const rounded = snapHalfDb(db);
+        const prefix = rounded > 0 ? '+' : '';
+        return `${prefix}${rounded.toFixed(1)} dB`;
     }
-}
 
-function switchView(viewId) {
-    document.getElementById('mainControlView').style.display = viewId === 'mainControlView' ? 'block' : 'none';
-
-    document.getElementById('abControlView').style.display = viewId === 'abControlView' ? 'block' : 'none';
-    document.getElementById('abActiveView').style.display = viewId === 'abActiveView' ? 'block' : 'none';
-    document.getElementById('abResultsView').style.display = viewId === 'abResultsView' ? 'block' : 'none';
-
-    document.getElementById('abxControlView').style.display = viewId === 'abxControlView' ? 'block' : 'none';
-    document.getElementById('abxActiveView').style.display = viewId === 'abxActiveView' ? 'block' : 'none';
-    document.getElementById('abxResultsView').style.display = viewId === 'abxResultsView' ? 'block' : 'none';
-
-    if (viewId === 'abActiveView') {
-        startTimer();
+    function formatDurationMs(ms) {
+        const safeMs = Math.max(0, Number(ms) || 0);
+        const totalSeconds = Math.floor(safeMs / 1000);
+        const minutes = Math.floor(totalSeconds / 60).toString().padStart(2, '0');
+        const seconds = (totalSeconds % 60).toString().padStart(2, '0');
+        return `${minutes}:${seconds}`;
     }
-}
 
-function updatePresetButtons(enabledPreset) {
-    ['preset1', 'preset2', 'preset3'].forEach((id, index) => {
-        document.getElementById(id).className = (enabledPreset === (index + 1)) ? 'active' : '';
+    function setPressedState(el, pressed) {
+        const isPressed = Boolean(pressed);
+        el.classList.toggle('active', isPressed);
+        el.setAttribute('aria-pressed', isPressed ? 'true' : 'false');
+    }
+
+    const Router = {
+        switchView(targetViewId) {
+            VIEW_IDS.forEach((viewId) => {
+                const el = document.getElementById(viewId);
+                if (el) {
+                    el.style.display = viewId === targetViewId ? 'block' : 'none';
+                }
+            });
+
+            const enteringAbActive =
+                targetViewId === 'abActiveView' && AppState.activeView !== 'abActiveView';
+            const leavingAbActive =
+                targetViewId !== 'abActiveView' && AppState.activeView === 'abActiveView';
+
+            AppState.activeView = targetViewId;
+
+            if (enteringAbActive) {
+                BlindTestController.ensureTimerRunning();
+            } else if (leavingAbActive) {
+                BlindTestController.stopTimer();
+            }
+
+            if (targetViewId === 'abControlView') {
+                BlindTestController.updateSetupSourceHint('abPresetA', 'abPresetB', 'abSetupWarning');
+            } else if (targetViewId === 'abxControlView') {
+                BlindTestController.updateSetupSourceHint('abxPresetA', 'abxPresetB', 'abxSetupWarning');
+            }
+        },
+
+        syncControlStates() {
+            const wsReady = AppState.wsConnected;
+            const ampReady = AppState.wsConnected && AppState.usbConnected;
+
+            document.querySelectorAll('.ws-control').forEach((el) => {
+                el.disabled = !wsReady;
+            });
+
+            document.querySelectorAll('.amp-control').forEach((el) => {
+                el.disabled = !ampReady;
+            });
+
+            /* During an active blind switch mute window, lock test voting/slot buttons */
+            if (ampReady && AppState.isTestSwitching) {
+                [
+                    'abLikeBtn',
+                    'abxPresetABtn',
+                    'abxPresetBBtn',
+                    'abxPresetXBtn',
+                    'abxGuessABtn',
+                    'abxGuessBBtn',
+                ].forEach((id) => {
+                    const btn = document.getElementById(id);
+                    if (btn) {
+                        btn.disabled = true;
+                    }
+                });
+            }
+
+            document.body.classList.toggle('connected', ampReady);
+        },
+    };
+
+    /* ====================================================================== *
+     * 3. Power Mode Controls & Telemetry Banner                              *
+     * ====================================================================== */
+
+    const PowerControls = {
+        init() {
+            document.querySelectorAll('[data-power-mode]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    const mode = parseInt(btn.getAttribute('data-power-mode'), 10);
+                    WsClient.sendCommand('set_power_mode', mode);
+                });
+            });
+        },
+
+        render(power) {
+            AppState.power.mode = Number(power.mode) || 0;
+            AppState.power.state = Number(power.state) || 0;
+            AppState.power.relayOn = Boolean(power.relay_on);
+            AppState.power.activeTriggerPreset = Number(power.active_trigger_preset) || 0;
+            AppState.power.offDelayRemainingMs = Number(power.off_delay_remaining_ms) || 0;
+            AppState.power.cooldownRemainingMs = Number(power.cooldown_remaining_ms) || 0;
+            AppState.power.receivedAtMs = Date.now();
+
+            document.querySelectorAll('[data-power-mode]').forEach((btn) => {
+                const btnMode = parseInt(btn.getAttribute('data-power-mode'), 10);
+                setPressedState(btn, btnMode === AppState.power.mode);
+            });
+
+            const triggerEl = document.getElementById('triggerStatusBadge');
+            triggerEl.textContent =
+                AppState.power.activeTriggerPreset > 0
+                    ? `12V Trigger: P${AppState.power.activeTriggerPreset}`
+                    : '12V Trigger: Idle';
+
+            this.syncCountdownTimer();
+            this.renderStatusBadge();
+        },
+
+        syncCountdownTimer() {
+            const needsTick =
+                AppState.wsConnected &&
+                (AppState.power.state === POWER_STATE.COOLDOWN ||
+                    AppState.power.state === POWER_STATE.SHUTTING_DOWN);
+
+            if (needsTick && AppState.power.countdownInterval === null) {
+                AppState.power.countdownInterval = setInterval(() => {
+                    this.renderStatusBadge();
+                }, 250);
+            } else if (!needsTick && AppState.power.countdownInterval !== null) {
+                clearInterval(AppState.power.countdownInterval);
+                AppState.power.countdownInterval = null;
+            }
+        },
+
+        stopCountdownTimer() {
+            if (AppState.power.countdownInterval !== null) {
+                clearInterval(AppState.power.countdownInterval);
+                AppState.power.countdownInterval = null;
+            }
+        },
+
+        renderStatusBadge() {
+            const badgeEl = document.getElementById('systemStatusBadge');
+            badgeEl.className = 'status-badge';
+
+            if (!AppState.wsConnected) {
+                badgeEl.classList.add('status-offline');
+                badgeEl.textContent = 'Offline — Reconnecting…';
+                return;
+            }
+
+            const elapsedSinceRx = Math.max(0, Date.now() - AppState.power.receivedAtMs);
+
+            switch (AppState.power.state) {
+                case POWER_STATE.COOLDOWN: {
+                    const remSec = Math.max(
+                        0,
+                        Math.ceil((AppState.power.cooldownRemainingMs - elapsedSinceRx) / 1000)
+                    );
+                    badgeEl.classList.add('status-pending');
+                    badgeEl.textContent =
+                        remSec > 0 ? `SMPS Cooldown (${remSec}s)` : 'Standby (Relay OFF)';
+                    break;
+                }
+                case POWER_STATE.POWERING_ON:
+                    badgeEl.classList.add('status-pending');
+                    badgeEl.textContent = 'Powering On — Waiting for USB…';
+                    break;
+                case POWER_STATE.SHUTTING_DOWN: {
+                    const remSec = Math.max(
+                        0,
+                        Math.ceil((AppState.power.offDelayRemainingMs - elapsedSinceRx) / 1000)
+                    );
+                    badgeEl.classList.add('status-pending');
+                    badgeEl.textContent = `Auto-Off Delay (${remSec}s)`;
+                    break;
+                }
+                case POWER_STATE.ON:
+                    if (AppState.usbConnected) {
+                        badgeEl.classList.add('status-online');
+                        badgeEl.textContent = 'Amp Online';
+                    } else {
+                        badgeEl.classList.add('status-pending');
+                        badgeEl.textContent = 'Relay ON — Waiting for USB…';
+                    }
+                    break;
+                case POWER_STATE.OFF:
+                default:
+                    if (AppState.usbConnected) {
+                        badgeEl.classList.add('status-online');
+                        badgeEl.textContent = 'Amp Online (USB)';
+                    } else {
+                        badgeEl.classList.add('status-standby');
+                        badgeEl.textContent = 'Standby (Relay OFF)';
+                    }
+                    break;
+            }
+        },
+    };
+
+    /* ====================================================================== *
+     * 4. Main Amplifier Controls & Safe Volume Handling                      *
+     * ====================================================================== */
+
+    const AmpControls = {
+        init() {
+            [1, 2, 3].forEach((preset) => {
+                document.getElementById(`preset${preset}`).addEventListener('click', () => {
+                    WsClient.sendCommand('set_preset', preset);
+                });
+                document.getElementById(`eqBtn${preset}`).addEventListener('click', (event) => {
+                    const currentlyActive = event.currentTarget.classList.contains('active');
+                    WsClient.sendCommand(`set_eq_p${preset}`, !currentlyActive);
+                });
+                document.getElementById(`source${preset}`).addEventListener('change', (event) => {
+                    const source = parseInt(event.currentTarget.value, 10);
+                    if (!WsClient.sendCommand(`set_source_p${preset}`, source)) {
+                        event.currentTarget.value = String(AppState.presetSources[preset - 1] || 0);
+                    }
+                });
+            });
+
+            const slider = document.getElementById('volumeSlider');
+
+            slider.addEventListener('pointerdown', () => {
+                AppState.volume.isDragging = true;
+                AppState.volume.pointerJustStarted = true;
+            });
+
+            const finishDrag = () => {
+                if (!AppState.volume.isDragging) {
+                    return;
+                }
+                AppState.volume.isDragging = false;
+                AppState.volume.pointerJustStarted = false;
+                AppState.volume.ignoreEchoUntilMs = Date.now() + VOLUME_ECHO_SETTLE_MS;
+                this.flushVolumeSend(parseFloat(slider.value));
+            };
+
+            window.addEventListener('pointerup', finishDrag);
+            window.addEventListener('pointercancel', finishDrag);
+            slider.addEventListener('lostpointercapture', finishDrag);
+
+            slider.addEventListener('input', () => {
+                this.handleSliderInput();
+            });
+
+            slider.addEventListener('change', () => {
+                AppState.volume.pointerJustStarted = false;
+                AppState.volume.ignoreEchoUntilMs = Date.now() + VOLUME_ECHO_SETTLE_MS;
+                this.flushVolumeSend(parseFloat(slider.value));
+            });
+
+            document.getElementById('volDownBtn').addEventListener('click', () => {
+                this.stepVolume(-VOLUME_STEP_DB);
+            });
+            document.getElementById('volUpBtn').addEventListener('click', () => {
+                this.stepVolume(VOLUME_STEP_DB);
+            });
+            document.getElementById('muteBtn').addEventListener('click', (event) => {
+                const currentlyMuted = event.currentTarget.classList.contains('active');
+                WsClient.sendCommand('set_mute', !currentlyMuted);
+            });
+            document.getElementById('boostUnlockBtn').addEventListener('click', () => {
+                this.toggleBoostUnlock();
+            });
+        },
+
+        showClampHint(message) {
+            const hintEl = document.getElementById('volumeClampNotice');
+            hintEl.textContent = message;
+            hintEl.hidden = false;
+            if (AppState.volume.clampHintTimer !== null) {
+                clearTimeout(AppState.volume.clampHintTimer);
+            }
+            AppState.volume.clampHintTimer = setTimeout(() => {
+                hintEl.hidden = true;
+                AppState.volume.clampHintTimer = null;
+            }, 3000);
+        },
+
+        syncBoostUi() {
+            const unlocked = AppState.volume.boostUnlocked;
+            const slider = document.getElementById('volumeSlider');
+            const boostBtn = document.getElementById('boostUnlockBtn');
+            const maxStr = unlocked ? String(VOLUME_BOOST_MAX_DB) : String(VOLUME_SOFT_MAX_DB);
+
+            slider.max = maxStr;
+            slider.setAttribute('aria-valuemax', maxStr);
+            slider.classList.toggle('boost-unlocked', unlocked);
+
+            boostBtn.classList.toggle('boost-active', unlocked);
+            boostBtn.setAttribute('aria-pressed', unlocked ? 'true' : 'false');
+            boostBtn.textContent = unlocked
+                ? 'Lock Volume Ceiling to 0 dB (+18 dB Boost Active)'
+                : 'Unlock +18 dB Boost (0 dB Cap Active)';
+        },
+
+        toggleBoostUnlock() {
+            AppState.volume.boostUnlocked = !AppState.volume.boostUnlocked;
+            if (!AppState.volume.boostUnlocked && AppState.volume.currentDb > VOLUME_SOFT_MAX_DB) {
+                AppState.volume.currentDb = VOLUME_SOFT_MAX_DB;
+                AppState.volume.ignoreEchoUntilMs = Date.now() + VOLUME_ECHO_SETTLE_MS;
+                WsClient.sendCommand('set_volume', VOLUME_SOFT_MAX_DB);
+            }
+            this.syncBoostUi();
+            this.renderVolumeValue(AppState.volume.currentDb);
+        },
+
+        renderVolumeValue(db) {
+            const slider = document.getElementById('volumeSlider');
+            const label = document.getElementById('volumeValue');
+            const clamped = clampVolume(db, AppState.volume.boostUnlocked);
+
+            AppState.volume.currentDb = clamped;
+            slider.value = String(clamped);
+            slider.setAttribute('aria-valuenow', String(clamped));
+            slider.setAttribute('aria-valuetext', formatDb(clamped));
+
+            label.textContent = AppState.hasSyncedVolume ? formatDb(clamped) : '--.- dB';
+            label.classList.toggle('volume-positive', AppState.hasSyncedVolume && clamped > 0);
+        },
+
+        handleSliderInput() {
+            const slider = document.getElementById('volumeSlider');
+            let requestedDb = clampVolume(parseFloat(slider.value), AppState.volume.boostUnlocked);
+
+            /* Guard against accidental upward track-tap or vertical scroll jumps */
+            if (
+                AppState.volume.pointerJustStarted &&
+                AppState.hasSyncedVolume &&
+                requestedDb - AppState.volume.currentDb > VOLUME_MAX_TAP_JUMP_DB
+            ) {
+                requestedDb = clampVolume(
+                    AppState.volume.currentDb + VOLUME_MAX_TAP_JUMP_DB,
+                    AppState.volume.boostUnlocked
+                );
+                this.showClampHint(
+                    `Tap jump limited to +${VOLUME_MAX_TAP_JUMP_DB.toFixed(0)} dB for speaker safety. Drag thumb to raise further.`
+                );
+            }
+            AppState.volume.pointerJustStarted = false;
+
+            AppState.hasSyncedVolume = true;
+            this.renderVolumeValue(requestedDb);
+            this.scheduleThrottledVolumeSend(requestedDb);
+        },
+
+        stepVolume(deltaDb) {
+            if (!AppState.hasSyncedVolume) {
+                return;
+            }
+            const rawTarget = AppState.volume.currentDb + deltaDb;
+            if (!AppState.volume.boostUnlocked && deltaDb > 0 && rawTarget > VOLUME_SOFT_MAX_DB) {
+                this.showClampHint('0.0 dB ceiling active. Unlock +18 dB Boost to raise above 0 dB.');
+            }
+            const nextDb = clampVolume(rawTarget, AppState.volume.boostUnlocked);
+            this.renderVolumeValue(nextDb);
+            AppState.volume.ignoreEchoUntilMs = Date.now() + VOLUME_ECHO_SETTLE_MS;
+            this.flushVolumeSend(nextDb);
+        },
+
+        scheduleThrottledVolumeSend(db) {
+            AppState.volume.pendingSendDb = db;
+            if (AppState.volume.throttleTimer !== null) {
+                return;
+            }
+            WsClient.sendCommand('set_volume', AppState.volume.pendingSendDb);
+            AppState.volume.pendingSendDb = null;
+            AppState.volume.throttleTimer = setTimeout(() => {
+                AppState.volume.throttleTimer = null;
+                if (AppState.volume.pendingSendDb !== null) {
+                    const trailingDb = AppState.volume.pendingSendDb;
+                    AppState.volume.pendingSendDb = null;
+                    WsClient.sendCommand('set_volume', trailingDb);
+                }
+            }, VOLUME_THROTTLE_MS);
+        },
+
+        flushVolumeSend(db) {
+            const safeDb = clampVolume(db, AppState.volume.boostUnlocked);
+            if (AppState.volume.throttleTimer !== null) {
+                clearTimeout(AppState.volume.throttleTimer);
+                AppState.volume.throttleTimer = null;
+            }
+            AppState.volume.pendingSendDb = null;
+            WsClient.sendCommand('set_volume', safeDb);
+        },
+
+        getScanLabel(source) {
+            return SCAN_SOURCE_LABELS[source] || 'Scan';
+        },
+
+        render(amp) {
+            const usbOpen =
+                typeof amp.usb_connected === 'boolean'
+                    ? amp.usb_connected
+                    : Boolean(amp.preset && amp.preset > 0);
+            const stateValid = amp.has_valid_state !== false;
+            AppState.usbConnected = Boolean(usbOpen && stateValid);
+
+            const isMasked = AppState.usbConnected && typeof amp.preset !== 'number';
+            const filterEl = document.getElementById('filterName');
+
+            if (!AppState.usbConnected) {
+                AppState.currentPreset = 0;
+                filterEl.textContent =
+                    usbOpen || AppState.power.relayOn ? 'Waiting for DSP…' : 'NOT CONNECTED';
+                [1, 2, 3].forEach((preset) => {
+                    setPressedState(document.getElementById(`preset${preset}`), false);
+                    setPressedState(document.getElementById(`eqBtn${preset}`), false);
+                });
+            } else if (isMasked) {
+                AppState.currentPreset = 0;
+                filterEl.textContent = 'Hidden (Blind Test)';
+                [1, 2, 3].forEach((preset) => {
+                    setPressedState(document.getElementById(`preset${preset}`), false);
+                    setPressedState(document.getElementById(`eqBtn${preset}`), false);
+                });
+            } else {
+                AppState.currentPreset = Number(amp.preset) || 0;
+                filterEl.textContent = amp.filter_name ? amp.filter_name : 'Connected';
+
+                for (let i = 0; i < 3; i++) {
+                    const presetNum = i + 1;
+                    setPressedState(
+                        document.getElementById(`preset${presetNum}`),
+                        AppState.currentPreset === presetNum
+                    );
+                    setPressedState(
+                        document.getElementById(`eqBtn${presetNum}`),
+                        Boolean(amp.eq_on && amp.eq_on[i])
+                    );
+
+                    const sourceSelect = document.getElementById(`source${presetNum}`);
+                    if (Array.isArray(amp.preset_source)) {
+                        AppState.presetSources[i] = Number(amp.preset_source[i]) || 0;
+                        sourceSelect.value = String(AppState.presetSources[i]);
+                        const detectedSource =
+                            AppState.presetSources[i] === 0 && AppState.currentPreset === presetNum
+                                ? amp.current_source
+                                : 0;
+                        sourceSelect.options[0].label = this.getScanLabel(detectedSource);
+                    }
+                }
+            }
+
+            setPressedState(document.getElementById('muteBtn'), Boolean(amp.is_muted));
+
+            if (AppState.usbConnected && typeof amp.volume_db === 'number') {
+                AppState.hasSyncedVolume = true;
+                if (amp.volume_db > VOLUME_SOFT_MAX_DB && !AppState.volume.boostUnlocked) {
+                    AppState.volume.boostUnlocked = true;
+                    this.syncBoostUi();
+                }
+
+                const now = Date.now();
+                if (!AppState.volume.isDragging && now >= AppState.volume.ignoreEchoUntilMs) {
+                    this.renderVolumeValue(amp.volume_db);
+                }
+            } else if (!AppState.usbConnected) {
+                AppState.hasSyncedVolume = false;
+                document.getElementById('volumeValue').textContent = '--.- dB';
+                document.getElementById('volumeValue').classList.remove('volume-positive');
+            }
+
+            PowerControls.renderStatusBadge();
+        },
+    };
+
+    /* ====================================================================== *
+     * 5. Server-Driven Blind A/B & ABX Test Controller                       *
+     * ====================================================================== */
+
+    const BlindTestController = {
+        init() {
+            document.getElementById('openAbViewBtn').addEventListener('click', () => {
+                this.clearValidation('abValidationMsg');
+                Router.switchView('abControlView');
+            });
+            document.getElementById('openAbxViewBtn').addEventListener('click', () => {
+                this.clearValidation('abxValidationMsg');
+                Router.switchView('abxControlView');
+            });
+
+            /* Blind A/B bindings */
+            document.getElementById('abPresetA').addEventListener('change', () => {
+                this.sanitizePresetSelection('abPresetA', 'abPresetB');
+                this.updateSetupSourceHint('abPresetA', 'abPresetB', 'abSetupWarning');
+            });
+            document.getElementById('abPresetB').addEventListener('change', () => {
+                this.sanitizePresetSelection('abPresetB', 'abPresetA');
+                this.updateSetupSourceHint('abPresetA', 'abPresetB', 'abSetupWarning');
+            });
+            document.getElementById('startAbBtn').addEventListener('click', () => {
+                this.startAbTest();
+            });
+            document.getElementById('abSetupBackBtn').addEventListener('click', () => {
+                this.exitTestMode();
+            });
+            document.getElementById('abLikeBtn').addEventListener('click', () => {
+                WsClient.sendCommand('ab_like', 0);
+            });
+            document.getElementById('stopAbBtn').addEventListener('click', () => {
+                this.stopActiveTest();
+            });
+            document.getElementById('resetAbBtn').addEventListener('click', () => {
+                WsClient.sendCommand('reset_test', 0);
+                Router.switchView('abControlView');
+            });
+            document.getElementById('abResultsBackBtn').addEventListener('click', () => {
+                this.exitTestMode();
+            });
+
+            /* Blind ABX bindings */
+            document.getElementById('abxPresetA').addEventListener('change', () => {
+                this.sanitizePresetSelection('abxPresetA', 'abxPresetB');
+                this.updateSetupSourceHint('abxPresetA', 'abxPresetB', 'abxSetupWarning');
+            });
+            document.getElementById('abxPresetB').addEventListener('change', () => {
+                this.sanitizePresetSelection('abxPresetB', 'abxPresetA');
+                this.updateSetupSourceHint('abxPresetA', 'abxPresetB', 'abxSetupWarning');
+            });
+            document.getElementById('startAbxBtn').addEventListener('click', () => {
+                this.startAbxTest();
+            });
+            document.getElementById('abxSetupBackBtn').addEventListener('click', () => {
+                this.exitTestMode();
+            });
+
+            ['abxPresetABtn', 'abxPresetBBtn', 'abxPresetXBtn'].forEach((btnId) => {
+                document.getElementById(btnId).addEventListener('click', (event) => {
+                    const slot = parseInt(event.currentTarget.getAttribute('data-slot'), 10);
+                    WsClient.sendCommand('abx_select_slot', slot);
+                });
+            });
+
+            document.getElementById('abxGuessABtn').addEventListener('click', () => {
+                WsClient.sendCommand('abx_guess', true);
+            });
+            document.getElementById('abxGuessBBtn').addEventListener('click', () => {
+                WsClient.sendCommand('abx_guess', false);
+            });
+            document.getElementById('stopAbxBtn').addEventListener('click', () => {
+                this.stopActiveTest();
+            });
+            document.getElementById('resetAbxBtn').addEventListener('click', () => {
+                WsClient.sendCommand('reset_test', 0);
+                Router.switchView('abxControlView');
+            });
+            document.getElementById('abxResultsBackBtn').addEventListener('click', () => {
+                this.exitTestMode();
+            });
+        },
+
+        sanitizePresetSelection(changedId, otherId) {
+            const selectedVal = parseInt(document.getElementById(changedId).value, 10);
+            const otherEl = document.getElementById(otherId);
+            const otherVal = parseInt(otherEl.value, 10);
+            if (selectedVal === otherVal) {
+                otherEl.value = String([1, 2, 3].find((val) => val !== selectedVal));
+            }
+        },
+
+        updateSetupSourceHint(presetAId, presetBId, warningElId) {
+            const pA = parseInt(document.getElementById(presetAId).value, 10);
+            const pB = parseInt(document.getElementById(presetBId).value, 10);
+            const srcA = AppState.presetSources[pA - 1];
+            const srcB = AppState.presetSources[pB - 1];
+            const warnEl = document.getElementById(warningElId);
+
+            if (AppState.usbConnected && srcA !== undefined && srcB !== undefined && srcA !== srcB) {
+                warnEl.textContent = `Warning: Preset ${pA} (${SOURCE_NAMES[srcA] || srcA}) and Preset ${pB} (${SOURCE_NAMES[srcB] || srcB}) use different input sources.`;
+                warnEl.hidden = false;
+            } else {
+                warnEl.hidden = true;
+            }
+        },
+
+        showValidation(elId, msg) {
+            const el = document.getElementById(elId);
+            el.textContent = msg;
+            el.hidden = false;
+        },
+
+        clearValidation(elId) {
+            const el = document.getElementById(elId);
+            el.textContent = '';
+            el.hidden = true;
+        },
+
+        /* --- Guarded Non-Resetting A/B Elapsed Stopwatch --- */
+
+        ensureTimerRunning(serverElapsedMs) {
+            const timerEl = document.getElementById('timer');
+            if (typeof serverElapsedMs === 'number' && serverElapsedMs >= 0) {
+                AppState.ab.startTimeMs = Date.now() - serverElapsedMs;
+                timerEl.textContent = formatDurationMs(serverElapsedMs);
+            } else if (AppState.ab.timerInterval === null) {
+                AppState.ab.startTimeMs = Date.now();
+                timerEl.textContent = '00:00';
+            }
+
+            if (AppState.ab.timerInterval === null) {
+                AppState.ab.timerInterval = setInterval(() => {
+                    const elapsed = Date.now() - AppState.ab.startTimeMs;
+                    timerEl.textContent = formatDurationMs(elapsed);
+                }, 1000);
+            }
+        },
+
+        stopTimer() {
+            if (AppState.ab.timerInterval !== null) {
+                clearInterval(AppState.ab.timerInterval);
+                AppState.ab.timerInterval = null;
+            }
+        },
+
+        /* --- Outbound Test Actions --- */
+
+        startAbTest() {
+            const presetA = parseInt(document.getElementById('abPresetA').value, 10);
+            const presetB = parseInt(document.getElementById('abPresetB').value, 10);
+            const minTime = Number(document.getElementById('minTime').value);
+            const maxTime = Number(document.getElementById('maxTime').value);
+            const muteOnSwitch = document.getElementById('ab_mute').checked;
+
+            if (
+                !Number.isInteger(minTime) ||
+                !Number.isInteger(maxTime) ||
+                minTime < 1 ||
+                maxTime <= minTime ||
+                maxTime > 3600
+            ) {
+                this.showValidation(
+                    'abValidationMsg',
+                    'Enter whole seconds with 1 <= Min. Time < Max. Time <= 3600.'
+                );
+                return;
+            }
+            if (presetA === presetB) {
+                this.showValidation('abValidationMsg', 'Preset A and Preset B must differ.');
+                return;
+            }
+
+            this.clearValidation('abValidationMsg');
+            WsClient.sendCommand('start_test', {
+                preset_a: presetA,
+                preset_b: presetB,
+                min_time: minTime,
+                max_time: maxTime,
+                mute_on_switch: muteOnSwitch,
+            });
+        },
+
+        startAbxTest() {
+            const presetA = parseInt(document.getElementById('abxPresetA').value, 10);
+            const presetB = parseInt(document.getElementById('abxPresetB').value, 10);
+            const trials = Number(document.getElementById('abxTrials').value);
+            const muteOnSwitch = document.getElementById('abx_mute').checked;
+
+            if (!Number.isInteger(trials) || trials < 5 || trials > 100) {
+                this.showValidation(
+                    'abxValidationMsg',
+                    'Trials must be a whole number between 5 and 100.'
+                );
+                return;
+            }
+            if (presetA === presetB) {
+                this.showValidation('abxValidationMsg', 'Preset A and Preset B must differ.');
+                return;
+            }
+
+            this.clearValidation('abxValidationMsg');
+            WsClient.sendCommand('start_abx', {
+                preset_a: presetA,
+                preset_b: presetB,
+                trials,
+                mute_on_switch: muteOnSwitch,
+            });
+        },
+
+        stopActiveTest() {
+            this.stopTimer();
+            if (!WsClient.sendCommand('stop_test', 0)) {
+                AppState.serverTestMode = BLIND_MODE.NONE;
+                AppState.isTestSwitching = false;
+                Router.switchView('mainControlView');
+            }
+        },
+
+        exitTestMode() {
+            this.stopTimer();
+            AppState.serverTestMode = BLIND_MODE.NONE;
+            AppState.isTestSwitching = false;
+            WsClient.sendCommand('disable_test_mode', 0);
+            Router.switchView('mainControlView');
+        },
+
+        /* --- Server Blind State Rendering --- */
+
+        handleMissingServerTest() {
+            if (AppState.serverTestMode !== BLIND_MODE.NONE) {
+                AppState.serverTestMode = BLIND_MODE.NONE;
+                AppState.isTestSwitching = false;
+                this.stopTimer();
+                if (
+                    AppState.activeView !== 'abControlView' &&
+                    AppState.activeView !== 'abxControlView'
+                ) {
+                    Router.switchView('mainControlView');
+                }
+            }
+        },
+
+        renderStatus(bt) {
+            const mode = Number(bt.mode) || BLIND_MODE.NONE;
+            if (mode === BLIND_MODE.NONE) {
+                this.handleMissingServerTest();
+                return;
+            }
+
+            AppState.serverTestMode = mode;
+            AppState.isTestSwitching = Boolean(bt.is_running && bt.is_switching);
+
+            if (mode === BLIND_MODE.AB) {
+                this.renderAb(bt);
+            } else if (mode === BLIND_MODE.ABX) {
+                this.renderAbx(bt);
+            }
+        },
+
+        renderAb(bt) {
+            if (bt.preset_a) {
+                document.getElementById('resultPresetA').textContent = String(bt.preset_a);
+            }
+            if (bt.preset_b) {
+                document.getElementById('resultPresetB').textContent = String(bt.preset_b);
+            }
+
+            if (bt.is_running) {
+                Router.switchView('abActiveView');
+                this.ensureTimerRunning(bt.elapsed_ms);
+
+                document.getElementById('abSwitchStatus').textContent = bt.is_switching
+                    ? 'Switching…'
+                    : 'Listening';
+                document.getElementById('abLikesTotal').textContent = String(
+                    Number(bt.likes_total) || 0
+                );
+                return;
+            }
+
+            this.stopTimer();
+
+            if (bt.is_finished) {
+                const likesA = Number(bt.likes_a) || 0;
+                const likesB = Number(bt.likes_b) || 0;
+                const expAMs = Number(bt.exposure_a_ms) || 0;
+                const expBMs = Number(bt.exposure_b_ms) || 0;
+
+                document.getElementById('likesA').textContent = this.formatLikesMetric(
+                    likesA,
+                    expAMs
+                );
+                document.getElementById('likesB').textContent = this.formatLikesMetric(
+                    likesB,
+                    expBMs
+                );
+                document.getElementById('exposureA').textContent = formatDurationMs(expAMs);
+                document.getElementById('exposureB').textContent = formatDurationMs(expBMs);
+
+                Router.switchView('abResultsView');
+            } else {
+                Router.switchView('abControlView');
+            }
+        },
+
+        formatLikesMetric(likes, exposureMs) {
+            if (exposureMs >= 5000) {
+                const perMin = (likes / (exposureMs / 60000)).toFixed(1);
+                return `${likes} (${perMin}/min)`;
+            }
+            return String(likes);
+        },
+
+        renderAbx(bt) {
+            const totalTrials = Number(bt.total_trials) || 0;
+            const currentTrial = Number(bt.current_trial) || 1;
+            const completedTrials = Number(bt.completed_trials) || 0;
+
+            if (bt.is_running) {
+                Router.switchView('abxActiveView');
+
+                document.getElementById('abxIteration').textContent = String(
+                    Math.min(Math.max(1, currentTrial), Math.max(1, totalTrials))
+                );
+                document.getElementById('abxOverallTrials').textContent = String(totalTrials);
+
+                const slotNames = {
+                    [ABX_SLOT.A]: 'A',
+                    [ABX_SLOT.B]: 'B',
+                    [ABX_SLOT.X]: 'X',
+                };
+                const activeSlot = Number(bt.active_slot);
+                const slotLabel = slotNames[activeSlot] || 'A';
+
+                document.getElementById('abxSwitchStatus').textContent = bt.is_switching
+                    ? `Switching to ${slotLabel}…`
+                    : `Listening to ${slotLabel}`;
+
+                setPressedState(
+                    document.getElementById('abxPresetABtn'),
+                    activeSlot === ABX_SLOT.A
+                );
+                setPressedState(
+                    document.getElementById('abxPresetBBtn'),
+                    activeSlot === ABX_SLOT.B
+                );
+                setPressedState(
+                    document.getElementById('abxPresetXBtn'),
+                    activeSlot === ABX_SLOT.X
+                );
+                return;
+            }
+
+            if (bt.is_finished) {
+                document.getElementById('abxResultPresetA').textContent = String(bt.preset_a || 1);
+                document.getElementById('abxResultPresetB').textContent = String(bt.preset_b || 2);
+                document.getElementById('abxResultTrials').textContent = String(completedTrials);
+                document.getElementById('abxResultCorrect').textContent = String(
+                    Number(bt.correct_guesses) || 0
+                );
+
+                const pValueEl = document.getElementById('abxResultPValue');
+                const interpretationEl = document.getElementById('interpretation');
+                const pVal = typeof bt.p_value === 'number' ? bt.p_value : NaN;
+                const alpha = 0.05;
+
+                if (completedTrials <= 0 || !Number.isFinite(pVal)) {
+                    pValueEl.textContent = 'N/A';
+                    pValueEl.classList.remove('abx-success', 'abx-fail');
+                    interpretationEl.textContent = 'No trials were completed.';
+                } else {
+                    pValueEl.textContent = pVal.toFixed(4);
+                    const pct = (pVal * 100).toFixed(2);
+                    if (pVal <= alpha) {
+                        interpretationEl.textContent =
+                            `Chance of guessing randomly is ${pct}% (<= 5% significance threshold) — statistically significant difference detected.`;
+                        pValueEl.classList.remove('abx-fail');
+                        pValueEl.classList.add('abx-success');
+                    } else {
+                        interpretationEl.textContent =
+                            `Chance of guessing randomly is ${pct}% (> 5% significance threshold) — no statistically significant difference proven.`;
+                        pValueEl.classList.remove('abx-success');
+                        pValueEl.classList.add('abx-fail');
+                    }
+                }
+
+                Router.switchView('abxResultsView');
+            } else {
+                Router.switchView('abxControlView');
+            }
+        },
+    };
+
+    /* ====================================================================== *
+     * 6. WebSocket Client (Backoff, Wake Recovery, & Localhost Mock)         *
+     * ====================================================================== */
+
+    const WsClient = {
+        socket: null,
+        reconnectTimer: null,
+        backoffMs: WS_RECONNECT_MIN_MS,
+
+        getGatewayUrl() {
+            const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            const host = window.location.host || window.location.hostname;
+            return `${proto}//${host}/ws`;
+        },
+
+        init() {
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') {
+                    this.handleWakeOrOnline();
+                }
+            });
+            window.addEventListener('online', () => {
+                this.handleWakeOrOnline();
+            });
+
+            this.connect();
+        },
+
+        handleWakeOrOnline() {
+            if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+                this.sendCommand('get_state', 0);
+                return;
+            }
+            this.backoffMs = WS_RECONNECT_MIN_MS;
+            this.connect();
+        },
+
+        connect() {
+            if (this.reconnectTimer !== null) {
+                clearTimeout(this.reconnectTimer);
+                this.reconnectTimer = null;
+            }
+
+            if (
+                this.socket &&
+                (this.socket.readyState === WebSocket.OPEN ||
+                    this.socket.readyState === WebSocket.CONNECTING)
+            ) {
+                return;
+            }
+
+            if (window.location.hostname === '127.0.0.1') {
+                MockServer.attach(this);
+                return;
+            }
+
+            try {
+                const ws = new WebSocket(this.getGatewayUrl());
+                this.socket = ws;
+                ws.addEventListener('open', () => this.onOpen());
+                ws.addEventListener('close', () => this.onClose());
+                ws.addEventListener('error', () => {
+                    try {
+                        ws.close();
+                    } catch (_) {
+                        /* ignore */
+                    }
+                });
+                ws.addEventListener('message', (event) => this.onMessage(event));
+            } catch (_) {
+                this.scheduleReconnect();
+            }
+        },
+
+        onOpen() {
+            this.backoffMs = WS_RECONNECT_MIN_MS;
+            AppState.wsConnected = true;
+            PowerControls.renderStatusBadge();
+            Router.syncControlStates();
+            this.sendCommand('get_state', 0);
+        },
+
+        onClose() {
+            this.socket = null;
+            AppState.wsConnected = false;
+            AppState.usbConnected = false;
+            AppState.hasSyncedVolume = false;
+            AppState.isTestSwitching = false;
+
+            PowerControls.stopCountdownTimer();
+            PowerControls.renderStatusBadge();
+            document.getElementById('volumeValue').textContent = '--.- dB';
+            document.getElementById('volumeValue').classList.remove('volume-positive');
+            Router.syncControlStates();
+
+            this.scheduleReconnect();
+        },
+
+        scheduleReconnect() {
+            if (this.reconnectTimer !== null) {
+                return;
+            }
+            const jitter = Math.floor(Math.random() * 400);
+            const delay = this.backoffMs + jitter;
+            this.backoffMs = Math.min(WS_RECONNECT_MAX_MS, this.backoffMs * 2);
+            this.reconnectTimer = setTimeout(() => {
+                this.reconnectTimer = null;
+                this.connect();
+            }, delay);
+        },
+
+        onMessage(event) {
+            let payload;
+            try {
+                payload = JSON.parse(event.data);
+            } catch (_) {
+                return;
+            }
+            if (!payload || typeof payload !== 'object') {
+                return;
+            }
+
+            if (payload.power_status) {
+                PowerControls.render(payload.power_status);
+            }
+            if (payload.amp_state) {
+                AmpControls.render(payload.amp_state);
+            }
+            if (payload.ab_test) {
+                BlindTestController.renderStatus(payload.ab_test);
+            } else {
+                BlindTestController.handleMissingServerTest();
+            }
+
+            Router.syncControlStates();
+        },
+
+        sendCommand(action, value) {
+            if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
+                return false;
+            }
+            try {
+                this.socket.send(JSON.stringify({ action, value }));
+                return true;
+            } catch (_) {
+                return false;
+            }
+        },
+    };
+
+    /* ====================================================================== *
+     * 7. Localhost (127.0.0.1) Development Mock                              *
+     * ====================================================================== */
+
+    const MockServer = {
+        amp: {
+            usb_connected: true,
+            has_valid_state: true,
+            filter_name: 'FA253 Studio 2-Way',
+            is_muted: false,
+            preset: 1,
+            eq_on: [false, true, true],
+            preset_source: [4, 1, 0],
+            current_source: 4,
+            volume_db: -32.5,
+        },
+        power: {
+            mode: POWER_MODE.AUTO,
+            state: POWER_STATE.ON,
+            relay_on: true,
+            active_trigger_preset: 1,
+            off_delay_remaining_ms: 0,
+            cooldown_remaining_ms: 0,
+        },
+        bt: {
+            mode: BLIND_MODE.NONE,
+            is_running: false,
+            is_finished: false,
+            is_switching: false,
+            elapsed_ms: 0,
+            preset_a: 1,
+            preset_b: 2,
+            likes_total: 0,
+            likes_a: 0,
+            likes_b: 0,
+            exposure_a_ms: 12000,
+            exposure_b_ms: 12000,
+            active_slot: ABX_SLOT.A,
+            current_trial: 1,
+            completed_trials: 0,
+            total_trials: 16,
+            correct_guesses: 0,
+            p_value: 1.0,
+        },
+
+        attach(client) {
+            client.socket = {
+                readyState: WebSocket.OPEN,
+                send: (raw) => this.handleSend(client, raw),
+                close() {},
+            };
+            client.onOpen();
+        },
+
+        emit(client) {
+            const masked = this.bt.is_running;
+            const ampOut = {
+                usb_connected: this.amp.usb_connected,
+                has_valid_state: this.amp.has_valid_state,
+                volume_db: this.amp.volume_db,
+                is_muted: this.amp.is_muted,
+                current_source: this.amp.current_source,
+            };
+            if (!masked) {
+                ampOut.preset = this.amp.preset;
+                ampOut.eq_on = this.amp.eq_on.slice();
+                ampOut.preset_source = this.amp.preset_source.slice();
+                ampOut.filter_name = this.amp.filter_name;
+            }
+            const frame = {
+                amp_state: ampOut,
+                power_status: Object.assign({}, this.power),
+            };
+            if (this.bt.mode !== BLIND_MODE.NONE) {
+                frame.ab_test = Object.assign({}, this.bt);
+            }
+            client.onMessage({ data: JSON.stringify(frame) });
+        },
+
+        handleSend(client, raw) {
+            const { action, value } = JSON.parse(raw);
+            switch (action) {
+                case 'get_state':
+                    break;
+                case 'set_power_mode':
+                    this.power.mode = value;
+                    this.power.relay_on = value !== POWER_MODE.FORCE_OFF;
+                    this.power.state = this.power.relay_on ? POWER_STATE.ON : POWER_STATE.OFF;
+                    this.amp.usb_connected = this.power.relay_on;
+                    break;
+                case 'set_preset':
+                    this.amp.preset = value;
+                    break;
+                case 'set_volume':
+                    this.amp.volume_db = snapHalfDb(value);
+                    break;
+                case 'set_mute':
+                    this.amp.is_muted = Boolean(value);
+                    break;
+                case 'set_eq_p1':
+                case 'set_eq_p2':
+                case 'set_eq_p3': {
+                    const idx = parseInt(action.slice(-1), 10) - 1;
+                    this.amp.eq_on[idx] = Boolean(value);
+                    break;
+                }
+                case 'set_source_p1':
+                case 'set_source_p2':
+                case 'set_source_p3': {
+                    const idx = parseInt(action.slice(-1), 10) - 1;
+                    this.amp.preset_source[idx] = Number(value);
+                    break;
+                }
+                case 'start_test':
+                    Object.assign(this.bt, {
+                        mode: BLIND_MODE.AB,
+                        is_running: true,
+                        is_finished: false,
+                        is_switching: false,
+                        elapsed_ms: 0,
+                        preset_a: value.preset_a,
+                        preset_b: value.preset_b,
+                        likes_total: 0,
+                        likes_a: 0,
+                        likes_b: 0,
+                    });
+                    break;
+                case 'ab_like':
+                    this.bt.likes_total++;
+                    this.bt.likes_a++;
+                    break;
+                case 'start_abx':
+                    Object.assign(this.bt, {
+                        mode: BLIND_MODE.ABX,
+                        is_running: true,
+                        is_finished: false,
+                        is_switching: false,
+                        preset_a: value.preset_a,
+                        preset_b: value.preset_b,
+                        active_slot: ABX_SLOT.A,
+                        current_trial: 1,
+                        completed_trials: 0,
+                        total_trials: value.trials,
+                        correct_guesses: 0,
+                        p_value: 1.0,
+                    });
+                    break;
+                case 'abx_select_slot':
+                    this.bt.active_slot = value;
+                    break;
+                case 'abx_guess':
+                    this.bt.completed_trials++;
+                    if (value) {
+                        this.bt.correct_guesses++;
+                    }
+                    if (this.bt.completed_trials >= this.bt.total_trials) {
+                        this.bt.is_running = false;
+                        this.bt.is_finished = true;
+                        this.bt.p_value = 0.0106;
+                    } else {
+                        this.bt.current_trial = this.bt.completed_trials + 1;
+                        this.bt.active_slot = ABX_SLOT.A;
+                    }
+                    break;
+                case 'stop_test':
+                    this.bt.is_running = false;
+                    this.bt.is_finished = true;
+                    this.bt.p_value = this.bt.completed_trials > 0 ? 0.0352 : NaN;
+                    break;
+                case 'reset_test':
+                    this.bt.is_running = false;
+                    this.bt.is_finished = false;
+                    break;
+                case 'disable_test_mode':
+                    this.bt.mode = BLIND_MODE.NONE;
+                    this.bt.is_running = false;
+                    this.bt.is_finished = false;
+                    break;
+                default:
+                    return;
+            }
+            this.emit(client);
+        },
+    };
+
+    /* ====================================================================== *
+     * 8. Application Bootstrap                                               *
+     * ====================================================================== */
+
+    document.addEventListener('DOMContentLoaded', () => {
+        PowerControls.init();
+        AmpControls.init();
+        BlindTestController.init();
+        AmpControls.syncBoostUi();
+        Router.syncControlStates();
+        WsClient.init();
     });
-}
-
-function disableUI(disable) {
-    const buttons = document.querySelectorAll('button');
-    buttons.forEach(button => {
-        button.disabled = disable;
-    });
-    const selects = document.querySelectorAll('select');
-    selects.forEach(select => {
-        select.disabled = disable;
-    });
-    const inputs = document.querySelectorAll('input');
-    inputs.forEach(input => {
-        input.disabled = disable;
-    });
-
-    document.body.classList.toggle('connected', !disable);
-}
-
-function getScanLabel(source) {
-    switch (source) {
-        case 1:
-            return "Scan (XLR)"
-        case 2:
-            return "Scan (RCA)"
-        case 4:
-            return "Scan (SPDIF)"
-        case 5:
-            return "Scan (AES)"
-        case 6:
-            return "Scan (OPT)"
-        case 7:
-            return "Scan (EXT)"
-    }
-    return "Scan";
-}
-
-function updateUI(state) {
-    if (state.amp_state) {
-        const amp = state.amp_state;
-        currentPreset = amp.preset ? amp.preset : 0;
-        document.getElementById('filterName').innerHTML = amp.filter_name != "" ? amp.filter_name : "NOT CONNECTED";
-        document.getElementById('muteBtn').className = amp.is_muted ? 'active' : '';
-        updatePresetButtons(amp.preset);
-        for (let i = 0; i < 3; i++) {
-            const eqBtn = document.getElementById(`eqBtn${i + 1}`);
-            eqBtn.classList.toggle('active', amp.eq_on[i]);
-            const source = document.getElementById(`source${i + 1}`);
-            source.value = amp.preset_source[i];
-            // If current presets source is SCAN update auto dected source
-            source[0].label = getScanLabel(amp.preset_source[i] == 0 && amp.preset == i + 1 ? amp.current_source : 0);
-        }
-        document.getElementById('volumeSlider').value = amp.volume_db;
-        updateVolumeLabel();
-    }
-    if (state.ab_test) {
-        const ab_state = state.ab_test;
-        if (ab_state.preset_a) {
-            document.getElementById('resultPresetA').textContent = ab_state.preset_a;
-        }
-        if (ab_state.preset_b) {
-            document.getElementById('resultPresetB').textContent = ab_state.preset_b;
-        }
-        if (ab_state.is_running) {
-            switchView('abActiveView');
-        } else if (ab_state.is_finished) {
-            switchView('abResultsView');
-        } else {
-            switchView('abControlView');
-        }
-    }
-    disableUI(currentPreset == 0);
-}
+})();

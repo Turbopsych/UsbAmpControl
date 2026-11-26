@@ -1,71 +1,125 @@
-# **ESP32-S3 based Amplifier Controller**
+# ESP32-S3 Hypex Fusion Amplifier Controller (`UsbAmpControl`)
 
-This project transforms an ESP32-S3 development board into a sophisticated remote control for Hypex Fusion series amplifiers. It provides a web-based interface for real-time control and monitoring, accessible from any device on the same network.
+`UsbAmpControl` turns an **ESP32-S3** into a networked USB-OTG Host controller, 12V trigger supervisor, and blind listening test platform for **Hypex Fusion** series DSP plate amplifiers (e.g., FA122, FA123, FA252, FA253, FA502, FA503).
 
-The primary motivation was to create a flexible and modern control solution that goes beyond a standard IR remote, enabling control via a web browser and integration into smart home systems. The project was developed by reverse-engineering the proprietary USB HID protocol used by the Hypex Filter Designer (HFD) software.
+It replaces or complements the standard Hypex IR remote by speaking the native 64-byte USB HID protocol used by **Hypex Filter Designer (HFD)**, exposing a fast single-page WebSocket UI at **`http://amp.local`**.
 
-## **DISCLAIMER**
-**Use at your own risk**. This has been implemented based on the communication of the HFD app and an FA253 with firmware v5.7.There might be differences between other versions.
+## Disclaimer
 
-## **Features**
+**Use at your own risk.** The USB HID protocol was reverse-engineered against Hypex Filter Designer and a Hypex FA253 running firmware v5.7. Behavior may vary across other hardware or firmware revisions.
 
-* **Web-Based Control:** A clean, responsive web interface to control all major amplifier functions.  
-* **Real-Time Updates:** Utilizes WebSockets to ensure the UI is always in sync with the amplifier's actual state, providing instant feedback.  
-* **Comprehensive Control:**  
-  * Set Presets (1, 2, 3\)  
-  * Adjust Volume (-99 dB to 0 dB)  
-  * Toggle Mute  
-  * Select Input Source (XLR, RCA, SPDIF, etc.)  
-  * Toggle EQ (placeholder, requires further protocol analysis)  
-* **Status Display:**  
-  * Displays the name of the currently loaded DSP filter.  
-  * Shows the current state of all controllable parameters.  
-* **Safe Secret Management:** WiFi credentials are kept out of version control using a secrets.h file, which is ignored by Git.  
-* **Robust Architecture:** Built on the native ESP-IDF framework using FreeRTOS for clear, decoupled tasks handling USB communication, the web server, and the main control logic.
+---
 
-## **Hardware Requirements**
+## Features
 
-1. **ESP32-S3 Development Board:** An ESP32-S3 with a USB-OTG capable port is required (e.g., ESP32-S3-DevKitC-1).  
-2. **Hypex Fusion Amplifier:** Any model that is controllable via the Hypex Filter Designer (HFD) software over USB.  
-3. **USB-A to USB-C/Micro-USB Cable:** To connect the ESP32-S3 (as Host) to the Hypex amplifier (as Device). A USB-OTG adapter might be necessary depending on your board and cable.  
-4. **(Optional) 5V Relay Module:** To physically switch the amplifier's main power.  
-5. **(Optional) Optocoupler Modules:** For safely connecting 12V trigger signals from another pre-amplifier to the 3.3V GPIOs of the ESP32.  
-6. **5V Power Supply:** A stable power supply for the ESP32-S3.
+- **Real-Time WebSocket Control (`http://amp.local`):**
+  - Responsive single-page web UI embedded directly into flash (`EMBED_TXTFILES` / `EMBED_FILES`) with automatic mDNS discovery (`amp.local`, `_http._tcp` port 80) and `Origin`/`Host` WebSocket handshake protection.
+  - Multi-client real-time state synchronization across phones, tablets, and desktop browsers.
+- **Full Amplifier DSP Control:**
+  - **Presets (`1`–`3`):** Switch presets cleanly while preserving the current playback volume.
+  - **Precision Volume (`-99.0 dB` to `+18.0 dB`):** End-to-end `0.01 dB` (`int16_t` centi-dB) protocol resolution, `0.5 dB` fine step buttons, throttled live slider updates, and a default **`0.0 dB` safety soft-cap** with an explicit boost unlock toggle for `+0.0 dB` to `+18.0 dB`.
+  - **Mute & Active Filter Readout:** Instant mute toggle and live display of the active DSP filter name stored on the amplifier.
+  - **Per-Preset Input Source & EQ:** Configure input source (`SCAN`, `XLR`, `RCA`, `SPDIF`, `AES`, `OPT`, `EXT` — including live readout of the auto-detected source in `SCAN` mode) and toggle DSP EQ independently for Presets 1, 2, and 3.
+- **Unified Mains Power & 12V Trigger State Machine:**
+  - **Three Operating Modes:** `Auto (12V Trigger)`, `Force On`, and `Force Off` selectable directly from the Web UI with live relay, USB readiness, 10 s shutdown countdown, and 10 s cooldown telemetry.
+  - **Hardware Protection:** Glitch-free early boot initialization on `GPIO 14`, **10 s trigger-loss shutdown delay**, and **10 s SMPS NTC inrush cooldown** persisted in `RTC_NOINIT_ATTR` across warm/watchdog resets.
+  - **Noise-Immune Trigger Inputs:** Active-low optocoupler inputs (`GPIO 4/5/6`) combine internal pull-ups, ESP32-S3 hardware pin glitch filters, and multi-sample software debouncing.
+- **ESP32-Managed Blind Listening Tests (A/B & ABX):**
+  - **Blind A/B Preference Test:** Timed randomized switching between two presets with server-side like tallying and per-preset listening exposure tracking.
+  - **Blind ABX Identification Test:** Server-managed trials (`A`, `B`, and hidden `X`) with exact binomial cumulative *p*-value calculation.
+  - **Strict Identity Masking & Pop-Free Switching:** While a blind test is running, the ESP32 redacts `preset`, `filter_name`, `eq_on`, and `preset_source` from all WebSocket broadcasts, locks out 12V trigger preset overrides, and executes atomic `mute -> switch -> unmute` transitions (even on same-preset random repeats) to mask FIR/IIR reload cues.
 
-## **Software & Setup**
+---
 
-This project is built using **PlatformIO** with **Visual Studio Code**.
+## Hardware Requirements & Pinout
 
-1. **Install VS Code and PlatformIO:** If you haven't already, install VS Code and the PlatformIO IDE extension.  
-2. **Clone the Repository:** Clone this project from your GitHub repository to your local machine.  
-3. **Open in PlatformIO:** Open the cloned project folder in VS Code. PlatformIO should automatically recognize the platformio.ini file.  
-4. **Configure WiFi:**  
-   * In the include/ directory, copy the secrets.h.example file and rename the copy to secrets.h.  
-   * Open secrets.h and enter your WiFi network's SSID and password.  
-5. **Build & Upload:**  
-   * PlatformIO will automatically detect the required frameworks (ESP-IDF) and components (cJSON) and install them during the first build.  
-   * Use the PlatformIO controls in the status bar to **Build** and **Upload** the firmware to your ESP32-S3.
+1. **ESP32-S3 Development Board** with dual USB ports or external USB-OTG breakout (e.g., `ESP32-S3-DevKitC-1`).
+2. **Hypex Fusion Plate Amplifier** connected via USB to the ESP32-S3 USB-OTG Host port.
+3. **(Optional) 3.3V-Compatible Mains Relay Module** switching AC mains to the amplifier(s).
+4. **(Optional) 12V Optocoupler Trigger Interface** (e.g., PC817 / LTV-817 open-collector channels) converting 12V preamp/AVR trigger outputs to active-low 3.3V logic.
+5. **5V Power Supply** continuously powering the ESP32-S3.
 
-## **USB Protocol Summary**
+### GPIO Assignments
 
-The control is based on a reverse-engineered USB HID protocol.
+| ESP32-S3 Pin | Direction / Mode | Function | Notes |
+| :--- | :--- | :--- | :--- |
+| `GPIO 4` | Input (`PULLUP_ENABLE`) | **Preset 1** 12V Trigger | Active-low (`0` = asserted). External 4.7 kΩ–10 kΩ pull-up to 3.3V recommended for long cable runs. |
+| `GPIO 5` | Input (`PULLUP_ENABLE`) | **Preset 2** 12V Trigger | Active-low (`0` = asserted). |
+| `GPIO 6` | Input (`PULLUP_ENABLE`) | **Preset 3** 12V Trigger | Active-low (`0` = asserted). |
+| `GPIO 14` | Output (`PULLDOWN_ENABLE`) | **Mains Power Relay** | Active-high (`1` = Relay ON, `0` = Relay OFF). Driven low immediately on boot. |
+| `GPIO 19` | USB-OTG `D-` | **Hypex USB Data -** | Claims internal USB PHY in Host mode. |
+| `GPIO 20` | USB-OTG `D+` | **Hypex USB Data +** | Use the board's `UART0` USB-bridge port for flashing & serial logs. |
 
-* **Communication:** A "Command-Response" pattern over two Interrupt Endpoints.  
-  * **OUT 0x01:** Send a 64-byte command packet.  
-  * **IN 0x81:** Receive a 64-byte status packet.  
-* **Command Packet (Packet ID 0x05):**  
-  * Byte 1: Input Source (e.g., 0x02 for RCA)  
-  * Byte 2: Preset (1, 2, or 3\)  
-  * Bytes 3-4: Volume as a little-endian int16\_t (dB \* 100\)  
-  * Byte 6: Mute flag (0x80 for Mute ON)  
-* **Status Request Packets:**  
-  * 0x06 0x02...: Request main status.  
-  * 0x03 0x08...: Request filter name as an ASCII string.
+---
 
-## **How to Use**
+## Building & Flashing (ESP-IDF v5.4+)
 
-1. Ensure all hardware is wired correctly according to the provided schematics.  
-2. Power on the ESP32. It will automatically connect to the configured WiFi network.  
-3. Open the PlatformIO Serial Monitor to see the log output and the IP address assigned to the ESP32.  
-4. Open a web browser on any device in the same network and navigate to the ESP32's IP address.  
-5. The web interface will load, connect via WebSocket, and display the current amplifier status. You can now control all functions directly from the web page.
+This project uses the native **Espressif IoT Development Framework (ESP-IDF v5.4+)** with CMake.
+
+### 1. Configure Wi-Fi Credentials
+
+Copy the template header and enter your 2.4 GHz Wi-Fi credentials (`main/secrets.h` is git-ignored):
+
+```powershell
+Copy-Item main\secrets.h.example main\secrets.h
+```
+
+Edit `main/secrets.h`:
+
+```c
+#define WIFI_SSID "YOUR_WIFI_SSID"
+#define WIFI_PASS "YOUR_WIFI_PASSWORD"
+```
+
+### 2. Build Firmware
+
+Activate your ESP-IDF v5.4+ environment and run `idf.py build`:
+
+```powershell
+idf.py build
+```
+
+*(Note: Intentional project Kconfig settings are stored in `sdkconfig.defaults`. On boards with 4 MB+ flash, you can switch `CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y` to `CONFIG_PARTITION_TABLE_TWO_OTA=y` if adding OTA updates.)*
+
+### 3. Flash & Monitor
+
+Connect the ESP32-S3's **UART** port to your computer and flash:
+
+```powershell
+idf.py -p COMx flash monitor
+```
+
+Once connected to Wi-Fi, open **`http://amp.local`** (or the logged IPv4 address) in any browser on your local network.
+
+---
+
+## Architecture Overview
+
+| Module | Core Affinity | Responsibility |
+| :--- | :--- | :--- |
+| `main/main.c` | Core 0 | Early GPIO safety init, deterministic subsystem init/start barrier, and FreeRTOS task-notification state broadcast coalescer. |
+| `main/power_control.c` | Core 0 | `GPIO 4/5/6` glitch-filtered & debounced trigger polling, `GPIO 14` relay control, `AUTO`/`FORCE_ON`/`FORCE_OFF` state machine, `RTC_NOINIT_ATTR` warm-reset cooldown protection, and Task Watchdog supervision. |
+| `main/usb_driver.c` | Core 1 | `usb_host_lib_task` + `usb_driver_task`, hot-plug enumeration & endpoint recovery, in-flight guarded 64-byte interrupt transfers, and Hypex HID state codec. |
+| `main/wifi_manager.c` | Core 0 | NVS flash init (with erase-retry recovery), Wi-Fi STA connection (`WIFI_PS_NONE` low-latency mode + exponential reconnect backoff), and mDNS (`amp.local` + `_http._tcp`). |
+| `main/blind_test.c` | Core 0 | Server-side Blind A/B & ABX test engine, preset identity masking, pop-free muted switching, and binomial *p*-value calculation. |
+| `main/web_server.c` | Core 0 | Embedded SPA HTTP handlers (`index.html`, `index.css`, `index.js`, `favicon.ico`), `/ws` `Origin`/`Host` validation, `httpd_queue_work` async broadcasts, and JSON RPC dispatch. |
+
+---
+
+## USB HID Protocol Summary
+
+Communication with the Hypex `DSP3-213` USB interface (`VID 0x345E`, `PID 0x03E8`, USB 2.0 Full-Speed HID, Self-Powered, `bMaxPower = 100 mA`) uses 64-byte interrupt transfers over **OUT `0x01`** (commands, `1 ms` interval) and **IN `0x81`** (responses, `1 ms` interval):
+
+- **Settings Write / Status Report (`0x05`):**
+  - Outgoing write commands copy `Bytes 0–43` of the latest `0x05` status report (preserving display dim, timeout, startup volume, and system flags at `Bytes 7–31` and `35–43`), explicitly zero read-only/scratch indices `1, 5, 23, 26, 32, 33, 34`, and zero the live telemetry tail `Bytes 44–63`.
+  - `Byte 0`: `0x05` report ID.
+  - `Byte 1`: Active preset source echo in `IN` responses; must be `0x00` in `OUT` writes.
+  - `Byte 2`: Active preset (`1`, `2`, or `3`). Official HFD and `UsbAmpControl` both preserve `Bytes 3–4` playback volume across preset switches.
+  - `Bytes 3–4`: Signed little-endian `int16_t` target volume in `0.01 dB` units (`-9900` = `-99.00 dB`, `1800` = `+18.00 dB`).
+  - `Byte 6`: Bit 7 (`0x80`) = Mute flag (`1` = Muted, `0` = Unmuted).
+  - `Bytes 12–14`: Per-preset configuration for Presets 1–3 (`bits 0..3` = `input_source_t`, `bit 4` (`0x10`) = EQ enabled).
+  - `Bytes 35–36`: Display dim / system configuration preserved across `OUT 0x05` writes (e.g., `0x31 0x01`).
+  - `Byte 50` *(status response)*: Currently locked/auto-detected `input_source_t`.
+  - `Bytes 52–53` *(status response)*: Live ramped DSP attenuation (`int16_t` LE `0.01 dB`).
+- **Status Poll Request (`0x06 0x02 ...`):** Requests a 64-byte `0x05` status report.
+- **Filter Name Request (`0x03 0x08 ...`):** Returns `0x03 0x00 <ASCII>` containing the active DSP filter name starting at `Byte 2` (queried on connect and refreshed on preset switches).

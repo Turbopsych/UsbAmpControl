@@ -15,3 +15,11 @@ secrets.h
 
 # ESP-IDF managed components
 /managed_components/
+
+# USB packet captures
+/captures/
+
+# Python bytecode cache
+__pycache__/
+*.py[cod]
+

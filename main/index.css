@@ -1,44 +1,67 @@
+/* ========================================================================== *
+ * Base & Responsive Viewport Layout                                          *
+ * ========================================================================== */
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
 body {
-    font-family: Arial, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
     background-color: #121212;
-    color: #e0e0e0;
+    color: #e4e4e4;
     display: flex;
     justify-content: center;
-    align-items: center;
+    align-items: flex-start;
     min-height: 100vh;
+    min-height: 100dvh;
     margin: 0;
+    padding: 12px 0;
 }
 
 .container {
     background-color: #1e1e1e;
-    padding: 20px;
-    border-radius: 10px;
-    box-shadow: 0 0 15px rgba(0, 0, 0, 0.5);
-    width: 90%;
-    max-width: 500px;
-}
-
-h2 {
-    color: #777;
-    text-align: center;
-}
-
-body.connected h2 {
-    color: #bb86fc;
+    padding: 16px;
+    border-radius: 12px;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.55);
+    width: min(94%, 500px);
+    margin: auto 0;
 }
 
 .control-group {
-    margin-bottom: 20px;
-    padding: 15px;
-    border: 1px solid #333;
+    margin-bottom: 16px;
+    padding: 14px;
+    border: 1px solid #343434;
     border-radius: 8px;
     text-align: left;
 }
 
-h3 {
-    margin-top: 0;
-    color: #777;
+.control-group:last-child {
+    margin-bottom: 0;
+}
+
+/* ========================================================================== *
+ * Typography & Connection State (WCAG AA >= 4.5:1 Contrast)                  *
+ * ========================================================================== */
+
+h2 {
+    color: #9e9e9e;
     text-align: center;
+    margin: 0 0 14px;
+    font-size: 1.3rem;
+}
+
+body.connected h2 {
+    color: #cf9fff;
+}
+
+h3 {
+    margin: 0 0 12px;
+    color: #9e9e9e;
+    text-align: center;
+    font-size: 1.05rem;
 }
 
 body.connected h3 {
@@ -47,91 +70,361 @@ body.connected h3 {
 
 label {
     display: block;
-    margin-bottom: 5px;
-    font-weight: bold;
+    font-weight: 600;
+    color: #e4e4e4;
+}
+
+label > span:first-child {
+    display: block;
 }
 
 .label-description {
     display: block;
-    font-size: 0.8em;
-    font-weight: normal;
-    color: #aaa;
+    font-size: 0.84rem;
+    font-weight: 400;
+    color: #b5b5b5;
+    margin-top: 2px;
 }
 
-label>span:first-child {
+.field-caption {
     display: block;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: #b5b5b5;
+    margin-bottom: 6px;
 }
 
-.btn-group {
-    display: flex;
-    gap: 10px;
-    flex-wrap: wrap;
+/* ========================================================================== *
+ * Telemetry Header & Status Badges                                           *
+ * ========================================================================== */
+
+.status-panel {
+    background-color: #232323;
 }
+
+.status-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.status-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 0.85rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+}
+
+.status-offline {
+    background-color: #3a2327;
+    color: #ff9aa8;
+    border: 1px solid #8c3d4b;
+}
+
+.status-standby {
+    background-color: #2f2f2f;
+    color: #d0d0d0;
+    border: 1px solid #525252;
+}
+
+.status-pending {
+    background-color: #3b3019;
+    color: #ffd37a;
+    border: 1px solid #8a6d2f;
+}
+
+.status-online {
+    background-color: #143832;
+    color: #5ef2df;
+    border: 1px solid #1f7a6d;
+}
+
+.trigger-badge {
+    font-size: 0.84rem;
+    color: #b8b8b8;
+    background-color: #1a1a1a;
+    padding: 4px 9px;
+    border-radius: 6px;
+    border: 1px solid #343434;
+}
+
+.status-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+.status-item:last-child {
+    margin-bottom: 0;
+}
+
+.filter-row {
+    margin-bottom: 12px;
+}
+
+.sub-metric {
+    font-size: 0.9rem;
+    font-weight: 400;
+    color: #bdbdbd;
+}
+
+.status-label {
+    color: #bdbdbd;
+    white-space: nowrap;
+}
+
+.status-value {
+    font-weight: 500;
+    color: #e4e4e4;
+    background-color: #181818;
+    padding: 5px 10px;
+    border-radius: 6px;
+    border: 1px solid #333;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 68%;
+}
+
+/* ========================================================================== *
+ * Interactive Controls (44px Touch Targets & Keyboard Focus)                 *
+ * ========================================================================== */
 
 button,
 select,
-input[type=number] {
-    background-color: #333;
-    color: #e0e0e0;
-    border: 1px solid #555;
-    padding: 10px 15px;
-    border-radius: 5px;
+input[type="number"] {
+    background-color: #303030;
+    color: #e4e4e4;
+    border: 1px solid #5a5a5a;
+    padding: 10px 12px;
+    min-height: 44px;
+    border-radius: 6px;
+    font-size: 1rem;
+    font-family: inherit;
     cursor: pointer;
-    transition: background-color 0.3s;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
     width: 100%;
-    box-sizing: border-box;
 }
 
-button:hover,
-select:hover,
-input[type=number]:hover {
-    background-color: #444;
+button:hover:not(:disabled),
+select:hover:not(:disabled),
+input[type="number"]:hover:not(:disabled) {
+    background-color: #3e3e3e;
+    border-color: #787878;
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible {
+    outline: 2px solid #03dac6;
+    outline-offset: 2px;
 }
 
 button.active {
     background-color: #bb86fc;
+    border-color: #d4b2ff;
     color: #121212;
+    font-weight: 700;
+}
+
+button.active:hover:not(:disabled) {
+    background-color: #caa0ff;
 }
 
 button:disabled,
 select:disabled,
-input[type=number]:disabled {
-    background-color: #555;
-    color: #1e1e1e;
+input[type="number"]:disabled {
+    background-color: #252525;
+    border-color: #3a3a3a;
+    color: #8f8f8f;
     cursor: not-allowed;
 }
 
-input[type="range"] {
-    width: 100%;
+.primary-btn {
+    background-color: #03dac6;
+    border-color: #03dac6;
+    color: #121212;
+    font-weight: 700;
+}
+
+.primary-btn:hover:not(:disabled) {
+    background-color: #2ce8d6;
+}
+
+.stop-btn {
+    background-color: #cf6679;
+    border-color: #cf6679;
+    color: #121212;
+    font-weight: 700;
+}
+
+.stop-btn:hover:not(:disabled) {
+    background-color: #dc7b8d;
+}
+
+.like-btn {
+    background-color: #66bb6a;
+    border-color: #66bb6a;
+    color: #121212;
+    font-weight: 700;
+    margin-top: 12px;
+    padding: 14px;
+    font-size: 1.1rem;
+}
+
+.like-btn:hover:not(:disabled) {
+    background-color: #7bc67e;
+}
+
+/* ========================================================================== *
+ * Volume Slider, Step Controls, & +18 dB Boost Guard                         *
+ * ========================================================================== */
+
+.volume-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 6px;
+}
+
+.volume-header h3 {
+    margin: 0;
+    text-align: left;
 }
 
 .volumeValue {
-    color: #777;
-    font-weight: bold;
+    color: #9e9e9e;
+    font-weight: 700;
+    font-size: 1.15rem;
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
-    width: 96px;
-    padding: 0 8px;
-    text-align: end;
 }
 
 body.connected .volumeValue {
     color: #03dac6;
 }
 
+.volumeValue.volume-positive {
+    color: #ffb74d;
+}
 
-.status-item {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
+.volume-slider-row {
+    padding: 4px 0 10px;
+}
+
+input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 44px;
+    background: transparent;
+    margin: 0;
+    cursor: pointer;
+    touch-action: pan-y;
+}
+
+input[type="range"]:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+    height: 8px;
+    background: #3d3d3d;
+    border-radius: 4px;
+    border: 1px solid #555;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 26px;
+    height: 26px;
+    margin-top: -10px;
+    border-radius: 50%;
+    background: #03dac6;
+    border: 2px solid #121212;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+}
+
+input[type="range"].boost-unlocked::-webkit-slider-thumb {
+    background: #ffb74d;
+}
+
+input[type="range"]::-moz-range-track {
+    height: 8px;
+    background: #3d3d3d;
+    border-radius: 4px;
+    border: 1px solid #555;
+}
+
+input[type="range"]::-moz-range-thumb {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: #03dac6;
+    border: 2px solid #121212;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+}
+
+input[type="range"].boost-unlocked::-moz-range-thumb {
+    background: #ffb74d;
+}
+
+.volume-actions-grid {
+    display: grid;
+    grid-template-columns: 1fr 1.2fr 1fr;
+    gap: 8px;
     margin-bottom: 10px;
 }
 
-.status-value {
-    font-weight: normal;
+.boost-row {
+    margin-top: 4px;
+}
+
+.boost-toggle-btn {
+    font-size: 0.9rem;
+    background-color: #272727;
+    border-color: #4f4f4f;
     color: #cfcfcf;
-    background-color: #2a2a2a;
-    padding: 5px 10px;
-    border-radius: 5px;
+}
+
+.boost-toggle-btn.boost-active {
+    background-color: #422c10;
+    border-color: #ffb74d;
+    color: #ffd591;
+    font-weight: 700;
+}
+
+/* ========================================================================== *
+ * Grids, Checkboxes, & Inline Hints                                          *
+ * ========================================================================== */
+
+.power-mode-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.power-mode-grid button {
+    padding: 8px 6px;
+    font-size: 0.9rem;
+}
+
+.btn-group {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
 }
 
 .button-grid {
@@ -141,87 +434,120 @@ body.connected .volumeValue {
     width: 100%;
 }
 
-.abx-success {
-    color: #00ff1b
-}
-
-.abx-fail {
-    color: #f95c5c
-}
-
-.interpretation {
-    background-color: #272727;
-}
-
 .presets-grid {
     display: grid;
-    grid-template-columns: 3fr 1fr 2fr;
-    gap: 10px;
+    grid-template-columns: minmax(0, 1.45fr) auto minmax(0, 1.45fr);
+    gap: 8px;
+    align-items: center;
 }
 
-.button-grid button {
-    width: 100%;
-}
-
-.presets-grid button {
-    width: 100%;
-}
-
-.nav-link {
-    display: block;
-    text-align: center;
-    padding: 10px;
-    background-color: #03dac6;
-    color: #121212;
-    border-radius: 5px;
-    text-decoration: none;
-    font-weight: bold;
+.presets-grid button[id^="eqBtn"] {
+    padding-left: 12px;
+    padding-right: 12px;
+    min-width: 52px;
 }
 
 .form-grid {
     display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 10px 14px;
+    align-items: center;
+}
+
+.checkbox-row {
+    display: grid;
     grid-template-columns: auto 1fr;
-    gap: 10px 15px;
+    gap: 12px;
     align-items: center;
 }
 
-.primary-btn {
-    background-color: #03dac6;
-    color: #121212;
-    font-weight: bold;
+.checkbox-row input[type="checkbox"] {
+    width: 24px;
+    height: 24px;
+    margin: 0;
+    accent-color: #03dac6;
+    cursor: pointer;
 }
 
-.secondary-btn {
-    display: inline-block;
-    margin-top: 20px;
-    color: #bb86fc;
-    text-decoration: none;
+.inline-hint {
+    margin: 0 0 10px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background-color: #362c18;
+    border: 1px solid #7d632c;
+    color: #ffd88a;
+    font-size: 0.88rem;
 }
 
-.stop-btn {
-    background-color: #cf6679;
-    color: #121212;
-    font-weight: bold;
+.validation-error {
+    margin: 0 0 12px;
+    padding: 9px 12px;
+    border-radius: 6px;
+    background-color: #3b1d23;
+    border: 1px solid #a8485a;
+    color: #ffb3c0;
+    font-size: 0.9rem;
+    font-weight: 600;
 }
 
-.like-btn {
-    background-color: #4caf50;
-    color: white;
-    font-weight: bold;
-    margin-top: 15px;
-    padding: 15px;
-    font-size: 1.2em;
-}
-
-.status-item {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 10px;
-    font-size: 1.1em;
-    font-weight: bold;
-}
+/* ========================================================================== *
+ * Blind A/B & ABX Results                                                    *
+ * ========================================================================== */
 
 .ab-status-value {
     color: #03dac6;
+    font-variant-numeric: tabular-nums;
+}
+
+.abx-success {
+    color: #5cff7e;
+    font-weight: 700;
+}
+
+.abx-fail {
+    color: #ff8585;
+    font-weight: 700;
+}
+
+.interpretation {
+    background-color: #262626;
+    line-height: 1.45;
+}
+
+/* ========================================================================== *
+ * Compact Mobile Adjustments (< 380px Viewports)                             *
+ * ========================================================================== */
+
+@media (max-width: 380px) {
+    .container {
+        width: 96%;
+        padding: 12px;
+    }
+
+    .control-group {
+        padding: 11px;
+    }
+
+    button,
+    select,
+    input[type="number"] {
+        padding: 8px 8px;
+        font-size: 0.95rem;
+    }
+
+    .presets-grid {
+        gap: 6px;
+        grid-template-columns: minmax(0, 1.3fr) auto minmax(0, 1.4fr);
+    }
+
+    .presets-grid button[id^="eqBtn"] {
+        padding-left: 9px;
+        padding-right: 9px;
+        min-width: 44px;
+    }
+
+    .power-mode-grid button {
+        font-size: 0.84rem;
+        padding: 8px 4px;
+    }
 }
