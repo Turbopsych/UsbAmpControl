@@ -167,6 +167,12 @@
                 }
             });
 
+            const footerEl = document.getElementById('appFooter');
+            if (footerEl) {
+                footerEl.hidden =
+                    targetViewId === 'abActiveView' || targetViewId === 'abxActiveView';
+            }
+
             const enteringAbActive =
                 targetViewId === 'abActiveView' && AppState.activeView !== 'abActiveView';
             const leavingAbActive =

@@ -22,14 +22,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command {
 }
 ```
 
-## Secrets Prerequisite (`main/secrets.h`)
-- `main/CMakeLists.txt` and `main/web_server.c` require `main/secrets.h` to exist at build time.
-- If missing, copy `main/secrets.h.example` to `main/secrets.h` and fill in `WIFI_SSID` and `WIFI_PASS` before flashing.
-- **Public repository warning:** `Turbopsych/UsbAmpControl` is public on GitHub. Always verify `main/secrets.h` remains ignored by `.gitignore` and never commit Wi-Fi credentials.
+## Wi-Fi Provisioning (NVS Captive Portal — No `secrets.h` Needed)
+- Wi-Fi credentials are stored in NVS (`"wifi_cfg"` namespace) via the mobile captive-portal onboarding page (`UsbAmpControl-XXXX` SoftAP -> `http://192.168.4.1/setup`, or `http://amp.local/setup`).
+- No `main/secrets.h` file is required to build.
+- **Public repository warning:** `Turbopsych/UsbAmpControl` is public on GitHub. Never read, stage, or commit any legacy `secrets.h` file, real Wi-Fi credentials, or local LAN IP addresses.
 
 ## Building & Embedded Web Assets
-`C:\dev\UsbAmpControl` builds directly in place (`build/`, `managed_components/`, and `secrets.h` are git-ignored):
-- `idf.py build` – Build firmware (`build/usb_amp_control.bin`) and re-embed `main/index.html`, `main/index.css`, `main/index.js`, and `main/favicon.ico`
+`C:\dev\UsbAmpControl` builds directly in place (`build/`, `managed_components/`, `captures/`, and `secrets.h` are git-ignored):
+- `idf.py build` – Build firmware (`build/usb_amp_control.bin`) and re-embed `main/index.html`, `main/index.css`, `main/index.js`, `main/onboarding.html`, and `main/favicon.ico`
 - `idf.py size` – Inspect flash and RAM footprint
 - `idf.py reconfigure` – Re-run CMake after `CMakeLists.txt` or `sdkconfig` changes
 - `idf.py fullclean` – Remove the `build/` directory for a clean rebuild

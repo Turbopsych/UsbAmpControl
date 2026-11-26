@@ -2,7 +2,7 @@
 
 `UsbAmpControl` turns an **ESP32-S3** into a networked USB-OTG Host controller, 12V trigger supervisor, and blind listening test platform for **Hypex Fusion** series DSP plate amplifiers (e.g., FA122, FA123, FA251, FA252, FA253, FA501, FA502, FA503).
 
-It replaces or complements the standard Hypex IR remote by speaking the native 64-byte USB HID protocol used by **Hypex Filter Designer (HFD)**, exposing a fast single-page WebSocket UI at **`http://amp.local`**.
+It replaces or complements the standard Hypex IR remote by speaking the native 64-byte USB HID protocol used by **Hypex Filter Designer (HFD)**, exposing a fast single-page WebSocket UI at **`http://amp.local`** with zero-code **Mobile Captive-Portal Wi-Fi Onboarding**.
 
 ## Disclaimer
 
@@ -12,6 +12,9 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 
 ## Features
 
+- **Mobile Captive-Portal Wi-Fi Onboarding (NVS-Backed):**
+  - No hardcoded Wi-Fi credentials or recompilation required: on first boot (or if the saved Wi-Fi network is unreachable for 20 s), the controller opens a **`UsbAmpControl-XXXX`** Setup AP (`http://192.168.4.1/setup`) with automatic iOS/Android captive-portal pop-up, live network scan, NVS credential storage, and automatic handoff to **`http://amp.local`**.
+  - Switch networks anytime from `/setup` or hold the board's **`BOOT` (`GPIO 0`)** button for **5 seconds** to erase saved Wi-Fi credentials.
 - **Real-Time WebSocket Control (`http://amp.local`):**
   - Responsive single-page web UI embedded directly into flash (`EMBED_TXTFILES` / `EMBED_FILES`) with automatic mDNS discovery (`amp.local`, `_http._tcp` port 80) and `Origin`/`Host` WebSocket handshake protection.
   - Multi-client real-time state synchronization across phones, tablets, and desktop browsers.
@@ -43,6 +46,7 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 
 | ESP32-S3 Pin | Direction / Mode | Function | Notes |
 | :--- | :--- | :--- | :--- |
+| `GPIO 0` | Input (`PULLUP_ENABLE`) | **Wi-Fi Reset (`BOOT`)** | Hold low for **5 seconds** to erase saved NVS Wi-Fi credentials and open the Setup SoftAP. |
 | `GPIO 4` | Input (`PULLUP_ENABLE`) | **Preset 1** 12V Trigger | Active-low (`0` = asserted). External 4.7 kΩ–10 kΩ pull-up to 3.3V recommended for long cable runs. |
 | `GPIO 5` | Input (`PULLUP_ENABLE`) | **Preset 2** 12V Trigger | Active-low (`0` = asserted). |
 | `GPIO 6` | Input (`PULLUP_ENABLE`) | **Preset 3** 12V Trigger | Active-low (`0` = asserted). |
@@ -52,26 +56,11 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 
 ---
 
-## Building & Flashing (ESP-IDF v5.4+)
+## Building, Flashing & Wi-Fi Onboarding (ESP-IDF v5.4+)
 
 This project uses the native **Espressif IoT Development Framework (ESP-IDF v5.4+)** with CMake.
 
-### 1. Configure Wi-Fi Credentials
-
-Copy the template header and enter your 2.4 GHz Wi-Fi credentials (`main/secrets.h` is git-ignored):
-
-```powershell
-Copy-Item main\secrets.h.example main\secrets.h
-```
-
-Edit `main/secrets.h`:
-
-```c
-#define WIFI_SSID "YOUR_WIFI_SSID"
-#define WIFI_PASS "YOUR_WIFI_PASSWORD"
-```
-
-### 2. Build Firmware
+### 1. Build Firmware
 
 Activate your ESP-IDF v5.4+ environment and run `idf.py build`:
 
@@ -81,7 +70,7 @@ idf.py build
 
 *(Note: Intentional project Kconfig settings are stored in `sdkconfig.defaults`. On boards with 4 MB+ flash, you can switch `CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y` to `CONFIG_PARTITION_TABLE_TWO_OTA=y` if adding OTA updates.)*
 
-### 3. Flash & Monitor
+### 2. Flash & Monitor
 
 Connect the ESP32-S3's **UART** port to your computer and flash:
 
@@ -89,7 +78,12 @@ Connect the ESP32-S3's **UART** port to your computer and flash:
 idf.py -p COMx flash monitor
 ```
 
-Once connected to Wi-Fi, open **`http://amp.local`** (or the logged IPv4 address) in any browser on your local network.
+### 3. Connect to Wi-Fi (Mobile Captive Portal)
+
+1. On first boot, connect your phone or laptop to the open **`UsbAmpControl-XXXX`** Wi-Fi network.
+2. Your device will automatically open the Wi-Fi Setup captive portal (or browse to **`http://192.168.4.1/setup`**).
+3. Select your 2.4 GHz Wi-Fi network, enter the password, and tap **Connect**.
+4. Once connected, the portal displays the assigned LAN IP and **`http://amp.local`**, then shuts down the Setup AP after 8 seconds. Open **`http://amp.local`** in any browser on your local network (use **Wi-Fi Setup** at `/setup` or hold **`BOOT`** for 5 s to reconfigure later).
 
 ---
 
@@ -100,9 +94,9 @@ Once connected to Wi-Fi, open **`http://amp.local`** (or the logged IPv4 address
 | `main/main.c` | Core 0 | Early GPIO safety init, deterministic subsystem init/start barrier, and FreeRTOS task-notification state broadcast coalescer. |
 | `main/power_control.c` | Core 0 | `GPIO 4/5/6` glitch-filtered & debounced trigger polling, `GPIO 14` relay control, `AUTO`/`FORCE_ON`/`FORCE_OFF` state machine, `RTC_NOINIT_ATTR` warm-reset cooldown protection, and Task Watchdog supervision. |
 | `main/usb_driver.c` | Core 1 | `usb_host_lib_task` + `usb_driver_task`, hot-plug enumeration & endpoint recovery, in-flight guarded 64-byte interrupt transfers, and Hypex HID state codec. |
-| `main/wifi_manager.c` | Core 0 | NVS flash init (with erase-retry recovery), Wi-Fi STA connection (`WIFI_PS_NONE` low-latency mode + exponential reconnect backoff), and mDNS (`amp.local` + `_http._tcp`). |
+| `main/wifi_manager.c` | Core 0 | NVS `"wifi_cfg"` credential persistence, SoftAP `UsbAmpControl-XXXX` + UDP `:53` Captive DNS onboarding, `GPIO 0` 5 s reset hold, `WIFI_PS_NONE` STA mode, and mDNS (`amp.local` + `_http._tcp`). |
 | `main/blind_test.c` | Core 0 | Server-side Blind A/B & ABX test engine, preset identity masking, pop-free muted switching, and binomial *p*-value calculation. |
-| `main/web_server.c` | Core 0 | Embedded SPA HTTP handlers (`index.html`, `index.css`, `index.js`, `favicon.ico`), `/ws` `Origin`/`Host` validation, `httpd_queue_work` async broadcasts, and JSON RPC dispatch. |
+| `main/web_server.c` | Core 0 | Embedded SPA & `/setup` onboarding HTTP/REST handlers (`index.html`, `index.css`, `index.js`, `onboarding.html`, `favicon.ico`), `/ws` `Origin`/`Host` validation, `httpd_queue_work` async broadcasts, and JSON RPC dispatch. |
 
 ---
 

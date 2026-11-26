@@ -223,6 +223,7 @@ input[type="number"]:hover:not(:disabled) {
     border-color: #787878;
 }
 
+a:focus-visible,
 button:focus-visible,
 select:focus-visible,
 input:focus-visible {
@@ -512,6 +513,46 @@ input[type="range"].boost-unlocked::-moz-range-thumb {
 .interpretation {
     background-color: #262626;
     line-height: 1.45;
+}
+
+/* ========================================================================== *
+ * Subtle Footer Navigation (Wi-Fi Onboarding Portal)                         *
+ * ========================================================================== */
+
+.app-footer {
+    margin-top: 14px;
+    padding-top: 10px;
+    border-top: 1px solid #2c2c2c;
+    display: flex;
+    justify-content: center;
+}
+
+.app-footer[hidden] {
+    display: none;
+}
+
+.wifi-setup-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 8px 14px;
+    border-radius: 6px;
+    color: #b5b5b5;
+    text-decoration: none;
+    font-size: 0.88rem;
+    font-weight: 600;
+    transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.wifi-setup-link:hover {
+    color: #03dac6;
+    background-color: #272727;
+}
+
+.wifi-icon {
+    flex-shrink: 0;
 }
 
 /* ========================================================================== *

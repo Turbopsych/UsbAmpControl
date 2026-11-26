@@ -1,0 +1,936 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#1e1e1e">
+    <title>Wi-Fi Setup — UsbAmpControl</title>
+    <style>
+        *,
+        *::before,
+        *::after {
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+            background-color: #121212;
+            color: #e4e4e4;
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            min-height: 100vh;
+            min-height: 100dvh;
+            margin: 0;
+            padding: 12px 0 24px;
+        }
+
+        .container {
+            background-color: #1e1e1e;
+            padding: 16px;
+            border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.55);
+            width: min(94%, 500px);
+            margin: auto 0;
+        }
+
+        .header-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 12px;
+        }
+
+        h1 {
+            margin: 0;
+            font-size: 1.25rem;
+            color: #cf9fff;
+        }
+
+        h2 {
+            margin: 0;
+            font-size: 1.02rem;
+            color: #03dac6;
+        }
+
+        .back-link {
+            display: inline-flex;
+            align-items: center;
+            min-height: 38px;
+            padding: 6px 10px;
+            border-radius: 6px;
+            border: 1px solid #4a4a4a;
+            background-color: #2a2a2a;
+            color: #e4e4e4;
+            text-decoration: none;
+            font-size: 0.88rem;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+
+        .back-link:hover {
+            background-color: #383838;
+        }
+
+        .panel {
+            margin-bottom: 14px;
+            padding: 14px;
+            border: 1px solid #343434;
+            border-radius: 8px;
+            background-color: #232323;
+        }
+
+        .panel:last-child {
+            margin-bottom: 0;
+        }
+
+        .status-top {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 8px;
+        }
+
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 0.84rem;
+            font-weight: 700;
+        }
+
+        .badge-ap {
+            background-color: #312344;
+            color: #dfbeff;
+            border: 1px solid #7952a8;
+        }
+
+        .badge-connecting {
+            background-color: #3b3019;
+            color: #ffd37a;
+            border: 1px solid #8a6d2f;
+        }
+
+        .badge-connected {
+            background-color: #143832;
+            color: #5ef2df;
+            border: 1px solid #1f7a6d;
+        }
+
+        .badge-failed {
+            background-color: #3a2327;
+            color: #ff9aa8;
+            border: 1px solid #8c3d4b;
+        }
+
+        .meta-line {
+            font-size: 0.9rem;
+            color: #c6c6c6;
+            margin: 4px 0 0;
+            word-break: break-word;
+        }
+
+        .meta-line strong {
+            color: #f0f0f0;
+        }
+
+        .alert-box {
+            margin: 0 0 14px;
+            padding: 11px 12px;
+            border-radius: 8px;
+            font-size: 0.92rem;
+            line-height: 1.4;
+        }
+
+        .alert-error {
+            background-color: #3b1d23;
+            border: 1px solid #a8485a;
+            color: #ffb3c0;
+            font-weight: 600;
+        }
+
+        .alert-success {
+            background-color: #13332d;
+            border: 1px solid #228b7b;
+            color: #d7fff9;
+        }
+
+        .alert-success h3 {
+            margin: 0 0 6px;
+            color: #5ef2df;
+            font-size: 1.05rem;
+        }
+
+        .success-links {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 8px;
+            margin-top: 10px;
+        }
+
+        .link-btn {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+            min-height: 46px;
+            padding: 10px 14px;
+            border-radius: 6px;
+            font-weight: 700;
+            font-size: 0.98rem;
+            text-decoration: none;
+            cursor: pointer;
+        }
+
+        .link-btn-primary {
+            background-color: #03dac6;
+            color: #121212;
+            border: 1px solid #03dac6;
+        }
+
+        .link-btn-secondary {
+            background-color: #2b3a38;
+            color: #9ff7ec;
+            border: 1px solid #3c7c73;
+        }
+
+        .section-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 10px;
+        }
+
+        button,
+        input[type="text"],
+        input[type="password"] {
+            font-family: inherit;
+            font-size: 1rem;
+            min-height: 44px;
+            border-radius: 6px;
+            transition: background-color 0.15s ease, border-color 0.15s ease;
+        }
+
+        button {
+            background-color: #303030;
+            color: #e4e4e4;
+            border: 1px solid #5a5a5a;
+            padding: 10px 14px;
+            cursor: pointer;
+            font-weight: 600;
+        }
+
+        button:hover:not(:disabled) {
+            background-color: #3e3e3e;
+            border-color: #787878;
+        }
+
+        button:disabled {
+            background-color: #252525;
+            border-color: #3a3a3a;
+            color: #8a8a8a;
+            cursor: not-allowed;
+        }
+
+        button:focus-visible,
+        input:focus-visible,
+        a:focus-visible {
+            outline: 2px solid #03dac6;
+            outline-offset: 2px;
+        }
+
+        .rescan-btn {
+            width: auto;
+            padding: 8px 12px;
+            font-size: 0.9rem;
+        }
+
+        .network-list {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            max-height: 256px;
+            overflow-y: auto;
+            padding-right: 2px;
+        }
+
+        .network-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            width: 100%;
+            min-height: 48px;
+            padding: 9px 12px;
+            background-color: #191919;
+            border: 1px solid #383838;
+            border-radius: 6px;
+            text-align: left;
+            font-weight: 600;
+            color: #ececec;
+        }
+
+        .network-item:hover:not(:disabled) {
+            background-color: #272727;
+            border-color: #5e5e5e;
+        }
+
+        .network-item.selected {
+            background-color: #2c203c;
+            border-color: #bb86fc;
+            color: #ffffff;
+        }
+
+        .net-ssid {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            flex: 1 1 auto;
+        }
+
+        .net-meta {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            flex-shrink: 0;
+            font-size: 0.8rem;
+            color: #b8b8b8;
+        }
+
+        .lock-pill {
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 0.75rem;
+            font-weight: 700;
+            background-color: #2c2c2c;
+            border: 1px solid #484848;
+            color: #cfcfcf;
+        }
+
+        .lock-pill.open {
+            background-color: #1e3328;
+            border-color: #36694e;
+            color: #9be7bd;
+        }
+
+        .signal-bars {
+            display: inline-flex;
+            align-items: flex-end;
+            gap: 2px;
+            width: 18px;
+            height: 14px;
+        }
+
+        .signal-bar {
+            width: 3px;
+            background-color: #444;
+            border-radius: 1px;
+        }
+
+        .signal-bar.active {
+            background-color: #03dac6;
+        }
+
+        .empty-state {
+            padding: 14px 10px;
+            text-align: center;
+            color: #adadad;
+            font-size: 0.92rem;
+            background-color: #1a1a1a;
+            border-radius: 6px;
+            border: 1px dashed #3a3a3a;
+        }
+
+        .field-group {
+            margin-bottom: 12px;
+        }
+
+        label {
+            display: block;
+            font-size: 0.92rem;
+            font-weight: 600;
+            margin-bottom: 6px;
+            color: #e4e4e4;
+        }
+
+        .field-hint {
+            display: block;
+            font-size: 0.82rem;
+            color: #b0b0b0;
+            margin-top: 4px;
+        }
+
+        input[type="text"],
+        input[type="password"] {
+            width: 100%;
+            padding: 10px 12px;
+            background-color: #161616;
+            color: #f0f0f0;
+            border: 1px solid #555;
+        }
+
+        input[type="text"]:focus,
+        input[type="password"]:focus {
+            border-color: #03dac6;
+        }
+
+        .password-row {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            gap: 8px;
+            align-items: center;
+        }
+
+        .toggle-pw-btn {
+            min-width: 72px;
+            padding: 10px 12px;
+            font-size: 0.9rem;
+        }
+
+        .primary-btn {
+            width: 100%;
+            background-color: #03dac6;
+            border-color: #03dac6;
+            color: #121212;
+            font-weight: 700;
+            font-size: 1.02rem;
+        }
+
+        .primary-btn:hover:not(:disabled) {
+            background-color: #2ce8d6;
+        }
+
+        .danger-zone {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .danger-btn {
+            width: 100%;
+            background-color: #382025;
+            border-color: #8c4351;
+            color: #ffadb9;
+        }
+
+        .danger-btn:hover:not(:disabled) {
+            background-color: #4a282f;
+        }
+
+        .confirm-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+        }
+
+        .confirm-danger-btn {
+            background-color: #cf6679;
+            border-color: #cf6679;
+            color: #121212;
+            font-weight: 700;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        @media (max-width: 380px) {
+            .container {
+                width: 96%;
+                padding: 12px;
+            }
+
+            .panel {
+                padding: 11px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <main class="container">
+        <div class="header-row">
+            <h1>Wi-Fi Setup</h1>
+            <a id="backToControlLink" href="/" class="back-link hidden">Amp Control</a>
+        </div>
+
+        <section class="panel" aria-live="polite">
+            <div class="status-top">
+                <h2>Device Network Status</h2>
+                <span id="statusBadge" class="badge badge-ap">Checking…</span>
+            </div>
+            <p id="statusSummary" class="meta-line">Loading controller status…</p>
+            <p id="apInfoLine" class="meta-line hidden"></p>
+        </section>
+
+        <div id="errorBanner" class="alert-box alert-error hidden" role="alert"></div>
+
+        <section id="connectedCard" class="alert-box alert-success hidden" aria-live="polite">
+            <h3>Connected to Home Wi-Fi</h3>
+            <p id="connectedDetails" class="meta-line"></p>
+            <p id="apShutdownHint" class="field-hint hidden">
+                The temporary setup hotspot turns off automatically after a few seconds so your phone rejoins home Wi-Fi.
+            </p>
+            <div class="success-links">
+                <a id="openMdnsBtn" href="http://amp.local/" class="link-btn link-btn-primary">
+                    Open http://amp.local
+                </a>
+                <a id="openIpBtn" href="/" class="link-btn link-btn-secondary">
+                    Open Controller by IP
+                </a>
+            </div>
+        </section>
+
+        <section class="panel">
+            <div class="section-header">
+                <h2>Available Networks</h2>
+                <button type="button" id="rescanBtn" class="rescan-btn">Rescan</button>
+            </div>
+            <div id="networkList" class="network-list" role="listbox" aria-label="Detected 2.4 GHz Wi-Fi networks">
+                <div class="empty-state">Scanning nearby 2.4 GHz networks…</div>
+            </div>
+        </section>
+
+        <form id="wifiForm" class="panel" novalidate>
+            <h2 style="margin-bottom: 12px;">Join 2.4 GHz Network</h2>
+
+            <div class="field-group">
+                <label for="ssidInput">Network Name (SSID)</label>
+                <input type="text" id="ssidInput" name="ssid" maxlength="32" autocomplete="off"
+                    autocapitalize="none" spellcheck="false" placeholder="Tap a network above or enter SSID" required>
+            </div>
+
+            <div class="field-group">
+                <label for="passwordInput">Password</label>
+                <div class="password-row">
+                    <input type="password" id="passwordInput" name="password" maxlength="63"
+                        autocomplete="current-password" autocapitalize="none" spellcheck="false"
+                        placeholder="8–63 characters (leave blank if open)">
+                    <button type="button" id="togglePwBtn" class="toggle-pw-btn" aria-pressed="false"
+                        aria-label="Show Wi-Fi password">Show</button>
+                </div>
+                <span id="securityHint" class="field-hint">
+                    ESP32-S3 supports 2.4 GHz WPA2/WPA3 and open networks.
+                </span>
+            </div>
+
+            <button type="submit" id="connectBtn" class="primary-btn">Save &amp; Connect</button>
+        </form>
+
+        <section id="resetPanel" class="panel hidden">
+            <div class="danger-zone">
+                <button type="button" id="forgetBtn" class="danger-btn">Forget Saved Wi-Fi Credentials</button>
+                <div id="confirmResetRow" class="confirm-row hidden">
+                    <button type="button" id="confirmResetBtn" class="confirm-danger-btn">Confirm Forget</button>
+                    <button type="button" id="cancelResetBtn">Cancel</button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        (function () {
+            'use strict';
+
+            const STATE_IDLE = 0;
+            const STATE_AP_ACTIVE = 1;
+            const STATE_CONNECTING = 2;
+            const STATE_CONNECTED = 3;
+            const STATE_FAILED = 4;
+
+            let selectedSsid = '';
+            let selectedSecure = true;
+            let isSubmitting = false;
+            let pollTimer = null;
+            let pollStartedMs = 0;
+
+            const statusBadge = document.getElementById('statusBadge');
+            const statusSummary = document.getElementById('statusSummary');
+            const apInfoLine = document.getElementById('apInfoLine');
+            const backToControlLink = document.getElementById('backToControlLink');
+            const errorBanner = document.getElementById('errorBanner');
+            const connectedCard = document.getElementById('connectedCard');
+            const connectedDetails = document.getElementById('connectedDetails');
+            const apShutdownHint = document.getElementById('apShutdownHint');
+            const openMdnsBtn = document.getElementById('openMdnsBtn');
+            const openIpBtn = document.getElementById('openIpBtn');
+            const rescanBtn = document.getElementById('rescanBtn');
+            const networkList = document.getElementById('networkList');
+            const wifiForm = document.getElementById('wifiForm');
+            const ssidInput = document.getElementById('ssidInput');
+            const passwordInput = document.getElementById('passwordInput');
+            const togglePwBtn = document.getElementById('togglePwBtn');
+            const securityHint = document.getElementById('securityHint');
+            const connectBtn = document.getElementById('connectBtn');
+            const resetPanel = document.getElementById('resetPanel');
+            const forgetBtn = document.getElementById('forgetBtn');
+            const confirmResetRow = document.getElementById('confirmResetRow');
+            const confirmResetBtn = document.getElementById('confirmResetBtn');
+            const cancelResetBtn = document.getElementById('cancelResetBtn');
+
+            function showError(msg) {
+                if (!msg) {
+                    errorBanner.textContent = '';
+                    errorBanner.classList.add('hidden');
+                    return;
+                }
+                errorBanner.textContent = msg;
+                errorBanner.classList.remove('hidden');
+            }
+
+            function rssiToBars(rssi) {
+                if (rssi >= -55) return 4;
+                if (rssi >= -67) return 3;
+                if (rssi >= -78) return 2;
+                return 1;
+            }
+
+            function createSignalBarsEl(rssi) {
+                const bars = rssiToBars(rssi);
+                const wrap = document.createElement('span');
+                wrap.className = 'signal-bars';
+                wrap.setAttribute('title', rssi + ' dBm');
+                wrap.setAttribute('aria-hidden', 'true');
+                const heights = [4, 7, 10, 14];
+                for (let i = 0; i < 4; i++) {
+                    const bar = document.createElement('span');
+                    bar.className = 'signal-bar' + (i < bars ? ' active' : '');
+                    bar.style.height = heights[i] + 'px';
+                    wrap.appendChild(bar);
+                }
+                return wrap;
+            }
+
+            function renderStatus(st) {
+                if (!st) return;
+
+                if (st.ap_active && st.ap_ssid) {
+                    apInfoLine.textContent = 'Setup Hotspot: ' + st.ap_ssid + ' (192.168.4.1)';
+                    apInfoLine.classList.remove('hidden');
+                } else {
+                    apInfoLine.classList.add('hidden');
+                }
+
+                const onLanHost = window.location.hostname !== '192.168.4.1';
+                backToControlLink.classList.toggle('hidden', !(st.sta_connected && onLanHost));
+                resetPanel.classList.toggle('hidden', !st.has_saved_creds);
+
+                if (st.sta_connected && st.sta_ip) {
+                    statusBadge.className = 'badge badge-connected';
+                    statusBadge.textContent = 'Connected';
+                    const ssidLabel = st.configured_ssid || 'Wi-Fi';
+                    statusSummary.textContent = 'Joined "' + ssidLabel + '" — IP ' + st.sta_ip;
+
+                    const mdnsHost = st.mdns_host || 'amp.local';
+                    const mdnsUrl = 'http://' + mdnsHost + '/';
+                    const ipUrl = 'http://' + st.sta_ip + '/';
+
+                    connectedDetails.textContent =
+                        'Amplifier UI is live at ' + mdnsUrl + ' and ' + ipUrl;
+                    openMdnsBtn.href = mdnsUrl;
+                    openMdnsBtn.textContent = 'Open ' + mdnsUrl.replace(/\/$/, '');
+                    openIpBtn.href = ipUrl;
+                    openIpBtn.textContent = 'Open http://' + st.sta_ip;
+                    apShutdownHint.classList.toggle('hidden', !st.ap_active);
+                    connectedCard.classList.remove('hidden');
+
+                    if (!ssidInput.value && st.configured_ssid) {
+                        ssidInput.value = st.configured_ssid;
+                    }
+                    return;
+                }
+
+                connectedCard.classList.add('hidden');
+
+                if (st.state === STATE_CONNECTING) {
+                    statusBadge.className = 'badge badge-connecting';
+                    statusBadge.textContent = 'Connecting…';
+                    statusSummary.textContent = st.configured_ssid
+                        ? 'Connecting to "' + st.configured_ssid + '"…'
+                        : 'Testing Wi-Fi credentials…';
+                } else if (st.state === STATE_FAILED) {
+                    statusBadge.className = 'badge badge-failed';
+                    statusBadge.textContent = 'Connection Failed';
+                    statusSummary.textContent = st.configured_ssid
+                        ? 'Could not join "' + st.configured_ssid + '".'
+                        : 'Wi-Fi connection failed.';
+                    if (st.fail_reason) {
+                        showError(st.fail_reason);
+                    }
+                } else if (st.ap_active || st.state === STATE_AP_ACTIVE || st.state === STATE_IDLE) {
+                    statusBadge.className = 'badge badge-ap';
+                    statusBadge.textContent = 'Setup Mode';
+                    statusSummary.textContent = st.has_saved_creds && st.configured_ssid
+                        ? 'Saved network "' + st.configured_ssid + '" unreachable — select Wi-Fi below.'
+                        : 'No Wi-Fi configured yet — select your home 2.4 GHz network below.';
+                }
+            }
+
+            async function fetchStatus() {
+                const resp = await fetch('/api/wifi/status', { cache: 'no-store' });
+                if (!resp.ok) {
+                    throw new Error('Status HTTP ' + resp.status);
+                }
+                const data = await resp.json();
+                renderStatus(data);
+                return data;
+            }
+
+            function selectNetwork(ssid, secure) {
+                selectedSsid = ssid;
+                selectedSecure = secure;
+                ssidInput.value = ssid;
+                showError('');
+
+                networkList.querySelectorAll('.network-item').forEach((btn) => {
+                    const match = btn.dataset.ssid === ssid;
+                    btn.classList.toggle('selected', match);
+                    btn.setAttribute('aria-selected', match ? 'true' : 'false');
+                });
+
+                if (secure) {
+                    passwordInput.placeholder = 'Enter password for "' + ssid + '"';
+                    securityHint.textContent = 'Secured network — enter 8 to 63 character Wi-Fi password.';
+                    passwordInput.focus();
+                } else {
+                    passwordInput.value = '';
+                    passwordInput.placeholder = 'Open network (no password needed)';
+                    securityHint.textContent = 'Open network selected — leave password empty to connect.';
+                }
+            }
+
+            function renderNetworks(networks) {
+                networkList.textContent = '';
+                if (!Array.isArray(networks) || networks.length === 0) {
+                    const empty = document.createElement('div');
+                    empty.className = 'empty-state';
+                    empty.textContent = 'No 2.4 GHz networks found. Tap Rescan or type your SSID below.';
+                    networkList.appendChild(empty);
+                    return;
+                }
+
+                networks.forEach((net) => {
+                    const secure = Boolean(net.secure || net.authmode > 0);
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'network-item' + (net.ssid === selectedSsid ? ' selected' : '');
+                    btn.dataset.ssid = net.ssid;
+                    btn.setAttribute('role', 'option');
+                    btn.setAttribute('aria-selected', net.ssid === selectedSsid ? 'true' : 'false');
+
+                    const ssidSpan = document.createElement('span');
+                    ssidSpan.className = 'net-ssid';
+                    ssidSpan.textContent = net.ssid;
+
+                    const meta = document.createElement('span');
+                    meta.className = 'net-meta';
+
+                    const lock = document.createElement('span');
+                    lock.className = 'lock-pill' + (secure ? '' : ' open');
+                    lock.textContent = secure ? 'WPA' : 'Open';
+
+                    meta.appendChild(lock);
+                    meta.appendChild(createSignalBarsEl(net.rssi));
+
+                    btn.appendChild(ssidSpan);
+                    btn.appendChild(meta);
+                    btn.addEventListener('click', () => selectNetwork(net.ssid, secure));
+                    networkList.appendChild(btn);
+                });
+            }
+
+            async function scanNetworks() {
+                rescanBtn.disabled = true;
+                rescanBtn.textContent = 'Scanning…';
+                try {
+                    const resp = await fetch('/api/wifi/scan', { cache: 'no-store' });
+                    const data = await resp.json();
+                    if (!resp.ok || data.ok === false) {
+                        throw new Error(data.error || 'Wi-Fi scan unavailable right now.');
+                    }
+                    renderNetworks(data.networks || []);
+                } catch (err) {
+                    networkList.textContent = '';
+                    const empty = document.createElement('div');
+                    empty.className = 'empty-state';
+                    empty.textContent = err.message || 'Scan failed. You can still type your SSID manually.';
+                    networkList.appendChild(empty);
+                } finally {
+                    rescanBtn.disabled = false;
+                    rescanBtn.textContent = 'Rescan';
+                }
+            }
+
+            function stopPolling() {
+                if (pollTimer !== null) {
+                    clearInterval(pollTimer);
+                    pollTimer = null;
+                }
+            }
+
+            function setFormBusy(busy, label) {
+                isSubmitting = busy;
+                connectBtn.disabled = busy;
+                rescanBtn.disabled = busy;
+                ssidInput.disabled = busy;
+                passwordInput.disabled = busy;
+                connectBtn.textContent = label || 'Save & Connect';
+            }
+
+            function startConnectPolling() {
+                stopPolling();
+                pollStartedMs = Date.now();
+                pollTimer = setInterval(async () => {
+                    if (Date.now() - pollStartedMs > 26000) {
+                        stopPolling();
+                        setFormBusy(false, 'Save & Connect');
+                        showError(
+                            'Timed out waiting for status. If your phone already switched back to home Wi-Fi, open http://amp.local.'
+                        );
+                        return;
+                    }
+                    try {
+                        const st = await fetchStatus();
+                        if (st.sta_connected || st.state === STATE_CONNECTED) {
+                            stopPolling();
+                            setFormBusy(false, 'Save & Connect');
+                            showError('');
+                        } else if (st.state === STATE_FAILED) {
+                            stopPolling();
+                            setFormBusy(false, 'Save & Connect');
+                            showError(st.fail_reason || 'Failed to connect. Check your Wi-Fi password and try again.');
+                        }
+                    } catch (_e) {
+                        /* Transient radio blip while ESP32 associates on STA; keep polling */
+                    }
+                }, 1000);
+            }
+
+            togglePwBtn.addEventListener('click', () => {
+                const reveal = passwordInput.type === 'password';
+                passwordInput.type = reveal ? 'text' : 'password';
+                togglePwBtn.textContent = reveal ? 'Hide' : 'Show';
+                togglePwBtn.setAttribute('aria-pressed', reveal ? 'true' : 'false');
+            });
+
+            ssidInput.addEventListener('input', () => {
+                if (ssidInput.value !== selectedSsid) {
+                    selectedSsid = '';
+                    selectedSecure = true;
+                    networkList.querySelectorAll('.network-item.selected').forEach((el) => {
+                        el.classList.remove('selected');
+                        el.setAttribute('aria-selected', 'false');
+                    });
+                }
+            });
+
+            rescanBtn.addEventListener('click', () => {
+                if (!isSubmitting) {
+                    scanNetworks();
+                }
+            });
+
+            wifiForm.addEventListener('submit', async (ev) => {
+                ev.preventDefault();
+                if (isSubmitting) return;
+
+                const ssid = ssidInput.value.trim();
+                const password = passwordInput.value;
+
+                if (ssid.length < 1 || ssid.length > 32) {
+                    showError('Please enter a valid Wi-Fi SSID (1 to 32 characters).');
+                    ssidInput.focus();
+                    return;
+                }
+                if (password.length > 0 && (password.length < 8 || password.length > 63)) {
+                    showError('Wi-Fi password must be 8 to 63 characters (or empty for an open network).');
+                    passwordInput.focus();
+                    return;
+                }
+
+                showError('');
+                connectedCard.classList.add('hidden');
+                setFormBusy(true, 'Connecting…');
+                statusBadge.className = 'badge badge-connecting';
+                statusBadge.textContent = 'Connecting…';
+                statusSummary.textContent = 'Connecting to "' + ssid + '"…';
+
+                try {
+                    const resp = await fetch('/api/wifi/connect', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ ssid: ssid, password: password }),
+                    });
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok || data.ok === false) {
+                        setFormBusy(false, 'Save & Connect');
+                        showError(data.error || 'Controller rejected Wi-Fi credentials.');
+                        return;
+                    }
+                    startConnectPolling();
+                } catch (_err) {
+                    setFormBusy(false, 'Save & Connect');
+                    showError('Network request failed. Verify you are connected to the UsbAmpControl hotspot.');
+                }
+            });
+
+            forgetBtn.addEventListener('click', () => {
+                forgetBtn.classList.add('hidden');
+                confirmResetRow.classList.remove('hidden');
+            });
+
+            cancelResetBtn.addEventListener('click', () => {
+                confirmResetRow.classList.add('hidden');
+                forgetBtn.classList.remove('hidden');
+            });
+
+            confirmResetBtn.addEventListener('click', async () => {
+                confirmResetBtn.disabled = true;
+                try {
+                    const resp = await fetch('/api/wifi/reset', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: '{}',
+                    });
+                    if (!resp.ok) {
+                        throw new Error('Reset failed');
+                    }
+                    passwordInput.value = '';
+                    ssidInput.value = '';
+                    connectedCard.classList.add('hidden');
+                    showError('');
+                    await fetchStatus().catch(() => {});
+                } catch (_e) {
+                    showError('Could not clear saved Wi-Fi credentials.');
+                } finally {
+                    confirmResetBtn.disabled = false;
+                    confirmResetRow.classList.add('hidden');
+                    forgetBtn.classList.remove('hidden');
+                }
+            });
+
+            document.addEventListener('DOMContentLoaded', async () => {
+                try {
+                    const st = await fetchStatus();
+                    if (st && st.state === STATE_CONNECTING) {
+                        setFormBusy(true, 'Connecting…');
+                        startConnectPolling();
+                    }
+                } catch (_e) {
+                    statusBadge.className = 'badge badge-failed';
+                    statusBadge.textContent = 'Offline';
+                    statusSummary.textContent = 'Unable to reach controller API.';
+                }
+                scanNetworks();
+            });
+        })();
+    </script>
+</body>
+
+</html>

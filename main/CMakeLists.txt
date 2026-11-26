@@ -11,17 +11,20 @@ idf_component_register(
     "index.html"
     "index.css"
     "index.js"
+    "onboarding.html"
   EMBED_FILES
     "favicon.ico"
   PRIV_REQUIRES
     esp_driver_gpio
     esp_event
     esp_http_server
+    esp_hw_support
     esp_netif
     esp_system
     esp_timer
     esp_wifi
     json
+    lwip
     nvs_flash
     usb
 )

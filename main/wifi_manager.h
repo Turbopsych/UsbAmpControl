@@ -3,35 +3,49 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "esp_err.h"
 
 #define WIFI_MDNS_HOSTNAME "amp"
 #define WIFI_MDNS_INSTANCE_NAME "USB based amp control"
+#define WIFI_SETUP_AP_IP_STR "192.168.4.1"
+#define WIFI_MAX_SCAN_RESULTS 20U
 
-/**
- * @brief Optional callback invoked when the STA interface acquires an IPv4 address.
- */
-typedef void (*wifi_got_ip_cb_t)(void *ctx);
+typedef enum {
+  WIFI_ONBOARD_STATE_IDLE = 0,
+  WIFI_ONBOARD_STATE_AP_ACTIVE,
+  WIFI_ONBOARD_STATE_CONNECTING,
+  WIFI_ONBOARD_STATE_CONNECTED,
+  WIFI_ONBOARD_STATE_FAILED
+} wifi_onboard_state_t;
 
-/**
- * @brief Initialize NVS, esp_netif, default event loop, and Wi-Fi STA configuration.
- */
-esp_err_t wifi_manager_init(wifi_got_ip_cb_t on_got_ip, void *cb_ctx);
+typedef struct {
+  char ssid[33];
+  int8_t rssi;
+  uint8_t authmode; /* 0 = WIFI_AUTH_OPEN, >0 = secured */
+} wifi_scan_item_t;
 
-/**
- * @brief Start Wi-Fi station connection and mDNS responder (amp.local).
- */
-esp_err_t wifi_manager_start(void);
+typedef struct {
+  bool ap_active;
+  bool sta_connected;
+  bool has_saved_creds;
+  wifi_onboard_state_t state;
+  char ap_ssid[33];
+  char configured_ssid[33];
+  char sta_ip[16];
+  char fail_reason[48];
+} wifi_manager_status_t;
 
-/**
- * @brief Return true if the STA interface currently holds an IP address.
- */
+esp_err_t wifi_manager_init_and_start(void);
 bool wifi_manager_is_connected(void);
-
-/**
- * @brief Format the current STA IPv4 address into @p out_buf (e.g. for Origin/Host checks).
- */
-esp_err_t wifi_manager_get_ip_str(char *out_buf, size_t buf_len);
+bool wifi_manager_is_ap_active(void);
+esp_err_t wifi_manager_get_ip_str(char *buf, size_t buf_size);
+void wifi_manager_get_status(wifi_manager_status_t *out_status);
+esp_err_t wifi_manager_scan_networks(wifi_scan_item_t *out_items,
+                                     size_t max_items, size_t *out_count);
+esp_err_t wifi_manager_save_and_connect(const char *ssid,
+                                        const char *password);
+esp_err_t wifi_manager_reset_credentials(void);
 
 #endif  // WIFI_MANAGER_H

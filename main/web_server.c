@@ -16,9 +16,13 @@
 #define HTTPD_SERVER_CORE_ID 0
 #define HTTPD_SERVER_STACK_SIZE 8192
 #define HTTPD_DESIRED_OPEN_SOCKETS 10
+#define HTTPD_MAX_URI_HANDLERS 20
 #define MAX_WS_CLIENTS 6
 #define WS_MAX_RX_FRAME_LEN 256
 #define WS_MAX_CONTROL_FRAME_LEN 125
+#define WIFI_API_MAX_BODY_LEN 512
+
+#define CAPTIVE_PORTAL_SETUP_URL "http://" WIFI_SETUP_AP_IP_STR "/setup"
 
 #if defined(CONFIG_LWIP_MAX_SOCKETS) && \
     ((CONFIG_LWIP_MAX_SOCKETS - 3) < HTTPD_DESIRED_OPEN_SOCKETS)
@@ -49,10 +53,20 @@ extern const uint8_t index_js_start[] asm("_binary_index_js_start");
 extern const uint8_t index_js_end[] asm("_binary_index_js_end");
 extern const uint8_t favicon_ico_start[] asm("_binary_favicon_ico_start");
 extern const uint8_t favicon_ico_end[] asm("_binary_favicon_ico_end");
+extern const uint8_t onboarding_html_start[] asm(
+    "_binary_onboarding_html_start");
+extern const uint8_t onboarding_html_end[] asm("_binary_onboarding_html_end");
 
 /* ========================================================================== *
- * 1. Origin / Host Security & UTF-8 Validation Helpers                       *
+ * 1. Origin / Host Security, Memory Zeroing, & UTF-8 Validation Helpers      *
  * ========================================================================== */
+
+static void secure_zero_memory(void *ptr, size_t len) {
+  volatile uint8_t *p = (volatile uint8_t *)ptr;
+  while (len-- > 0) {
+    *p++ = 0U;
+  }
+}
 
 /**
  * @brief Sanitize an arbitrary C-string so it contains only valid UTF-8 and
@@ -171,6 +185,11 @@ static bool is_allowed_host_authority(const char *authority) {
     return true;
   }
 
+  if (wifi_manager_is_ap_active() &&
+      strcmp(host, WIFI_SETUP_AP_IP_STR) == 0) {
+    return true;
+  }
+
   char sta_ip[20] = {0};
   if (wifi_manager_get_ip_str(sta_ip, sizeof(sta_ip)) == ESP_OK &&
       sta_ip[0] != '\0' && strcmp(host, sta_ip) == 0) {
@@ -178,6 +197,33 @@ static bool is_allowed_host_authority(const char *authority) {
   }
 
   return false;
+}
+
+static bool is_allowed_origin_header(const char *origin_hdr) {
+  if (origin_hdr == NULL || origin_hdr[0] == '\0') {
+    return false;
+  }
+
+  const char *authority = NULL;
+  if (strncasecmp(origin_hdr, "http://", 7) == 0) {
+    authority = origin_hdr + 7;
+  } else if (strncasecmp(origin_hdr, "https://", 8) == 0) {
+    authority = origin_hdr + 8;
+  } else {
+    return false;
+  }
+
+  char origin_auth[96] = {0};
+  const char *slash = strchr(authority, '/');
+  size_t auth_len =
+      (slash != NULL) ? (size_t)(slash - authority) : strlen(authority);
+  if (auth_len == 0 || auth_len >= sizeof(origin_auth)) {
+    return false;
+  }
+  memcpy(origin_auth, authority, auth_len);
+  origin_auth[auth_len] = '\0';
+
+  return is_allowed_host_authority(origin_auth);
 }
 
 static esp_err_t validate_ws_handshake_headers(httpd_req_t *req) {
@@ -197,34 +243,7 @@ static esp_err_t validate_ws_handshake_headers(httpd_req_t *req) {
     /* Non-browser LAN clients (e.g. CLI/automation) omit Origin */
     return ESP_OK;
   }
-  if (origin_err != ESP_OK) {
-    ESP_LOGW(TAG, "Rejected WS handshake with oversized/invalid Origin header.");
-    return ESP_ERR_INVALID_STATE;
-  }
-
-  const char *authority = NULL;
-  if (strncasecmp(origin_hdr, "http://", 7) == 0) {
-    authority = origin_hdr + 7;
-  } else if (strncasecmp(origin_hdr, "https://", 8) == 0) {
-    authority = origin_hdr + 8;
-  } else {
-    ESP_LOGW(TAG, "Rejected WS handshake from disallowed Origin: '%s'",
-             origin_hdr);
-    return ESP_ERR_INVALID_STATE;
-  }
-
-  /* Strip any trailing slash in Origin */
-  char origin_auth[96] = {0};
-  const char *slash = strchr(authority, '/');
-  size_t auth_len =
-      (slash != NULL) ? (size_t)(slash - authority) : strlen(authority);
-  if (auth_len == 0 || auth_len >= sizeof(origin_auth)) {
-    return ESP_ERR_INVALID_STATE;
-  }
-  memcpy(origin_auth, authority, auth_len);
-  origin_auth[auth_len] = '\0';
-
-  if (!is_allowed_host_authority(origin_auth)) {
+  if (origin_err != ESP_OK || !is_allowed_origin_header(origin_hdr)) {
     ESP_LOGW(TAG, "Rejected cross-origin WS handshake from Origin: '%s'",
              origin_hdr);
     return ESP_ERR_INVALID_STATE;
@@ -238,6 +257,46 @@ static esp_err_t ws_pre_handshake_cb(httpd_req_t *req) {
   return validate_ws_handshake_headers(req);
 }
 #endif
+
+static esp_err_t validate_http_api_request(httpd_req_t *req,
+                                           bool require_json_post) {
+  char host_hdr[96] = {0};
+  if (httpd_req_get_hdr_value_str(req, "Host", host_hdr, sizeof(host_hdr)) !=
+          ESP_OK ||
+      !is_allowed_host_authority(host_hdr)) {
+    ESP_LOGW(TAG, "Rejected API request with untrusted Host: '%s'", host_hdr);
+    httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Forbidden Host");
+    return ESP_FAIL;
+  }
+
+  char origin_hdr[128] = {0};
+  esp_err_t origin_err = httpd_req_get_hdr_value_str(
+      req, "Origin", origin_hdr, sizeof(origin_hdr));
+  if (origin_err == ESP_OK) {
+    if (!is_allowed_origin_header(origin_hdr)) {
+      ESP_LOGW(TAG, "Rejected cross-origin API request from Origin: '%s'",
+               origin_hdr);
+      httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Forbidden Origin");
+      return ESP_FAIL;
+    }
+  } else if (origin_err != ESP_ERR_NOT_FOUND) {
+    httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Invalid Origin");
+    return ESP_FAIL;
+  }
+
+  if (require_json_post) {
+    char content_type[64] = {0};
+    if (httpd_req_get_hdr_value_str(req, "Content-Type", content_type,
+                                    sizeof(content_type)) != ESP_OK ||
+        strncasecmp(content_type, "application/json", 16) != 0) {
+      httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                          "Content-Type must be application/json");
+      return ESP_FAIL;
+    }
+  }
+
+  return ESP_OK;
+}
 
 /* ========================================================================== *
  * 2. HTTPD-Marshaled WebSocket Broadcast Transport                           *
@@ -910,7 +969,7 @@ static esp_err_t websocket_handler(httpd_req_t *req) {
 }
 
 /* ========================================================================== *
- * 5. Static Embedded Asset HTTP Handlers & Server Lifecycle                  *
+ * 5. Wi-Fi Captive Portal & Onboarding REST API                              *
  * ========================================================================== */
 
 static void set_common_security_headers(httpd_req_t *req,
@@ -918,6 +977,363 @@ static void set_common_security_headers(httpd_req_t *req,
   httpd_resp_set_hdr(req, "Cache-Control", cache_control);
   httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
 }
+
+static esp_err_t send_json_response(httpd_req_t *req, const char *http_status,
+                                    cJSON *root) {
+  if (root == NULL) {
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Out of memory");
+  }
+  char *json_str = cJSON_PrintUnformatted(root);
+  cJSON_Delete(root);
+  if (json_str == NULL) {
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Out of memory");
+  }
+
+  httpd_resp_set_status(req, http_status);
+  httpd_resp_set_type(req, "application/json; charset=utf-8");
+  set_common_security_headers(req, "no-store");
+  esp_err_t err = httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  return err;
+}
+
+static esp_err_t send_json_error(httpd_req_t *req, const char *http_status,
+                                 const char *message) {
+  cJSON *root = cJSON_CreateObject();
+  if (root == NULL) {
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, message);
+  }
+  cJSON_AddBoolToObject(root, "ok", false);
+  cJSON_AddStringToObject(root, "error", message);
+  return send_json_response(req, http_status, root);
+}
+
+static esp_err_t recv_bounded_body(httpd_req_t *req, char *buf,
+                                   size_t max_len) {
+  if (req->content_len > max_len) {
+    return ESP_ERR_INVALID_SIZE;
+  }
+  size_t received = 0;
+  while (received < req->content_len) {
+    int ret =
+        httpd_req_recv(req, buf + received, req->content_len - received);
+    if (ret == HTTPD_SOCK_ERR_TIMEOUT) {
+      continue;
+    }
+    if (ret <= 0) {
+      return ESP_FAIL;
+    }
+    received += (size_t)ret;
+  }
+  buf[received] = '\0';
+  return ESP_OK;
+}
+
+static const char *onboard_state_to_str(wifi_onboard_state_t state) {
+  switch (state) {
+    case WIFI_ONBOARD_STATE_IDLE:
+      return "idle";
+    case WIFI_ONBOARD_STATE_AP_ACTIVE:
+      return "ap_active";
+    case WIFI_ONBOARD_STATE_CONNECTING:
+      return "connecting";
+    case WIFI_ONBOARD_STATE_CONNECTED:
+      return "connected";
+    case WIFI_ONBOARD_STATE_FAILED:
+      return "failed";
+    default:
+      return "unknown";
+  }
+}
+
+static esp_err_t send_captive_redirect(httpd_req_t *req) {
+  static const char k_redirect_body[] =
+      "<!doctype html><html><head><meta charset=\"utf-8\">"
+      "<meta http-equiv=\"refresh\" content=\"0;url=" CAPTIVE_PORTAL_SETUP_URL
+      "\"></head><body><a href=\"" CAPTIVE_PORTAL_SETUP_URL
+      "\">Open Wi-Fi Setup</a></body></html>";
+  httpd_resp_set_status(req, "302 Found");
+  httpd_resp_set_type(req, "text/html; charset=utf-8");
+  httpd_resp_set_hdr(req, "Location", CAPTIVE_PORTAL_SETUP_URL);
+  httpd_resp_set_hdr(req, "Connection", "close");
+  set_common_security_headers(req, "no-store");
+  return httpd_resp_send(req, k_redirect_body, sizeof(k_redirect_body) - 1);
+}
+
+static esp_err_t setup_get_handler(httpd_req_t *req) {
+  if (wifi_manager_is_ap_active()) {
+    char host_hdr[96] = {0};
+    if (httpd_req_get_hdr_value_str(req, "Host", host_hdr, sizeof(host_hdr)) ==
+            ESP_OK &&
+        !is_allowed_host_authority(host_hdr)) {
+      return send_captive_redirect(req);
+    }
+  }
+  httpd_resp_set_type(req, "text/html; charset=utf-8");
+  set_common_security_headers(req, "no-store");
+  return httpd_resp_send(req, (const char *)onboarding_html_start,
+                         onboarding_html_end - onboarding_html_start - 1);
+}
+
+static esp_err_t captive_probe_get_handler(httpd_req_t *req) {
+  if (wifi_manager_is_ap_active()) {
+    return send_captive_redirect(req);
+  }
+  return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Not Found");
+}
+
+static esp_err_t captive_404_err_handler(httpd_req_t *req,
+                                         httpd_err_code_t err) {
+  (void)err;
+  if (wifi_manager_is_ap_active() && strncmp(req->uri, "/api/", 5) != 0) {
+    (void)send_captive_redirect(req);
+    return ESP_FAIL; /* Close probe socket after sending 302 redirect */
+  }
+  httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Not Found");
+  return ESP_FAIL;
+}
+
+static esp_err_t wifi_status_get_handler(httpd_req_t *req) {
+  if (validate_http_api_request(req, false) != ESP_OK) {
+    return ESP_OK;
+  }
+
+  wifi_manager_status_t st = {0};
+  wifi_manager_get_status(&st);
+
+  char safe_ap_ssid[sizeof(st.ap_ssid)];
+  char safe_cfg_ssid[sizeof(st.configured_ssid)];
+  char safe_sta_ip[sizeof(st.sta_ip)];
+  char safe_fail[sizeof(st.fail_reason)];
+  sanitize_utf8_string(st.ap_ssid, safe_ap_ssid, sizeof(safe_ap_ssid));
+  sanitize_utf8_string(st.configured_ssid, safe_cfg_ssid,
+                       sizeof(safe_cfg_ssid));
+  sanitize_utf8_string(st.sta_ip, safe_sta_ip, sizeof(safe_sta_ip));
+  sanitize_utf8_string(st.fail_reason, safe_fail, sizeof(safe_fail));
+
+  cJSON *root = cJSON_CreateObject();
+  if (root == NULL) {
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Out of memory");
+  }
+
+  /* Never expose Wi-Fi password in any status payload */
+  cJSON_AddBoolToObject(root, "ap_active", st.ap_active);
+  cJSON_AddBoolToObject(root, "sta_connected", st.sta_connected);
+  cJSON_AddBoolToObject(root, "has_saved_creds", st.has_saved_creds);
+  cJSON_AddNumberToObject(root, "state", (int)st.state);
+  cJSON_AddStringToObject(root, "state_name", onboard_state_to_str(st.state));
+  cJSON_AddStringToObject(root, "ap_ssid", safe_ap_ssid);
+  cJSON_AddStringToObject(root, "configured_ssid", safe_cfg_ssid);
+  cJSON_AddStringToObject(root, "sta_ip", safe_sta_ip);
+  cJSON_AddStringToObject(root, "mdns_host", WIFI_MDNS_HOSTNAME ".local");
+  cJSON_AddStringToObject(root, "fail_reason", safe_fail);
+
+  return send_json_response(req, "200 OK", root);
+}
+
+static esp_err_t wifi_scan_get_handler(httpd_req_t *req) {
+  if (validate_http_api_request(req, false) != ESP_OK) {
+    return ESP_OK;
+  }
+
+  wifi_scan_item_t raw_items[WIFI_MAX_SCAN_RESULTS];
+  memset(raw_items, 0, sizeof(raw_items));
+  size_t raw_count = 0;
+
+  esp_err_t scan_err =
+      wifi_manager_scan_networks(raw_items, WIFI_MAX_SCAN_RESULTS, &raw_count);
+  if (scan_err != ESP_OK) {
+    return send_json_error(
+        req, "503 Service Unavailable",
+        "Wi-Fi scan is currently busy while connecting. Try again shortly.");
+  }
+  if (raw_count > WIFI_MAX_SCAN_RESULTS) {
+    raw_count = WIFI_MAX_SCAN_RESULTS;
+  }
+
+  /* Deduplicate by SSID keeping strongest RSSI, then sort descending by RSSI */
+  wifi_scan_item_t dedup[WIFI_MAX_SCAN_RESULTS];
+  size_t dedup_count = 0;
+
+  for (size_t i = 0; i < raw_count; i++) {
+    raw_items[i].ssid[sizeof(raw_items[i].ssid) - 1] = '\0';
+    if (raw_items[i].ssid[0] == '\0') {
+      continue;
+    }
+
+    bool merged = false;
+    for (size_t j = 0; j < dedup_count; j++) {
+      if (strcmp(dedup[j].ssid, raw_items[i].ssid) == 0) {
+        if (raw_items[i].rssi > dedup[j].rssi) {
+          dedup[j].rssi = raw_items[i].rssi;
+        }
+        if (raw_items[i].authmode > dedup[j].authmode) {
+          dedup[j].authmode = raw_items[i].authmode;
+        }
+        merged = true;
+        break;
+      }
+    }
+    if (!merged && dedup_count < WIFI_MAX_SCAN_RESULTS) {
+      dedup[dedup_count++] = raw_items[i];
+    }
+  }
+
+  for (size_t i = 1; i < dedup_count; i++) {
+    wifi_scan_item_t key = dedup[i];
+    size_t j = i;
+    while (j > 0 && dedup[j - 1].rssi < key.rssi) {
+      dedup[j] = dedup[j - 1];
+      j--;
+    }
+    dedup[j] = key;
+  }
+
+  cJSON *root = cJSON_CreateObject();
+  cJSON *arr = cJSON_CreateArray();
+  if (root == NULL || arr == NULL) {
+    cJSON_Delete(root);
+    cJSON_Delete(arr);
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Out of memory");
+  }
+
+  for (size_t i = 0; i < dedup_count; i++) {
+    cJSON *item = cJSON_CreateObject();
+    if (item == NULL) {
+      continue;
+    }
+    char safe_ssid[sizeof(dedup[i].ssid)];
+    sanitize_utf8_string(dedup[i].ssid, safe_ssid, sizeof(safe_ssid));
+    cJSON_AddStringToObject(item, "ssid", safe_ssid);
+    cJSON_AddNumberToObject(item, "rssi", dedup[i].rssi);
+    cJSON_AddNumberToObject(item, "authmode", dedup[i].authmode);
+    cJSON_AddBoolToObject(item, "secure", dedup[i].authmode > 0U);
+    cJSON_AddItemToArray(arr, item);
+  }
+
+  cJSON_AddBoolToObject(root, "ok", true);
+  cJSON_AddItemToObject(root, "networks", arr);
+  return send_json_response(req, "200 OK", root);
+}
+
+static esp_err_t wifi_connect_post_handler(httpd_req_t *req) {
+  if (validate_http_api_request(req, true) != ESP_OK) {
+    return ESP_OK;
+  }
+
+  if (req->content_len == 0 || req->content_len > WIFI_API_MAX_BODY_LEN) {
+    return send_json_error(req, "400 Bad Request",
+                           "Invalid Wi-Fi configuration request size.");
+  }
+
+  char body[WIFI_API_MAX_BODY_LEN + 1];
+  esp_err_t recv_err = recv_bounded_body(req, body, WIFI_API_MAX_BODY_LEN);
+  if (recv_err != ESP_OK) {
+    secure_zero_memory(body, sizeof(body));
+    return send_json_error(req, "400 Bad Request",
+                           "Failed to read request body.");
+  }
+
+  cJSON *root = cJSON_Parse(body);
+  secure_zero_memory(body, sizeof(body));
+  if (!cJSON_IsObject(root)) {
+    cJSON_Delete(root);
+    return send_json_error(req, "400 Bad Request", "Malformed JSON body.");
+  }
+
+  const cJSON *ssid_item = cJSON_GetObjectItem(root, "ssid");
+  const cJSON *pass_item = cJSON_GetObjectItem(root, "password");
+
+  if (!cJSON_IsString(ssid_item) || ssid_item->valuestring == NULL) {
+    cJSON_Delete(root);
+    return send_json_error(req, "400 Bad Request", "Missing Wi-Fi SSID.");
+  }
+
+  const char *ssid_str = ssid_item->valuestring;
+  size_t ssid_len = strlen(ssid_str);
+  if (ssid_len < 1U || ssid_len > 32U) {
+    cJSON_Delete(root);
+    return send_json_error(req, "400 Bad Request",
+                           "SSID must be 1 to 32 characters.");
+  }
+
+  const char *pass_str = "";
+  if (pass_item != NULL && !cJSON_IsNull(pass_item)) {
+    if (!cJSON_IsString(pass_item) || pass_item->valuestring == NULL) {
+      cJSON_Delete(root);
+      return send_json_error(req, "400 Bad Request",
+                             "Invalid Wi-Fi password type.");
+    }
+    pass_str = pass_item->valuestring;
+  }
+
+  size_t pass_len = strlen(pass_str);
+  if (pass_len > 0U && (pass_len < 8U || pass_len > 63U)) {
+    secure_zero_memory(pass_item->valuestring, pass_len);
+    cJSON_Delete(root);
+    return send_json_error(
+        req, "400 Bad Request",
+        "Password must be empty (open network) or 8 to 63 characters.");
+  }
+
+  esp_err_t save_err = wifi_manager_save_and_connect(ssid_str, pass_str);
+  if (pass_item != NULL && cJSON_IsString(pass_item) &&
+      pass_item->valuestring != NULL) {
+    secure_zero_memory(pass_item->valuestring, pass_len);
+  }
+  cJSON_Delete(root);
+
+  if (save_err != ESP_OK) {
+    return send_json_error(req, "400 Bad Request",
+                           "Failed to save and initiate Wi-Fi connection.");
+  }
+
+  cJSON *resp = cJSON_CreateObject();
+  if (resp == NULL) {
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Out of memory");
+  }
+  cJSON_AddBoolToObject(resp, "ok", true);
+  return send_json_response(req, "200 OK", resp);
+}
+
+static esp_err_t wifi_reset_post_handler(httpd_req_t *req) {
+  if (validate_http_api_request(req, true) != ESP_OK) {
+    return ESP_OK;
+  }
+
+  if (req->content_len > 64U) {
+    return send_json_error(req, "400 Bad Request", "Unexpected request body.");
+  }
+  if (req->content_len > 0U) {
+    char discard[65];
+    if (recv_bounded_body(req, discard, 64U) != ESP_OK) {
+      return ESP_FAIL;
+    }
+  }
+
+  esp_err_t err = wifi_manager_reset_credentials();
+  if (err != ESP_OK) {
+    return send_json_error(req, "500 Internal Server Error",
+                           "Failed to erase saved Wi-Fi credentials.");
+  }
+
+  cJSON *resp = cJSON_CreateObject();
+  if (resp == NULL) {
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Out of memory");
+  }
+  cJSON_AddBoolToObject(resp, "ok", true);
+  return send_json_response(req, "200 OK", resp);
+}
+
+/* ========================================================================== *
+ * 6. Static Embedded Asset HTTP Handlers & Server Lifecycle                  *
+ * ========================================================================== */
 
 static esp_err_t favicon_get_handler(httpd_req_t *req) {
   httpd_resp_set_type(req, "image/x-icon");
@@ -927,6 +1343,17 @@ static esp_err_t favicon_get_handler(httpd_req_t *req) {
 }
 
 static esp_err_t root_get_handler(httpd_req_t *req) {
+  if (wifi_manager_is_ap_active()) {
+    char host_hdr[96] = {0};
+    bool foreign_probe_host =
+        (httpd_req_get_hdr_value_str(req, "Host", host_hdr,
+                                     sizeof(host_hdr)) == ESP_OK) &&
+        !is_allowed_host_authority(host_hdr);
+    if (!wifi_manager_is_connected() || foreign_probe_host) {
+      return send_captive_redirect(req);
+    }
+  }
+
   httpd_resp_set_type(req, "text/html; charset=utf-8");
   set_common_security_headers(req, "no-cache");
   return httpd_resp_send(req, (const char *)index_html_start,
@@ -968,6 +1395,7 @@ esp_err_t web_server_start(void) {
   config.core_id = HTTPD_SERVER_CORE_ID;
   config.stack_size = HTTPD_SERVER_STACK_SIZE;
   config.max_open_sockets = HTTPD_EFFECTIVE_OPEN_SOCKETS;
+  config.max_uri_handlers = HTTPD_MAX_URI_HANDLERS;
   config.lru_purge_enable = true;
   config.recv_wait_timeout = 5;
   config.send_wait_timeout = 2;
@@ -991,32 +1419,53 @@ esp_err_t web_server_start(void) {
       .ws_pre_handshake_cb = ws_pre_handshake_cb,
 #endif
   };
-  static const httpd_uri_t favicon_uri = {
-      .uri = "/favicon.ico",
-      .method = HTTP_GET,
-      .handler = favicon_get_handler,
-  };
-  static const httpd_uri_t css_uri = {
-      .uri = "/index.css",
-      .method = HTTP_GET,
-      .handler = root_css_get_handler,
-  };
-  static const httpd_uri_t js_uri = {
-      .uri = "/index.js",
-      .method = HTTP_GET,
-      .handler = root_js_get_handler,
-  };
-  static const httpd_uri_t root_uri = {
-      .uri = "/",
-      .method = HTTP_GET,
-      .handler = root_get_handler,
+  static const httpd_uri_t k_routes[] = {
+      {.uri = "/favicon.ico", .method = HTTP_GET, .handler = favicon_get_handler},
+      {.uri = "/index.css", .method = HTTP_GET, .handler = root_css_get_handler},
+      {.uri = "/index.js", .method = HTTP_GET, .handler = root_js_get_handler},
+      {.uri = "/", .method = HTTP_GET, .handler = root_get_handler},
+      {.uri = "/setup", .method = HTTP_GET, .handler = setup_get_handler},
+      {.uri = "/api/wifi/status",
+       .method = HTTP_GET,
+       .handler = wifi_status_get_handler},
+      {.uri = "/api/wifi/scan",
+       .method = HTTP_GET,
+       .handler = wifi_scan_get_handler},
+      {.uri = "/api/wifi/connect",
+       .method = HTTP_POST,
+       .handler = wifi_connect_post_handler},
+      {.uri = "/api/wifi/reset",
+       .method = HTTP_POST,
+       .handler = wifi_reset_post_handler},
+      {.uri = "/generate_204",
+       .method = HTTP_GET,
+       .handler = captive_probe_get_handler},
+      {.uri = "/gen_204",
+       .method = HTTP_GET,
+       .handler = captive_probe_get_handler},
+      {.uri = "/hotspot-detect.html",
+       .method = HTTP_GET,
+       .handler = captive_probe_get_handler},
+      {.uri = "/library/test/success.html",
+       .method = HTTP_GET,
+       .handler = captive_probe_get_handler},
+      {.uri = "/connecttest.txt",
+       .method = HTTP_GET,
+       .handler = captive_probe_get_handler},
+      {.uri = "/ncsi.txt",
+       .method = HTTP_GET,
+       .handler = captive_probe_get_handler},
+      {.uri = "/redirect",
+       .method = HTTP_GET,
+       .handler = captive_probe_get_handler},
   };
 
   ESP_ERROR_CHECK(httpd_register_uri_handler(s_server, &ws_uri));
-  ESP_ERROR_CHECK(httpd_register_uri_handler(s_server, &favicon_uri));
-  ESP_ERROR_CHECK(httpd_register_uri_handler(s_server, &css_uri));
-  ESP_ERROR_CHECK(httpd_register_uri_handler(s_server, &js_uri));
-  ESP_ERROR_CHECK(httpd_register_uri_handler(s_server, &root_uri));
+  for (size_t i = 0; i < (sizeof(k_routes) / sizeof(k_routes[0])); i++) {
+    ESP_ERROR_CHECK(httpd_register_uri_handler(s_server, &k_routes[i]));
+  }
+  ESP_ERROR_CHECK(httpd_register_err_handler(s_server, HTTPD_404_NOT_FOUND,
+                                             captive_404_err_handler));
 
   ESP_LOGI(TAG,
            "HTTP & WebSocket server started on port %u (max sockets=%u, max WS=%d)",

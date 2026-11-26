@@ -53,7 +53,6 @@ void app_main(void) {
   ESP_LOGI(TAG, "Initializing UsbAmpControl subsystems...");
   s_main_task_hdl = xTaskGetCurrentTaskHandle();
 
-  ESP_ERROR_CHECK(wifi_manager_init(NULL, NULL));
   ESP_ERROR_CHECK(usb_driver_init(on_amp_state_changed, NULL));
   ESP_ERROR_CHECK(power_control_init(on_power_state_changed, NULL));
   ESP_ERROR_CHECK(blind_test_init(on_blind_test_changed, NULL));
@@ -62,11 +61,11 @@ void app_main(void) {
   /* Elevate dispatcher priority above idle/mDNS so state broadcasts stay responsive */
   vTaskPrioritySet(NULL, TRIGGER_TASK_PRIORITY);
 
+  ESP_ERROR_CHECK(wifi_manager_init_and_start());
+  ESP_ERROR_CHECK(web_server_start());
   ESP_ERROR_CHECK(usb_driver_start(USB_LIB_TASK_PRIORITY,
                                    USB_CLASS_TASK_PRIORITY, USB_CORE_ID));
   ESP_ERROR_CHECK(power_control_start(TRIGGER_TASK_PRIORITY, CONTROL_CORE_ID));
-  ESP_ERROR_CHECK(wifi_manager_start());
-  ESP_ERROR_CHECK(web_server_start());
 
   ESP_LOGI(TAG, "All subsystems started.");
 
