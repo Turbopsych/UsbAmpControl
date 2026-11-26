@@ -46,8 +46,8 @@
     const VOLUME_BOOST_MAX_DB = 18.0;
     const VOLUME_STEP_DB = 0.5;
     const VOLUME_MAX_TAP_JUMP_DB = 6.0;
-    const VOLUME_THROTTLE_MS = 100;
-    const VOLUME_ECHO_SETTLE_MS = 280;
+    const VOLUME_THROTTLE_MS = 150;
+    const VOLUME_ECHO_SETTLE_MS = 380;
 
     const WS_RECONNECT_MIN_MS = 1000;
     const WS_RECONNECT_MAX_MS = 15000;
@@ -516,6 +516,7 @@
 
         scheduleThrottledVolumeSend(db) {
             AppState.volume.pendingSendDb = db;
+            AppState.volume.ignoreEchoUntilMs = Date.now() + VOLUME_ECHO_SETTLE_MS;
             if (AppState.volume.throttleTimer !== null) {
                 return;
             }
@@ -526,6 +527,7 @@
                 if (AppState.volume.pendingSendDb !== null) {
                     const trailingDb = AppState.volume.pendingSendDb;
                     AppState.volume.pendingSendDb = null;
+                    AppState.volume.ignoreEchoUntilMs = Date.now() + VOLUME_ECHO_SETTLE_MS;
                     WsClient.sendCommand('set_volume', trailingDb);
                 }
             }, VOLUME_THROTTLE_MS);

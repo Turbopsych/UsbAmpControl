@@ -13,7 +13,7 @@
 #include "usb/usb_host.h"
 
 #define CLIENT_NUM_EVENT_MSG 8
-#define COMMAND_QUEUE_LENGTH 16
+#define COMMAND_QUEUE_LENGTH 64
 
 #define HYPEX_INTF_NUM 0U
 #define HYPEX_ALT_SETTING 0U
@@ -36,6 +36,12 @@
 
 #define CLIENT_IDLE_WAIT_MS 100U
 #define STATE_ACK_TIMEOUT_MS 40U
+/* On Hypex FusionAmps (verified on FA253 fw 5.18), every OUT 0x05 settings
+ * write triggers an immediate +2.3 ms USB echo followed +135.5 ms later by the
+ * DSP-committed IN 0x05 report. Enforcing a 150 ms minimum interval between
+ * OUT 0x05 writes prevents overlapping mid-commit writes from reverting state
+ * while coalescing rapid volume bursts inside s_command_queue. */
+#define MIN_SETTINGS_WRITE_INTERVAL_MS 150U
 #define INIT_REQ_RETRY_INTERVAL_MS 250U
 #define MAX_INFO_REQ_RETRIES 3U
 #define MAX_STATE_REQ_RETRIES 20U
@@ -67,6 +73,8 @@ typedef struct {
   bool device_gone_seen;
   bool awaiting_state_ack;
   TickType_t state_ack_start_tick;
+  bool has_sent_settings_out;
+  TickType_t last_settings_out_tick;
   TickType_t last_init_req_tick;
   bool init_req_sent_once;
   uint8_t info_req_retries;
@@ -114,6 +122,20 @@ static TickType_t ms_to_ticks_min1(uint32_t ms) {
   }
   TickType_t ticks = pdMS_TO_TICKS(ms);
   return (ticks > 0) ? ticks : 1;
+}
+
+static TickType_t settings_settle_remaining_ticks(
+    const class_driver_t *driver_obj, TickType_t now) {
+  if (driver_obj == NULL || !driver_obj->has_sent_settings_out) {
+    return 0;
+  }
+  const TickType_t min_interval_ticks =
+      ms_to_ticks_min1(MIN_SETTINGS_WRITE_INTERVAL_MS);
+  TickType_t elapsed = now - driver_obj->last_settings_out_tick;
+  if (elapsed >= min_interval_ticks) {
+    return 0;
+  }
+  return min_interval_ticks - elapsed;
 }
 
 static void notify_state_updated(void) {
@@ -517,7 +539,10 @@ static void in_transfer_callback(usb_transfer_t *transfer) {
               driver_obj->init_req_sent_once = false;
             }
             driver_obj->awaiting_state_ack = false;
-            sync_shadow = !driver_obj->out_inflight &&
+            TickType_t now_tick = xTaskGetTickCount();
+            bool in_settle_window =
+                (settings_settle_remaining_ticks(driver_obj, now_tick) > 0U);
+            sync_shadow = !driver_obj->out_inflight && !in_settle_window &&
                           (uxQueueMessagesWaiting(s_command_queue) == 0U);
           }
           bool preset_changed =
@@ -787,9 +812,12 @@ static void action_execute_command(class_driver_t *driver_obj) {
 
     prepare_command_packet(driver_obj->out_transfer->data_buffer, command);
     if (submit_out_packet(driver_obj) == ESP_OK) {
+      TickType_t sent_tick = xTaskGetTickCount();
       commit_shadow_settings(driver_obj->out_transfer->data_buffer);
+      driver_obj->has_sent_settings_out = true;
+      driver_obj->last_settings_out_tick = sent_tick;
       driver_obj->awaiting_state_ack = true;
-      driver_obj->state_ack_start_tick = xTaskGetTickCount();
+      driver_obj->state_ack_start_tick = sent_tick;
       driver_obj->cmd_submit_retries = 0U;
       ESP_LOGD(TAG_DRIVER, "Dispatched coalesced volume (%d centi-dB).",
                (int)command.value);
@@ -802,9 +830,12 @@ static void action_execute_command(class_driver_t *driver_obj) {
   if (err == ESP_OK) {
     control_action_t popped;
     (void)xQueueReceive(s_command_queue, &popped, 0);
+    TickType_t sent_tick = xTaskGetTickCount();
     commit_shadow_settings(driver_obj->out_transfer->data_buffer);
+    driver_obj->has_sent_settings_out = true;
+    driver_obj->last_settings_out_tick = sent_tick;
     driver_obj->awaiting_state_ack = true;
-    driver_obj->state_ack_start_tick = xTaskGetTickCount();
+    driver_obj->state_ack_start_tick = sent_tick;
     driver_obj->cmd_submit_retries = 0U;
     ESP_LOGD(TAG_DRIVER, "Dispatched command %d (value=%d).",
              (int)command.action, (int)command.value);
@@ -974,6 +1005,8 @@ static bool action_open_dev(class_driver_t *driver_obj) {
   driver_obj->ep_in_halted = false;
   driver_obj->device_gone_seen = false;
   driver_obj->awaiting_state_ack = false;
+  driver_obj->has_sent_settings_out = false;
+  driver_obj->last_settings_out_tick = 0;
   driver_obj->init_req_sent_once = false;
   driver_obj->info_req_retries = 0U;
   driver_obj->state_req_retries = 0U;
@@ -1034,6 +1067,8 @@ static void action_close_dev(class_driver_t *driver_obj) {
   driver_obj->ep_in_halted = false;
   driver_obj->device_gone_seen = false;
   driver_obj->awaiting_state_ack = false;
+  driver_obj->has_sent_settings_out = false;
+  driver_obj->last_settings_out_tick = 0;
   driver_obj->init_req_sent_once = false;
 
   clear_caches();
@@ -1123,16 +1158,20 @@ static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
 
     if ((driver_obj->actions & ACTION_TRANSFER) != 0U && s_has_valid_state &&
         uxQueueMessagesWaiting(s_command_queue) > 0U) {
-      if (!driver_obj->awaiting_state_ack) {
+      TickType_t settle_rem = settings_settle_remaining_ticks(driver_obj, now);
+      TickType_t ack_rem = 0;
+      if (driver_obj->awaiting_state_ack) {
+        TickType_t ack_elapsed = now - driver_obj->state_ack_start_tick;
+        if (ack_elapsed < ack_timeout_ticks) {
+          ack_rem = ack_timeout_ticks - ack_elapsed;
+        }
+      }
+      TickType_t cmd_wait = (settle_rem > ack_rem) ? settle_rem : ack_rem;
+      if (cmd_wait == 0U) {
         return 0;
       }
-      TickType_t elapsed = now - driver_obj->state_ack_start_tick;
-      if (elapsed >= ack_timeout_ticks) {
-        return 0;
-      }
-      TickType_t rem = ack_timeout_ticks - elapsed;
-      if (rem < wait_ticks) {
-        wait_ticks = rem;
+      if (cmd_wait < wait_ticks) {
+        wait_ticks = cmd_wait;
       }
     }
   }
@@ -1269,6 +1308,9 @@ static void usb_driver_task(void *arg) {
         driver_obj.dev_hdl != NULL) {
       bool init_due = !driver_obj.init_req_sent_once ||
                       ((now - driver_obj.last_init_req_tick) >= init_retry_ticks);
+      bool settings_write_due =
+          (settings_settle_remaining_ticks(&driver_obj, now) == 0U);
+      UBaseType_t queued_cmds = uxQueueMessagesWaiting(s_command_queue);
 
       if ((driver_obj.actions & ACTION_GET_DEVICE_INFO) != 0U && init_due) {
         if (driver_obj.info_req_retries >= MAX_INFO_REQ_RETRIES) {
@@ -1294,11 +1336,11 @@ static void usb_driver_task(void *arg) {
         }
       } else if ((driver_obj.actions & ACTION_TRANSFER) != 0U &&
                  s_has_valid_state && !driver_obj.awaiting_state_ack &&
-                 uxQueueMessagesWaiting(s_command_queue) > 0U) {
+                 settings_write_due && queued_cmds > 0U) {
         action_execute_command(&driver_obj);
       } else if ((driver_obj.actions & ACTION_GET_FILTER_NAME) != 0U &&
                  s_has_valid_state && !driver_obj.awaiting_state_ack &&
-                 init_due) {
+                 queued_cmds == 0U && init_due) {
         if (driver_obj.filter_req_retries >= MAX_FILTER_REQ_RETRIES) {
           ESP_LOGW(TAG_CLASS,
                    "DSP filter name request timed out; continuing without name.");
