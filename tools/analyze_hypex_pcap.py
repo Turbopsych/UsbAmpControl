@@ -13,13 +13,14 @@ Features:
     (Host -> Amp), and Interrupt IN 0x81 (Amp -> Host) transfers.
   - Diffs every OUT 0x01 report 0x05 write byte-by-byte (0..63) against the most
     recent IN 0x81 0x05 state report, verifying main/usb_driver.c assumptions:
-      * Report IDs (0x03, 0x05, 0x06, or unexpected IDs)
+      * Report IDs (0x03, 0x05, 0x06, or unexpected IDs) and 0x06 0x01 capabilities
       * Packet lengths (64-byte interrupt transfers vs short/oversized packets)
-      * Cleared request bytes [1, 5, 23, 26] vs any additional cleared/changed bytes
-      * Trailing bytes [32..63] in OUT 0x05 writes (expected all 0x00 in usb_driver.c)
-      * Bytes [27..31] & Master/Slave / display / link fields
+      * Cleared read-only/scratch indices [1, 5, 23, 26, 32, 33, 34] in OUT 0x05
+      * Settings payload [0..43] (preserving [35..36]) and zeroed telemetry tail [44..63]
+      * Bit-exact 64/64-byte replay verification against main/usb_driver.c
       * Preset (byte 2), centi-dB int16 LE volume (bytes 3..4), mute bit (byte 6 bit 7),
-        per-preset source & EQ flags (bytes 12..14), and active source (byte 50).
+        per-preset source & EQ flags (bytes 12..14, including SOURCE_HIGH_LEVEL=3 on 1-way
+        models), and active source (byte 50).
 """
 
 from __future__ import annotations
@@ -53,6 +54,7 @@ HYPEX_SOURCE_NAMES: Dict[int, str] = {
     0: "SCAN",
     1: "XLR",
     2: "RCA",
+    3: "HIGH_LEVEL",
     4: "SPDIF",
     5: "AES",
     6: "OPT",
@@ -556,6 +558,41 @@ def decode_filter_name_0x03(buf: bytes) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
+def decode_device_info_0x06(buf: bytes) -> Dict[str, Any]:
+    if len(buf) < 16:
+        return {"truncated_len": len(buf)}
+    fw_minor = buf[1]
+    fw_major = buf[2]
+    channels = buf[5]
+    analog_inputs = buf[13]
+    input_flags = buf[14]
+    has_digital = bool(input_flags & 0x01)
+
+    mask = 0xFF
+    if 1 <= analog_inputs <= 3:
+        mask = 1 << 0
+        for s in range(1, analog_inputs + 1):
+            mask |= 1 << s
+        if has_digital:
+            for s in (4, 5, 6, 7):
+                mask |= 1 << s
+    elif channels == 1:
+        mask = 0x0F
+    elif channels in (2, 3):
+        mask = 0xF7
+
+    supported = [decode_source(s) for s in range(8) if (mask & (1 << s))]
+    return {
+        "fw_version": f"{fw_major}.{fw_minor}",
+        "channels": channels,
+        "analog_inputs": analog_inputs,
+        "has_digital_inputs": has_digital,
+        "supported_sources_mask": f"0x{mask:02X}",
+        "supported_sources_mask_int": mask,
+        "supported_sources": supported,
+    }
+
+
 def hex_dump_64(buf: bytes, indent: str = "    ") -> str:
     lines = []
     for row in range(0, len(buf), 16):
@@ -601,6 +638,11 @@ def audit_hypex_traffic(
     last_in_0x05: Optional[bytes] = None
     last_in_0x05_frame: Optional[int] = None
     prev_in_0x05: Optional[bytes] = None
+    shadow_settings: Optional[bytearray] = None
+    device_capabilities: Optional[Dict[str, Any]] = None
+    eeprom_model_name: Optional[str] = None
+    last_out_0x65_addr: Optional[int] = None
+    replay_exact_matches = 0
     dynamic_tail_bytes_in_0x05: Set[int] = set()
     unexpected_report_ids: Set[int] = set()
     ctrl_Setup_last: Optional[bytes] = None
@@ -692,6 +734,23 @@ def audit_hypex_traffic(
             prev_in_0x05 = buf
             last_in_0x05 = buf
             last_in_0x05_frame = pkt.frame_no
+            shadow_settings = bytearray(buf[:SETTINGS_PAYLOAD_LEN])
+            shadow_settings[0] = 0x05
+            for z_idx in EXPECTED_ZEROED_OUT_INDICES:
+                shadow_settings[z_idx] = 0x00
+
+        elif is_in and rpt_id == 0x06 and len(buf) >= 16:
+            device_capabilities = decode_device_info_0x06(buf)
+            ev["capabilities"] = device_capabilities
+
+        elif is_out and rpt_id == 0x65 and len(buf) >= 4:
+            last_out_0x65_addr = (buf[3] << 8) | buf[2]
+
+        elif is_in and rpt_id == 0x65 and last_out_0x65_addr == 0x0120:
+            raw_m = buf[2:].split(b"\x00", 1)[0]
+            if raw_m and all(0x20 <= b <= 0x7E for b in raw_m):
+                eeprom_model_name = raw_m.decode("ascii", errors="replace")
+                ev["model_name"] = eeprom_model_name
 
         elif is_in and rpt_id == 0x03:
             ev["filter_name"] = decode_filter_name_0x03(buf)
@@ -703,10 +762,10 @@ def audit_hypex_traffic(
                 divergences.append(
                     f"Frame #{pkt.frame_no} (OUT 0x01): unknown report 0x06 subcmd 0x{buf[1]:02X}."
                 )
-            elif len(buf) >= 2 and buf[1] != 0x02:
+            elif len(buf) >= 2 and buf[1] not in (0x01, 0x02):
                 notes.append(
                     f"Frame #{pkt.frame_no} (OUT 0x01): HFD metadata query 0x06 0x{buf[1]:02X} "
-                    f"(usb_driver.c uses 0x06 0x02 for runtime state)."
+                    f"(usb_driver.c uses 0x06 0x01 for capabilities and 0x06 0x02 for runtime state)."
                 )
             if any(b != 0 for b in buf[2:]):
                 notes.append(
@@ -822,6 +881,74 @@ def audit_hypex_traffic(
                             f"0x{buf[b_i] & 0xE0:02X}."
                         )
 
+                # Check source validity against detected IN 0x06 capability mask
+                if device_capabilities is not None:
+                    cap_mask = device_capabilities["supported_sources_mask_int"]
+                    for p_cfg in decoded_out["preset_configs"]:
+                        sid = p_cfg["source_id"]
+                        if (cap_mask & (1 << sid)) == 0:
+                            divergences.append(
+                                f"Frame #{pkt.frame_no} (OUT 0x05): Preset {p_cfg['preset']} source "
+                                f"{p_cfg['source']} ({sid}) not in IN 0x06 supported mask 0x{cap_mask:02X}!"
+                            )
+
+                # Exact 64/64-byte usb_driver.c replay check
+                if shadow_settings is not None:
+                    sim = bytearray(64)
+                    sim[:SETTINGS_PAYLOAD_LEN] = shadow_settings
+                    for z_idx in EXPECTED_ZEROED_OUT_INDICES:
+                        sim[z_idx] = 0x00
+                    sim[0] = 0x05
+
+                    sim_actions: List[str] = []
+                    if buf[2] != sim[2]:
+                        sim_actions.append(f"SET_PRESET({buf[2]})")
+                        sim[2] = buf[2]
+                    if buf[3:5] != sim[3:5]:
+                        vol_c = struct.unpack_from("<h", buf, 3)[0]
+                        sim_actions.append(f"SET_VOLUME({vol_c})")
+                        sim[3:5] = buf[3:5]
+                    if (buf[6] & 0x80) != (sim[6] & 0x80):
+                        mute_v = 1 if (buf[6] & 0x80) else 0
+                        sim_actions.append(f"SET_MUTE({mute_v})")
+                        sim[6] = (sim[6] & 0x7F) | (0x80 if mute_v else 0x00)
+                    for p_idx in range(3):
+                        b_i = 12 + p_idx
+                        if (buf[b_i] & 0x0F) != (sim[b_i] & 0x0F):
+                            src_v = buf[b_i] & 0x0F
+                            sim_actions.append(
+                                f"SET_SOURCE_P{p_idx + 1}({decode_source(src_v)})"
+                            )
+                            sim[b_i] = (sim[b_i] & 0xF0) | src_v
+                        if (buf[b_i] & 0x10) != (sim[b_i] & 0x10):
+                            eq_v = 1 if (buf[b_i] & 0x10) else 0
+                            sim_actions.append(f"SET_EQ_P{p_idx + 1}({eq_v})")
+                            sim[b_i] = (
+                                (sim[b_i] | 0x10) if eq_v else (sim[b_i] & ~0x10)
+                            )
+
+                    replay_ok = bytes(sim) == buf
+                    diff_record["replay_actions"] = sim_actions
+                    diff_record["replay_64_of_64_exact"] = replay_ok
+                    if replay_ok:
+                        replay_exact_matches += 1
+                    else:
+                        mismatch_bytes = [
+                            (i, f"sim=0x{sim[i]:02X}", f"hfd=0x{buf[i]:02X}")
+                            for i in range(64)
+                            if sim[i] != buf[i]
+                        ]
+                        diff_record["replay_mismatches"] = mismatch_bytes
+                        divergences.append(
+                            f"Frame #{pkt.frame_no} (OUT 0x05): 64-byte usb_driver.c replay mismatch: "
+                            f"{mismatch_bytes}"
+                        )
+
+                    # Mirror commit_shadow_settings() in usb_driver.c
+                    shadow_settings = bytearray(sim[:SETTINGS_PAYLOAD_LEN])
+                    for z_idx in EXPECTED_ZEROED_OUT_INDICES:
+                        shadow_settings[z_idx] = 0x00
+
             out_0x05_diffs.append(diff_record)
 
         timeline.append(ev)
@@ -830,8 +957,11 @@ def audit_hypex_traffic(
         "target_bus": bus,
         "target_device_address": dev_addr,
         "descriptors": desc.__dict__ if desc else None,
+        "eeprom_model_name": eeprom_model_name,
+        "device_capabilities": device_capabilities,
         "total_hypex_events": len(timeline),
         "out_0x05_count": len(out_0x05_diffs),
+        "replay_exact_matches": replay_exact_matches,
         "dynamic_in_0x05_tail_bytes": sorted(dynamic_tail_bytes_in_0x05),
         "unexpected_report_ids": [f"0x{x:02X}" for x in sorted(unexpected_report_ids)],
         "divergences": divergences,
@@ -896,6 +1026,14 @@ def print_report(path: str, total_pkts: int, report: Dict[str, Any], verbose: bo
                 f"  Endpoint          : {ep['bEndpointAddress']} ({ep['direction']:<3} {ep['transferType']:<9}) "
                 f"wMaxPacketSize={ep['wMaxPacketSize']} B, bInterval={ep['bInterval']} ms"
             )
+    if report.get("eeprom_model_name"):
+        print(f"  EEPROM Model      : {report['eeprom_model_name']} (via 0x65 @ 0x0120)")
+    cap = report.get("device_capabilities")
+    if cap:
+        print(
+            f"  Capabilities 0x06 : {cap['channels']}-ch, fw {cap['fw_version']}, "
+            f"mask={cap['supported_sources_mask']} ({', '.join(cap['supported_sources'])})"
+        )
 
     print(f"\n--- 2. Chronological Hypex Transfers ({report['total_hypex_events']} events) ---")
     if not report["timeline"]:
@@ -952,6 +1090,16 @@ def print_report(path: str, total_pkts: int, report: Dict[str, Any], verbose: bo
         )
         print(
             f"      Non-zero reserved mask : {d['non_zero_in_reserved'] if d['non_zero_in_reserved'] else 'None (all 0x00 - matches HFD & usb_driver.c)'}"
+        )
+        if "replay_64_of_64_exact" in d:
+            act_s = " + ".join(d.get("replay_actions") or ["NOOP"])
+            r_s = "64/64 EXACT MATCH" if d["replay_64_of_64_exact"] else "MISMATCH"
+            print(f"      usb_driver.c replay    : {act_s} -> {r_s}")
+
+    if report["out_0x05_count"] > 0:
+        print(
+            f"\n  Replay Verification Summary: {report['replay_exact_matches']}/{report['out_0x05_count']} "
+            f"OUT 0x05 packets matched 64/64 bytes bit-for-bit."
         )
 
     if report["dynamic_in_0x05_tail_bytes"]:

@@ -1,12 +1,12 @@
 # ESP32-S3 Hypex Fusion Amplifier Controller (`UsbAmpControl`)
 
-`UsbAmpControl` turns an **ESP32-S3** into a networked USB-OTG Host controller, 12V trigger supervisor, and blind listening test platform for **Hypex Fusion** series DSP plate amplifiers (e.g., FA122, FA123, FA252, FA253, FA502, FA503).
+`UsbAmpControl` turns an **ESP32-S3** into a networked USB-OTG Host controller, 12V trigger supervisor, and blind listening test platform for **Hypex Fusion** series DSP plate amplifiers (e.g., FA122, FA123, FA251, FA252, FA253, FA501, FA502, FA503).
 
 It replaces or complements the standard Hypex IR remote by speaking the native 64-byte USB HID protocol used by **Hypex Filter Designer (HFD)**, exposing a fast single-page WebSocket UI at **`http://amp.local`**.
 
 ## Disclaimer
 
-**Use at your own risk.** The USB HID protocol was reverse-engineered against Hypex Filter Designer and a Hypex FA253 running firmware v5.7. Behavior may vary across other hardware or firmware revisions.
+**Use at your own risk.** The USB HID protocol was hardware-verified against Hypex Filter Designer on both a **Hypex FA253** (3-way) and a **Hypex FA251** (1-way subwoofer) plate amplifier. Behavior may vary across other hardware or firmware revisions.
 
 ---
 
@@ -19,7 +19,7 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
   - **Presets (`1`–`3`):** Switch presets cleanly while preserving the current playback volume.
   - **Precision Volume (`-99.0 dB` to `+18.0 dB`):** End-to-end `0.01 dB` (`int16_t` centi-dB) protocol resolution, `0.5 dB` fine step buttons, throttled live slider updates, and a default **`0.0 dB` safety soft-cap** with an explicit boost unlock toggle for `+0.0 dB` to `+18.0 dB`.
   - **Mute & Active Filter Readout:** Instant mute toggle and live display of the active DSP filter name stored on the amplifier.
-  - **Per-Preset Input Source & EQ:** Configure input source (`SCAN`, `XLR`, `RCA`, `SPDIF`, `AES`, `OPT`, `EXT` — including live readout of the auto-detected source in `SCAN` mode) and toggle DSP EQ independently for Presets 1, 2, and 3.
+  - **Per-Preset Input Source & EQ:** Automatic model capability detection (`0x06 0x01`) dynamically exposes valid input sources per connected amplifier (`SCAN`, `XLR`, `RCA`, `HIGH-LEVEL` on 1-way subwoofer models like `FA251`/`FA501`; `SCAN`, `XLR`, `RCA`, `SPDIF`, `AES`, `OPT`, `EXT` on 2/3-way models like `FA253` — including live readout of the auto-detected source in `SCAN` mode) and independent DSP EQ toggles for Presets 1, 2, and 3.
 - **Unified Mains Power & 12V Trigger State Machine:**
   - **Three Operating Modes:** `Auto (12V Trigger)`, `Force On`, and `Force Off` selectable directly from the Web UI with live relay, USB readiness, 10 s shutdown countdown, and 10 s cooldown telemetry.
   - **Hardware Protection:** Glitch-free early boot initialization on `GPIO 14`, **10 s trigger-loss shutdown delay**, and **10 s SMPS NTC inrush cooldown** persisted in `RTC_NOINIT_ATTR` across warm/watchdog resets.
@@ -108,8 +108,10 @@ Once connected to Wi-Fi, open **`http://amp.local`** (or the logged IPv4 address
 
 ## USB HID Protocol Summary
 
-Communication with the Hypex `DSP3-213` USB interface (`VID 0x345E`, `PID 0x03E8`, USB 2.0 Full-Speed HID, Self-Powered, `bMaxPower = 100 mA`) uses 64-byte interrupt transfers over **OUT `0x01`** (commands, `1 ms` interval) and **IN `0x81`** (responses, `1 ms` interval):
+Communication with the Hypex `DSP3-213` USB interface (`VID 0x345E`, `PID 0x03E8`, USB 2.0 Full-Speed HID, Self-Powered, `bMaxPower = 100 mA` — shared across 1-way and multi-way FusionAmps) uses 64-byte interrupt transfers over **OUT `0x01`** (commands, `1 ms` interval) and **IN `0x81`** (responses, `1 ms` interval):
 
+- **Device Capabilities Query (`0x06 0x01 ...` -> `IN 0x06`):**
+  - Read-only startup query returning DSP firmware version (`Bytes 1–2`), amplifier channel count (`Byte 5`: `1` on `FA251`/`FA501`, `2` on `FAx2`, `3` on `FAx3`), analog input count (`Byte 13`: `3` = `XLR/RCA/High-Level` on 1-way models, `2` = `XLR/RCA` on 2/3-way models), and digital input support (`Byte 14` bit 0: `0` on 1-way models, `1` = `SPDIF/AES/OPT/EXT` on 2/3-way models).
 - **Settings Write / Status Report (`0x05`):**
   - Outgoing write commands copy `Bytes 0–43` of the latest `0x05` status report (preserving display dim, timeout, startup volume, and system flags at `Bytes 7–31` and `35–43`), explicitly zero read-only/scratch indices `1, 5, 23, 26, 32, 33, 34`, and zero the live telemetry tail `Bytes 44–63`.
   - `Byte 0`: `0x05` report ID.
@@ -117,8 +119,8 @@ Communication with the Hypex `DSP3-213` USB interface (`VID 0x345E`, `PID 0x03E8
   - `Byte 2`: Active preset (`1`, `2`, or `3`). Official HFD and `UsbAmpControl` both preserve `Bytes 3–4` playback volume across preset switches.
   - `Bytes 3–4`: Signed little-endian `int16_t` target volume in `0.01 dB` units (`-9900` = `-99.00 dB`, `1800` = `+18.00 dB`).
   - `Byte 6`: Bit 7 (`0x80`) = Mute flag (`1` = Muted, `0` = Unmuted).
-  - `Bytes 12–14`: Per-preset configuration for Presets 1–3 (`bits 0..3` = `input_source_t`, `bit 4` (`0x10`) = EQ enabled).
-  - `Bytes 35–36`: Display dim / system configuration preserved across `OUT 0x05` writes (e.g., `0x31 0x01`).
+  - `Bytes 12–14`: Per-preset configuration for Presets 1–3 (`bits 0..3` = `input_source_t`: `0=SCAN`, `1=XLR`, `2=RCA`, `3=HIGH_LEVEL` [1-way], `4=SPDIF`, `5=AES`, `6=OPT`, `7=EXT`; `bit 4` (`0x10`) = EQ enabled; upper bits `0xE0` such as `0x80` on 1-way subwoofer profiles are preserved across writes).
+  - `Bytes 35–36`: Display dim / system configuration preserved across `OUT 0x05` writes (e.g., `0x31 0x01` on `FA253`, `0xF6 0x01` on `FA251`).
   - `Byte 50` *(status response)*: Currently locked/auto-detected `input_source_t`.
   - `Bytes 52–53` *(status response)*: Live ramped DSP attenuation (`int16_t` LE `0.01 dB`).
 - **Status Poll Request (`0x06 0x02 ...`):** Requests a 64-byte `0x05` status report.

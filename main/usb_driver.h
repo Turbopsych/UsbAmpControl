@@ -18,16 +18,38 @@
 
 /**
  * @brief Hypex Fusion amplifier input source identifiers.
+ *
+ * - 1-way subwoofer models (e.g. FA251, FA501): SCAN (0), XLR (1), RCA (2),
+ *   HIGH_LEVEL (3).
+ * - 2/3-way models (e.g. FA122, FA123, FA252, FA253, FA502, FA503): SCAN (0),
+ *   XLR (1), RCA (2), SPDIF (4), AES (5), OPT (6), EXT (7).
  */
 typedef enum {
   SOURCE_SCAN = 0,
   SOURCE_XLR = 1,
   SOURCE_RCA = 2,
+  SOURCE_HIGH_LEVEL = 3,
   SOURCE_SPDIF = 4,
   SOURCE_AES = 5,
   SOURCE_OPT = 6,
   SOURCE_EXT = 7,
 } input_source_t;
+
+#define HYPEX_SOURCE_BIT(src) (1U << (unsigned)(src))
+#define HYPEX_SOURCE_MASK_1WAY                                           \
+  ((uint8_t)(HYPEX_SOURCE_BIT(SOURCE_SCAN) |                             \
+             HYPEX_SOURCE_BIT(SOURCE_XLR) |                              \
+             HYPEX_SOURCE_BIT(SOURCE_RCA) |                              \
+             HYPEX_SOURCE_BIT(SOURCE_HIGH_LEVEL))) /* 0x0F */
+#define HYPEX_SOURCE_MASK_MULTIWAY                                       \
+  ((uint8_t)(HYPEX_SOURCE_BIT(SOURCE_SCAN) |                             \
+             HYPEX_SOURCE_BIT(SOURCE_XLR) |                              \
+             HYPEX_SOURCE_BIT(SOURCE_RCA) |                              \
+             HYPEX_SOURCE_BIT(SOURCE_SPDIF) |                            \
+             HYPEX_SOURCE_BIT(SOURCE_AES) |                              \
+             HYPEX_SOURCE_BIT(SOURCE_OPT) |                              \
+             HYPEX_SOURCE_BIT(SOURCE_EXT))) /* 0xF7 */
+#define HYPEX_SOURCE_MASK_ALL ((uint8_t)0xFFU)
 
 /**
  * @brief Hypex Fusion preset slot identifiers.
@@ -45,6 +67,8 @@ typedef enum {
 typedef struct {
   bool usb_connected;
   bool has_valid_state;
+  uint8_t amp_channels;           /**< 1 (FA251/501), 2, 3 (FA253), or 0 unknown */
+  uint8_t supported_sources_mask; /**< Bitmask of supported input_source_t IDs */
   preset_t preset;
   int16_t volume_centi_db;
   float volume_db;
@@ -89,8 +113,19 @@ typedef void (*usb_state_change_cb_t)(void *ctx);
  * @brief Return true if @p source is a valid Hypex input_source_t enum value.
  */
 static inline bool usb_driver_is_valid_source(int source) {
-  return (source >= SOURCE_SCAN && source <= SOURCE_EXT && source != 3);
+  return (source >= SOURCE_SCAN && source <= SOURCE_EXT);
 }
+
+/**
+ * @brief Return the bitmask of input sources supported by the connected amp
+ *        (defaults to HYPEX_SOURCE_MASK_ALL when unknown).
+ */
+uint8_t usb_driver_get_supported_sources_mask(void);
+
+/**
+ * @brief Return true if @p source is valid and supported by the connected amp.
+ */
+bool usb_driver_is_source_supported(int source);
 
 /**
  * @brief Initialize USB driver queues, mutexes, and state-change callback.

@@ -368,6 +368,11 @@ static cJSON *build_amp_state_json(const usb_amp_state_t *amp,
 
   cJSON_AddBoolToObject(amp_json, "usb_connected", amp->usb_connected);
   cJSON_AddBoolToObject(amp_json, "has_valid_state", amp->has_valid_state);
+  cJSON_AddNumberToObject(amp_json, "amp_channels", amp->amp_channels);
+  uint8_t src_mask = (amp->supported_sources_mask != 0U)
+                         ? amp->supported_sources_mask
+                         : HYPEX_SOURCE_MASK_ALL;
+  cJSON_AddNumberToObject(amp_json, "supported_sources", src_mask);
   cJSON_AddNumberToObject(amp_json, "volume_db", amp->volume_db);
   cJSON_AddBoolToObject(amp_json, "is_muted", amp->is_muted);
   cJSON_AddNumberToObject(amp_json, "current_source", amp->current_source);
@@ -799,7 +804,7 @@ static void dispatch_ws_command(httpd_req_t *req, const char *action,
              strcmp(action, "set_source_p3") == 0) {
     int src = 0;
     if (json_parse_bounded_int(value_json, SOURCE_SCAN, SOURCE_EXT, &src) &&
-        usb_driver_is_valid_source(src)) {
+        usb_driver_is_source_supported(src)) {
       if (action[12] == '1') {
         cmd.action = ACTION_SET_SOURCE_P1;
       } else if (action[12] == '2') {

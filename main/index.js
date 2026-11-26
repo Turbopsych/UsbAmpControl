@@ -55,6 +55,7 @@
     const SCAN_SOURCE_LABELS = {
         1: 'Scan (XLR)',
         2: 'Scan (RCA)',
+        3: 'Scan (High-Level)',
         4: 'Scan (SPDIF)',
         5: 'Scan (AES)',
         6: 'Scan (OPT)',
@@ -65,16 +66,31 @@
         0: 'Scan',
         1: 'XLR',
         2: 'RCA',
+        3: 'High-Level',
         4: 'SPDIF',
         5: 'AES',
         6: 'OPT',
         7: 'EXT',
     };
 
+    const ALL_SOURCES = [
+        { value: 0, label: 'Scan' },
+        { value: 1, label: 'XLR' },
+        { value: 2, label: 'RCA' },
+        { value: 3, label: 'High-Level' },
+        { value: 4, label: 'SPDIF' },
+        { value: 5, label: 'AES' },
+        { value: 6, label: 'OPT' },
+        { value: 7, label: 'EXT' },
+    ];
+    const SOURCE_MASK_ALL = 0xFF;
+
     const AppState = {
         wsConnected: false,
         usbConnected: false,
         hasSyncedVolume: false,
+        ampChannels: 0,
+        supportedSourcesMask: SOURCE_MASK_ALL,
         activeView: 'mainControlView',
         currentPreset: 0,
         presetSources: [0, 0, 0],
@@ -304,7 +320,10 @@
                 case POWER_STATE.ON:
                     if (AppState.usbConnected) {
                         badgeEl.classList.add('status-online');
-                        badgeEl.textContent = 'Amp Online';
+                        badgeEl.textContent =
+                            AppState.ampChannels > 0
+                                ? `Amp Online (${AppState.ampChannels}-Ch)`
+                                : 'Amp Online';
                     } else {
                         badgeEl.classList.add('status-pending');
                         badgeEl.textContent = 'Relay ON — Waiting for USB…';
@@ -314,7 +333,10 @@
                 default:
                     if (AppState.usbConnected) {
                         badgeEl.classList.add('status-online');
-                        badgeEl.textContent = 'Amp Online (USB)';
+                        badgeEl.textContent =
+                            AppState.ampChannels > 0
+                                ? `Amp Online (${AppState.ampChannels}-Ch USB)`
+                                : 'Amp Online (USB)';
                     } else {
                         badgeEl.classList.add('status-standby');
                         badgeEl.textContent = 'Standby (Relay OFF)';
@@ -517,6 +539,27 @@
             return SCAN_SOURCE_LABELS[source] || 'Scan';
         },
 
+        syncSourceSelectOptions(selectEl, allowedMask, currentPresetSource) {
+            let effectiveMask = (Number(allowedMask) & 0xFF) || SOURCE_MASK_ALL;
+            if (currentPresetSource >= 0 && currentPresetSource <= 7) {
+                effectiveMask |= 1 << currentPresetSource;
+            }
+            const maskKey = String(effectiveMask);
+            if (selectEl.dataset.sourceMask === maskKey) {
+                return;
+            }
+            selectEl.textContent = '';
+            ALL_SOURCES.forEach((src) => {
+                if ((effectiveMask & (1 << src.value)) !== 0) {
+                    const opt = document.createElement('option');
+                    opt.value = String(src.value);
+                    opt.textContent = src.label;
+                    selectEl.appendChild(opt);
+                }
+            });
+            selectEl.dataset.sourceMask = maskKey;
+        },
+
         render(amp) {
             const usbOpen =
                 typeof amp.usb_connected === 'boolean'
@@ -524,6 +567,11 @@
                     : Boolean(amp.preset && amp.preset > 0);
             const stateValid = amp.has_valid_state !== false;
             AppState.usbConnected = Boolean(usbOpen && stateValid);
+            AppState.ampChannels = AppState.usbConnected ? Number(amp.amp_channels) || 0 : 0;
+            AppState.supportedSourcesMask =
+                AppState.usbConnected && Number(amp.supported_sources) > 0
+                    ? Number(amp.supported_sources) & 0xFF
+                    : SOURCE_MASK_ALL;
 
             const isMasked = AppState.usbConnected && typeof amp.preset !== 'number';
             const filterEl = document.getElementById('filterName');
@@ -561,12 +609,22 @@
                     const sourceSelect = document.getElementById(`source${presetNum}`);
                     if (Array.isArray(amp.preset_source)) {
                         AppState.presetSources[i] = Number(amp.preset_source[i]) || 0;
+                        this.syncSourceSelectOptions(
+                            sourceSelect,
+                            AppState.supportedSourcesMask,
+                            AppState.presetSources[i]
+                        );
                         sourceSelect.value = String(AppState.presetSources[i]);
                         const detectedSource =
                             AppState.presetSources[i] === 0 && AppState.currentPreset === presetNum
                                 ? amp.current_source
                                 : 0;
-                        sourceSelect.options[0].label = this.getScanLabel(detectedSource);
+                        const scanOpt = sourceSelect.querySelector('option[value="0"]');
+                        if (scanOpt) {
+                            const scanLbl = this.getScanLabel(detectedSource);
+                            scanOpt.label = scanLbl;
+                            scanOpt.textContent = scanLbl;
+                        }
                     }
                 }
             }
@@ -1077,6 +1135,8 @@
             AppState.wsConnected = false;
             AppState.usbConnected = false;
             AppState.hasSyncedVolume = false;
+            AppState.ampChannels = 0;
+            AppState.supportedSourcesMask = SOURCE_MASK_ALL;
             AppState.isTestSwitching = false;
 
             PowerControls.stopCountdownTimer();
@@ -1148,6 +1208,8 @@
         amp: {
             usb_connected: true,
             has_valid_state: true,
+            amp_channels: 3,
+            supported_sources: 0xF7,
             filter_name: 'FA253 Studio 2-Way',
             is_muted: false,
             preset: 1,
@@ -1199,6 +1261,8 @@
             const ampOut = {
                 usb_connected: this.amp.usb_connected,
                 has_valid_state: this.amp.has_valid_state,
+                amp_channels: this.amp.amp_channels,
+                supported_sources: this.amp.supported_sources,
                 volume_db: this.amp.volume_db,
                 is_muted: this.amp.is_muted,
                 current_source: this.amp.current_source,
