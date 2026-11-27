@@ -31,7 +31,6 @@ static TaskHandle_t s_main_task_hdl = NULL;
 
 static void on_amp_state_changed(void *ctx) {
   (void)ctx;
-  power_control_notify_usb_change();
   if (s_main_task_hdl != NULL) {
     xTaskNotify(s_main_task_hdl, EVENT_BIT_AMP_STATE, eSetBits);
   }

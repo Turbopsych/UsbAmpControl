@@ -8,21 +8,21 @@
 #include "blind_test.h"
 #include "driver/gpio.h"
 #include "esp_attr.h"
-#include "esp_freertos_hooks.h"
 #include "esp_log.h"
 #include "esp_pm.h"
-#include "esp_private/pm_impl.h"
+#include "esp_private/periph_ctrl.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "hal/usb_dwc_ll.h"
+#include "hal/usb_wrap_ll.h"
 #include "usb/usb_host.h"
 
 #define USB_OTG_DM_PIN GPIO_NUM_19
 #define USB_OTG_DP_PIN GPIO_NUM_20
-#define USB_ATTACH_PM_HOLDOFF_MS 1500U
+#define USB_ATTACH_POLL_INTERVAL_MS 250U
 #define USB_STUCK_ATTACH_RESET_MS 2500U
 
 #define CLIENT_NUM_EVENT_MSG 8
@@ -136,120 +136,83 @@ static TaskHandle_t s_host_task_hdl = NULL;
 static TaskHandle_t s_driver_task_hdl = NULL;
 
 static esp_pm_lock_handle_t s_usb_no_ls_lock = NULL;
-static esp_pm_lock_handle_t s_usb_cpu_lock = NULL;
 static portMUX_TYPE s_usb_pm_mux = portMUX_INITIALIZER_UNLOCKED;
-static DRAM_ATTR volatile bool s_host_installed = false;
-static DRAM_ATTR volatile bool s_usb_pm_locks_held = false;
-static DRAM_ATTR volatile bool s_driver_busy = false;
-static DRAM_ATTR volatile bool s_port_cycle_requested = false;
-static DRAM_ATTR volatile bool s_port_cycling = false;
-static volatile int64_t s_usb_pm_hold_until_ms = 0;
+static volatile bool s_usb_pm_lock_held = false;
+static volatile bool s_host_installed = false;
+static volatile bool s_host_desired_enabled = false;
+static volatile bool s_host_active = false;
+static volatile bool s_port_cycle_requested = false;
 static volatile int64_t s_unopened_line_high_since_ms = 0;
 
 static int64_t usb_now_ms(void) { return esp_timer_get_time() / 1000LL; }
 
-static inline bool IRAM_ATTR usb_otg_bus_active_iram(void) {
-  if (!s_host_installed) {
-    return false;
-  }
-  if (s_port_cycling) {
-    return true;
-  }
-  usb_dwc_dev_t *hw = USB_DWC_LL_GET_HW(0);
-  return usb_dwc_ll_hprt_get_conn_status(hw) ||
-         usb_dwc_ll_hprt_get_port_en(hw) ||
-         usb_dwc_ll_hprt_get_port_reset(hw) ||
-         (usb_dwc_ll_hprt_get_pwr_line_status(hw) != 0U);
-}
-
-/**
- * @brief PM light-sleep skip hook invoked with interrupts disabled inside
- *        vApplicationSleep() immediately before esp_light_sleep_start().
- *
- * ESP-IDF's USB-OTG HCD holds no PM locks of its own. Returning true the
- * instant D+/D- leaves SE0 prevents Light Sleep from gating the 48 MHz USB
- * clock during the ~220 ms HCD debounce + USB reset + enumeration window
- * (before NEW_DEV is delivered) as well as throughout active SOF sessions.
- */
-static bool IRAM_ATTR usb_skip_light_sleep_cb(void) {
-  if (s_usb_pm_locks_held || s_dev_opened || s_driver_busy ||
-      s_port_cycle_requested || s_port_cycling) {
-    return true;
-  }
-  return usb_otg_bus_active_iram();
-}
-
-static void set_usb_pm_locks(bool active) {
+static void set_usb_pm_lock(bool active) {
   bool do_acquire = false;
   bool do_release = false;
 
   portENTER_CRITICAL(&s_usb_pm_mux);
-  if (active && !s_usb_pm_locks_held) {
-    s_usb_pm_locks_held = true;
+  if (active && !s_usb_pm_lock_held) {
+    s_usb_pm_lock_held = true;
     do_acquire = true;
-  } else if (!active && s_usb_pm_locks_held) {
-    s_usb_pm_locks_held = false;
+  } else if (!active && s_usb_pm_lock_held) {
+    s_usb_pm_lock_held = false;
     do_release = true;
   }
   portEXIT_CRITICAL(&s_usb_pm_mux);
 
-  if (do_acquire) {
-    if (s_usb_no_ls_lock != NULL) {
-      (void)esp_pm_lock_acquire(s_usb_no_ls_lock);
-    }
-    if (s_usb_cpu_lock != NULL) {
-      (void)esp_pm_lock_acquire(s_usb_cpu_lock);
-    }
-  } else if (do_release) {
-    if (s_usb_cpu_lock != NULL) {
-      (void)esp_pm_lock_release(s_usb_cpu_lock);
-    }
-    if (s_usb_no_ls_lock != NULL) {
-      (void)esp_pm_lock_release(s_usb_no_ls_lock);
-    }
+  if (do_acquire && s_usb_no_ls_lock != NULL) {
+    (void)esp_pm_lock_acquire(s_usb_no_ls_lock);
+  } else if (do_release && s_usb_no_ls_lock != NULL) {
+    (void)esp_pm_lock_release(s_usb_no_ls_lock);
   }
 }
 
-/**
- * @brief Non-blocking Core 1 FreeRTOS idle hook (runs at most once per tick
- *        only when CPU is awake; zero wakeups during Light Sleep).
- *
- * Elevates CPU to 240 MHz as soon as D+/D- goes high for enumeration, releases
- * the lock once the bus returns to SE0, and requests a root-port power cycle if
- * D+/D- stays asserted for > 2.5 s without completing enumeration.
- */
-static bool usb_core_idle_cb(void) {
-  if (!s_host_installed || s_port_cycling || s_port_cycle_requested) {
-    return true;
+static void suspend_usb_otg_phy_and_clock(void) {
+  usb_wrap_ll_phy_enable_pad(&USB_WRAP, false);
+  (void)gpio_sleep_sel_en(USB_OTG_DM_PIN);
+  (void)gpio_sleep_sel_en(USB_OTG_DP_PIN);
+  PERIPH_RCC_ATOMIC() {
+    usb_wrap_ll_enable_bus_clock(false);
+  }
+}
+
+static void resume_usb_otg_phy_and_clock(void) {
+  PERIPH_RCC_ATOMIC() {
+    usb_wrap_ll_enable_bus_clock(true);
+  }
+  (void)gpio_sleep_sel_dis(USB_OTG_DM_PIN);
+  (void)gpio_sleep_sel_dis(USB_OTG_DP_PIN);
+  usb_wrap_ll_phy_enable_pad(&USB_WRAP, true);
+  vTaskDelay(1);
+}
+
+static bool is_active_bus_line_non_se0(void) {
+  bool non_se0 = false;
+  portENTER_CRITICAL(&s_usb_pm_mux);
+  if (s_host_active && s_host_desired_enabled) {
+    non_se0 =
+        (usb_dwc_ll_hprt_get_pwr_line_status(USB_DWC_LL_GET_HW(0)) != 0U);
+  }
+  portEXIT_CRITICAL(&s_usb_pm_mux);
+  return non_se0;
+}
+
+void usb_driver_set_host_enabled(bool enable) {
+  if (enable) {
+    set_usb_pm_lock(true);
   }
 
-  int64_t now = usb_now_ms();
-  bool bus_active = usb_otg_bus_active_iram();
-  if (bus_active) {
-    s_usb_pm_hold_until_ms = now + (int64_t)USB_ATTACH_PM_HOLDOFF_MS;
-    if (!s_usb_pm_locks_held) {
-      set_usb_pm_locks(true);
-    }
-    if (!s_dev_opened && !s_driver_busy) {
-      if (s_unopened_line_high_since_ms == 0) {
-        s_unopened_line_high_since_ms = now;
-      } else if ((now - s_unopened_line_high_since_ms) >=
-                 (int64_t)USB_STUCK_ATTACH_RESET_MS) {
-        s_unopened_line_high_since_ms = now;
-        s_port_cycle_requested = true;
-        (void)usb_host_lib_unblock();
-      }
-    } else {
-      s_unopened_line_high_since_ms = 0;
-    }
-  } else {
-    s_unopened_line_high_since_ms = 0;
-    if (!s_dev_opened && !s_driver_busy && s_usb_pm_locks_held &&
-        now >= s_usb_pm_hold_until_ms) {
-      set_usb_pm_locks(false);
-    }
+  portENTER_CRITICAL(&s_usb_pm_mux);
+  s_host_desired_enabled = enable;
+  portEXIT_CRITICAL(&s_usb_pm_mux);
+
+  usb_host_client_handle_t client = s_client_hdl;
+  if (client != NULL) {
+    (void)usb_host_client_unblock(client);
   }
-  return true;
+  if (s_host_installed) {
+    (void)usb_host_lib_unblock();
+  }
 }
 
 static TickType_t ms_to_ticks_min1(uint32_t ms) {
@@ -1047,9 +1010,10 @@ static void client_event_cb(const usb_host_client_event_msg_t *event_msg,
   class_driver_t *driver_obj = (class_driver_t *)arg;
   switch (event_msg->event) {
     case USB_HOST_CLIENT_EVENT_NEW_DEV:
-      s_driver_busy = true;
       s_unopened_line_high_since_ms = 0;
-      set_usb_pm_locks(true);
+      if (!s_host_desired_enabled) {
+        break;
+      }
       driver_obj->pending_dev_addr = event_msg->new_dev.address;
       driver_obj->reopen_addr = 0U;
       driver_obj->reopen_retries = 0U;
@@ -1188,7 +1152,6 @@ static bool action_open_dev(class_driver_t *driver_obj) {
 
 static void action_close_dev(class_driver_t *driver_obj) {
   bool was_connected = s_device_connected || s_has_valid_state;
-  s_dev_opened = false;
   s_device_connected = false;
   xQueueReset(s_command_queue);
 
@@ -1225,6 +1188,7 @@ static void action_close_dev(class_driver_t *driver_obj) {
   driver_obj->in_transfer->device_handle = NULL;
   driver_obj->out_transfer->device_handle = NULL;
   driver_obj->dev_hdl = NULL;
+  s_dev_opened = false;
   driver_obj->open_dev_addr = 0U;
   driver_obj->out_inflight = false;
   driver_obj->in_inflight = false;
@@ -1238,6 +1202,9 @@ static void action_close_dev(class_driver_t *driver_obj) {
   driver_obj->init_req_sent_once = false;
 
   clear_caches();
+  if (!s_host_desired_enabled && s_host_installed) {
+    (void)usb_host_lib_unblock();
+  }
   if (was_connected) {
     notify_state_updated();
   }
@@ -1281,6 +1248,9 @@ static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
   const TickType_t idle_ticks = ms_to_ticks_min1(CLIENT_IDLE_WAIT_MS);
   int64_t now_ms = usb_now_ms();
 
+  if (!s_host_desired_enabled && driver_obj->dev_hdl != NULL) {
+    return 0;
+  }
   if ((driver_obj->actions & (ACTION_CLOSE_DEV | ACTION_OPEN_DEV)) != 0U) {
     return 0;
   }
@@ -1296,13 +1266,18 @@ static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
     return 0;
   }
   if (driver_obj->dev_hdl == NULL && driver_obj->actions == 0U) {
+    if (!s_host_active || !s_host_desired_enabled) {
+      /* Sleep indefinitely (0 Hz) while the amplifier mains relay and USB-OTG
+       * PHY/clock are gated off in standby. */
+      return portMAX_DELAY;
+    }
     if (driver_obj->reopen_addr != 0U) {
       int64_t rem_ms = driver_obj->reopen_due_ms - now_ms;
       return (rem_ms <= 0) ? 0 : ms_to_ticks_min1((uint32_t)rem_ms);
     }
-    /* Sleep indefinitely until client_event_cb posts NEW_DEV so Core 1 never
-     * wakes at 10 Hz while the amplifier is unpowered in standby. */
-    return portMAX_DELAY;
+    /* While relay is ON (Light Sleep already inhibited), wake gently at 4 Hz
+     * until enumeration completes so stuck-attach bus recovery can trigger. */
+    return ms_to_ticks_min1(USB_ATTACH_POLL_INTERVAL_MS);
   }
 
   TickType_t wait_ticks = idle_ticks;
@@ -1363,10 +1338,8 @@ static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
 
 static void cycle_root_port_power(void) {
   s_port_cycle_requested = false;
-  s_port_cycling = true;
-  set_usb_pm_locks(true);
-
   ESP_LOGW(TAG_HOST, "Cycling USB root port power to recover bus state...");
+
   uint32_t event_flags = 0;
   (void)usb_host_lib_handle_events(0, &event_flags);
 
@@ -1380,46 +1353,109 @@ static void cycle_root_port_power(void) {
       }
     }
     vTaskDelay(ms_to_ticks_min1(60U));
-    esp_err_t on_err = usb_host_lib_set_root_port_power(true);
-    if (on_err != ESP_OK) {
-      ESP_LOGE(TAG_HOST, "Failed to re-enable USB root port power: %s",
-               esp_err_to_name(on_err));
+    if (s_host_desired_enabled) {
+      esp_err_t on_err = usb_host_lib_set_root_port_power(true);
+      if (on_err != ESP_OK) {
+        ESP_LOGE(TAG_HOST, "Failed to re-enable USB root port power: %s",
+                 esp_err_to_name(on_err));
+      }
     }
   }
 
-  int64_t done_ms = usb_now_ms();
-  s_usb_pm_hold_until_ms = done_ms + (int64_t)USB_ATTACH_PM_HOLDOFF_MS;
-  s_unopened_line_high_since_ms = done_ms;
-  s_port_cycling = false;
+  s_unopened_line_high_since_ms = usb_now_ms();
 }
 
 static void usb_host_lib_task(void *arg) {
   SemaphoreHandle_t installed_sem = (SemaphoreHandle_t)arg;
-  ESP_LOGI(TAG_HOST, "Installing USB Host Library");
+  ESP_LOGI(TAG_HOST, "Installing USB Host Library (relay-gated)");
 
   usb_host_config_t host_config = {
       .skip_phy_setup = false,
+      .root_port_unpowered = true,
       .intr_flags = ESP_INTR_FLAG_LEVEL1,
   };
   ESP_ERROR_CHECK(usb_host_install(&host_config));
 
-  /* Prevent CONFIG_ESP_SLEEP_GPIO_RESET_WORKAROUND from isolating USB-OTG
-   * D-/D+ pads (GPIO 19 / GPIO 20) and floating host pull-downs in sleep. */
-  (void)gpio_sleep_sel_dis(USB_OTG_DM_PIN);
-  (void)gpio_sleep_sel_dis(USB_OTG_DP_PIN);
-
+  /* Start with FSLS analog PHY pads & USB_WRAP clock gated off in standby
+   * until the amplifier mains relay is energized. */
+  suspend_usb_otg_phy_and_clock();
+  s_host_active = false;
   s_host_installed = true;
-  if (usb_otg_bus_active_iram()) {
-    s_usb_pm_hold_until_ms = usb_now_ms() + (int64_t)USB_ATTACH_PM_HOLDOFF_MS;
-    set_usb_pm_locks(true);
-  }
-  ESP_ERROR_CHECK(
-      esp_pm_register_skip_light_sleep_callback(usb_skip_light_sleep_cb));
 
   xSemaphoreGive(installed_sem);
   vTaskDelay(ms_to_ticks_min1(10U));
 
   while (1) {
+    while (s_host_desired_enabled != s_host_active) {
+      if (s_host_desired_enabled) {
+        ESP_LOGI(TAG_HOST,
+                 "Relay ON -> enabling USB-OTG PHY, clock, and root port");
+        set_usb_pm_lock(true);
+        resume_usb_otg_phy_and_clock();
+        esp_err_t pwr_err = usb_host_lib_set_root_port_power(true);
+        if (pwr_err != ESP_OK) {
+          ESP_LOGE(TAG_HOST, "Failed to enable USB root port power: %s",
+                   esp_err_to_name(pwr_err));
+        }
+
+        portENTER_CRITICAL(&s_usb_pm_mux);
+        s_unopened_line_high_since_ms = 0;
+        s_port_cycle_requested = false;
+        s_host_active = true;
+        portEXIT_CRITICAL(&s_usb_pm_mux);
+
+        usb_host_client_handle_t client = s_client_hdl;
+        if (client != NULL) {
+          (void)usb_host_client_unblock(client);
+        }
+      } else {
+        ESP_LOGI(TAG_HOST,
+                 "Relay OFF -> powering down USB-OTG root port and PHY");
+        portENTER_CRITICAL(&s_usb_pm_mux);
+        s_host_active = false;
+        s_port_cycle_requested = false;
+        s_unopened_line_high_since_ms = 0;
+        portEXIT_CRITICAL(&s_usb_pm_mux);
+
+        uint32_t drain_flags = 0;
+        (void)usb_host_lib_handle_events(0, &drain_flags);
+        esp_err_t off_err = usb_host_lib_set_root_port_power(false);
+        if (off_err != ESP_OK && off_err != ESP_ERR_INVALID_STATE) {
+          ESP_LOGW(TAG_HOST, "usb_host_lib_set_root_port_power(false): %s",
+                   esp_err_to_name(off_err));
+        }
+
+        usb_host_client_handle_t client = s_client_hdl;
+        if (client != NULL) {
+          (void)usb_host_client_unblock(client);
+        }
+
+        for (int i = 0; i < 40; i++) {
+          (void)usb_host_lib_handle_events(ms_to_ticks_min1(15U), &drain_flags);
+          usb_host_lib_info_t info = {0};
+          if (!s_dev_opened && usb_host_lib_info(&info) == ESP_OK &&
+              info.num_devices == 0) {
+            (void)usb_host_lib_handle_events(0, &drain_flags);
+            break;
+          }
+        }
+
+        suspend_usb_otg_phy_and_clock();
+        if (!s_host_desired_enabled) {
+          set_usb_pm_lock(false);
+        }
+      }
+    }
+
+    if (s_host_active && s_host_desired_enabled && s_port_cycle_requested &&
+        !s_dev_opened) {
+      cycle_root_port_power();
+    }
+
+    if (s_host_desired_enabled != s_host_active) {
+      continue;
+    }
+
     uint32_t event_flags = 0;
     esp_err_t err = usb_host_lib_handle_events(portMAX_DELAY, &event_flags);
     if (err != ESP_OK && err != ESP_ERR_TIMEOUT) {
@@ -1431,9 +1467,6 @@ static void usb_host_lib_task(void *arg) {
     }
     if (event_flags & USB_HOST_LIB_EVENT_FLAGS_ALL_FREE) {
       ESP_LOGD(TAG_HOST, "All USB devices freed");
-    }
-    if (s_port_cycle_requested && !s_dev_opened && !s_driver_busy) {
-      cycle_root_port_power();
     }
   }
 }
@@ -1474,25 +1507,36 @@ static void usb_driver_task(void *arg) {
   driver_obj.in_transfer->num_bytes = HYPEX_PACKET_SIZE;
 
   while (1) {
-    bool busy_before_wait = (driver_obj.dev_hdl != NULL) ||
-                            ((driver_obj.actions & ACTION_OPEN_DEV) != 0U) ||
-                            (driver_obj.reopen_addr != 0U);
-    s_driver_busy = busy_before_wait;
-    if (busy_before_wait) {
-      set_usb_pm_locks(true);
-    } else if (!usb_otg_bus_active_iram() && !s_port_cycle_requested &&
-               !s_port_cycling && usb_now_ms() >= s_usb_pm_hold_until_ms) {
-      set_usb_pm_locks(false);
+    if (!s_host_desired_enabled) {
+      driver_obj.reopen_addr = 0U;
+      driver_obj.reopen_retries = 0U;
+      driver_obj.actions &= ~ACTION_OPEN_DEV;
+      if (driver_obj.dev_hdl != NULL) {
+        driver_obj.device_gone_seen = true;
+        driver_obj.actions |= ACTION_CLOSE_DEV;
+      }
     }
 
     TickType_t wait_ticks = compute_client_wait_ticks(&driver_obj);
     (void)usb_host_client_handle_events(driver_obj.client_hdl, wait_ticks);
 
+    if (!s_host_desired_enabled) {
+      driver_obj.reopen_addr = 0U;
+      driver_obj.reopen_retries = 0U;
+      driver_obj.actions &= ~ACTION_OPEN_DEV;
+      if (driver_obj.dev_hdl != NULL) {
+        driver_obj.device_gone_seen = true;
+        driver_obj.actions |= ACTION_CLOSE_DEV;
+      }
+    }
+
     /* 1. Always process CLOSE before OPEN so rapid VBUS/relay bounces never
      *    overwrite an active handle or leak HCD channels. */
     if ((driver_obj.actions & ACTION_CLOSE_DEV) != 0U) {
-      uint32_t keep_open = driver_obj.actions & ACTION_OPEN_DEV;
-      bool non_detach_close = !driver_obj.device_gone_seen &&
+      uint32_t keep_open =
+          s_host_desired_enabled ? (driver_obj.actions & ACTION_OPEN_DEV) : 0U;
+      bool non_detach_close = s_host_desired_enabled &&
+                              !driver_obj.device_gone_seen &&
                               driver_obj.open_dev_addr != 0U &&
                               keep_open == 0U;
       bool schedule_reopen =
@@ -1512,7 +1556,6 @@ static void usb_driver_task(void *arg) {
                  (unsigned)MAX_DEV_REOPEN_RETRIES);
       } else if (non_detach_close) {
         driver_obj.reopen_retries = 0U;
-        s_driver_busy = false;
         s_port_cycle_requested = true;
         (void)usb_host_lib_unblock();
         ESP_LOGW(TAG_DRIVER,
@@ -1523,7 +1566,8 @@ static void usb_driver_task(void *arg) {
 
     /* Re-probe an attached USB device if an EMI error closed dev_hdl while
      * VBUS remained energized (no physical detach/NEW_DEV event). */
-    if (driver_obj.dev_hdl == NULL && driver_obj.reopen_addr != 0U &&
+    if (s_host_desired_enabled && driver_obj.dev_hdl == NULL &&
+        driver_obj.reopen_addr != 0U &&
         usb_now_ms() >= driver_obj.reopen_due_ms) {
       uint8_t addr_list[4] = {0};
       int num_devs = 0;
@@ -1547,7 +1591,8 @@ static void usb_driver_task(void *arg) {
       }
     }
 
-    if ((driver_obj.actions & ACTION_OPEN_DEV) != 0U) {
+    if (s_host_desired_enabled &&
+        (driver_obj.actions & ACTION_OPEN_DEV) != 0U) {
       driver_obj.actions &= ~ACTION_OPEN_DEV;
       s_request_filter_refresh = false;
       if (action_open_dev(&driver_obj)) {
@@ -1555,6 +1600,28 @@ static void usb_driver_task(void *arg) {
             (ACTION_POLL | ACTION_GET_DEVICE_INFO | ACTION_GET_STATE |
              ACTION_GET_FILTER_NAME | ACTION_TRANSFER);
       }
+    }
+
+    /* Recover if an attached amplifier pulls D+ high for >= 2.5 s without
+     * completing initial descriptor enumeration (e.g. USB suspend wake). */
+    if (driver_obj.dev_hdl == NULL &&
+        (driver_obj.actions & ACTION_OPEN_DEV) == 0U &&
+        driver_obj.reopen_addr == 0U && !s_port_cycle_requested) {
+      if (is_active_bus_line_non_se0()) {
+        int64_t check_ms = usb_now_ms();
+        if (s_unopened_line_high_since_ms == 0) {
+          s_unopened_line_high_since_ms = check_ms;
+        } else if ((check_ms - s_unopened_line_high_since_ms) >=
+                   (int64_t)USB_STUCK_ATTACH_RESET_MS) {
+          s_unopened_line_high_since_ms = check_ms;
+          s_port_cycle_requested = true;
+          (void)usb_host_lib_unblock();
+        }
+      } else {
+        s_unopened_line_high_since_ms = 0;
+      }
+    } else {
+      s_unopened_line_high_since_ms = 0;
     }
 
     if (s_request_filter_refresh) {
@@ -1673,7 +1740,6 @@ esp_err_t usb_driver_init(usb_state_change_cb_t on_state_change, void *cb_ctx) {
 
   (void)esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "usb_otg",
                            &s_usb_no_ls_lock);
-  (void)esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "usb_cpu", &s_usb_cpu_lock);
 
   s_dev_opened = false;
   s_device_connected = false;
@@ -1699,9 +1765,6 @@ esp_err_t usb_driver_start(UBaseType_t host_lib_prio,
   }
 
   xSemaphoreTake(s_host_installed_sem, portMAX_DELAY);
-
-  (void)esp_register_freertos_idle_hook_for_cpu(usb_core_idle_cb,
-                                                (UBaseType_t)core_id);
 
   created =
       xTaskCreatePinnedToCore(usb_driver_task, "usb_driver", 4096, NULL,
