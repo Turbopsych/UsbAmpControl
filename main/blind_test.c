@@ -6,6 +6,7 @@
 
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -18,6 +19,7 @@
 #define BLIND_TEST_MAX_AB_TIME_S 3600U
 #define BLIND_TEST_MIN_ABX_TRIALS 1U
 #define BLIND_TEST_MAX_ABX_TRIALS 100U
+#define BLIND_TEST_MAX_SESSION_MS (4LL * 3600LL * 1000LL) /* 4 h safety cap */
 
 /* Atomic masked preset transition timings (ms) */
 #define SWITCH_PRE_MUTE_SETTLE_MS 150U
@@ -48,14 +50,30 @@ static uint8_t s_current_playing_preset = PRESET_NONE;
 static uint8_t s_secret_abx_preset_x = PRESET_NONE;
 static bool s_muted_by_blind_test = false;
 
-static TickType_t s_test_start_ticks = 0;
-static TickType_t s_exposure_start_ticks = 0;
+static int64_t s_test_start_ms = 0;
+static int64_t s_exposure_start_ms = 0;
 static bool s_exposure_tracking_active = false;
-static TickType_t s_next_ab_switch_ticks = 0;
+static int64_t s_next_ab_switch_ms = 0;
 
 /* ========================================================================== *
  * 1. Internal Helpers & Overflow-Safe Binomial Statistics                    *
  * ========================================================================== */
+
+static int64_t bt_now_ms(void) { return esp_timer_get_time() / 1000LL; }
+
+static uint32_t clamp_u32_ms(int64_t delta_ms) {
+  if (delta_ms <= 0) {
+    return 0U;
+  }
+  if (delta_ms > (int64_t)UINT32_MAX) {
+    return UINT32_MAX;
+  }
+  return (uint32_t)delta_ms;
+}
+
+static uint32_t sat_add_u32(uint32_t a, uint32_t b) {
+  return (UINT32_MAX - a < b) ? UINT32_MAX : (a + b);
+}
 
 static void notify_blind_test_changed(void) {
   if (s_on_change_cb != NULL) {
@@ -73,11 +91,11 @@ static uint8_t pick_random_preset(uint8_t preset_a, uint8_t preset_b) {
   return ((esp_random() & 1U) == 0U) ? preset_a : preset_b;
 }
 
-static TickType_t compute_next_ab_switch_ticks(const blind_ab_config_t *cfg,
-                                               TickType_t base_ticks) {
+static int64_t compute_next_ab_switch_ms(const blind_ab_config_t *cfg,
+                                         int64_t base_ms) {
   uint32_t span = cfg->max_time_s - cfg->min_time_s + 1U;
   uint32_t delay_s = cfg->min_time_s + (esp_random() % span);
-  return base_ticks + pdMS_TO_TICKS(delay_s * 1000U);
+  return base_ms + (int64_t)delay_s * 1000LL;
 }
 
 /**
@@ -115,17 +133,17 @@ static double compute_abx_p_value(uint16_t n, uint16_t k) {
 }
 
 /* Must be called with s_mutex held */
-static void flush_ab_exposure_locked(TickType_t now_ticks) {
+static void flush_ab_exposure_locked(int64_t now_ms) {
   if (!s_exposure_tracking_active || s_status.mode != BLIND_TEST_MODE_AB) {
     return;
   }
-  uint32_t delta_ms = (uint32_t)pdTICKS_TO_MS(now_ticks - s_exposure_start_ticks);
+  uint32_t delta_ms = clamp_u32_ms(now_ms - s_exposure_start_ms);
   if (s_current_playing_preset == s_status.preset_a) {
-    s_status.exposure_a_ms += delta_ms;
+    s_status.exposure_a_ms = sat_add_u32(s_status.exposure_a_ms, delta_ms);
   } else if (s_current_playing_preset == s_status.preset_b) {
-    s_status.exposure_b_ms += delta_ms;
+    s_status.exposure_b_ms = sat_add_u32(s_status.exposure_b_ms, delta_ms);
   }
-  s_exposure_start_ticks = now_ticks;
+  s_exposure_start_ms = now_ms;
 }
 
 /* Must be called with s_mutex held */
@@ -138,14 +156,12 @@ static void schedule_switch_locked(uint8_t target_preset, bool mute_mask) {
 }
 
 /* Must be called with s_mutex held; returns true if caller must send unmute */
-static bool cancel_active_session_locked(TickType_t now_ticks,
-                                         bool mark_finished) {
-  flush_ab_exposure_locked(now_ticks);
+static bool cancel_active_session_locked(int64_t now_ms, bool mark_finished) {
+  flush_ab_exposure_locked(now_ms);
   s_exposure_tracking_active = false;
 
   if (s_status.is_running) {
-    s_status.elapsed_ms =
-        (uint32_t)pdTICKS_TO_MS(now_ticks - s_test_start_ticks);
+    s_status.elapsed_ms = clamp_u32_ms(now_ms - s_test_start_ms);
   }
 
   if (mark_finished && s_status.mode == BLIND_TEST_MODE_ABX) {
@@ -193,18 +209,19 @@ static void wake_worker_task(void) {
  */
 static bool wait_switch_phase(uint32_t delay_ms, uint32_t expected_gen,
                               uint32_t expected_seq) {
-  TickType_t start = xTaskGetTickCount();
-  TickType_t wait_ticks = pdMS_TO_TICKS(delay_ms);
-  if (wait_ticks == 0) {
-    wait_ticks = 1;
-  }
+  int64_t start_ms = bt_now_ms();
+  int64_t target_ms = (delay_ms > 0U) ? (int64_t)delay_ms : 1LL;
 
   while (1) {
-    TickType_t elapsed = xTaskGetTickCount() - start;
-    if (elapsed >= wait_ticks) {
+    int64_t elapsed_ms = bt_now_ms() - start_ms;
+    if (elapsed_ms >= target_ms) {
       break;
     }
-    (void)ulTaskNotifyTake(pdTRUE, wait_ticks - elapsed);
+    TickType_t rem_ticks = pdMS_TO_TICKS((uint32_t)(target_ms - elapsed_ms));
+    if (rem_ticks == 0) {
+      rem_ticks = 1;
+    }
+    (void)ulTaskNotifyTake(pdTRUE, rem_ticks);
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     bool valid = (s_status.is_running && s_session_gen == expected_gen &&
@@ -232,7 +249,7 @@ static void execute_pending_switch(uint32_t gen, uint32_t seq,
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     if (s_status.is_running && s_session_gen == gen) {
       ESP_LOGW(TAG, "USB disconnected during blind test; stopping session.");
-      need_unmute = cancel_active_session_locked(xTaskGetTickCount(), true);
+      need_unmute = cancel_active_session_locked(bt_now_ms(), true);
     }
     xSemaphoreGive(s_mutex);
     if (need_unmute) {
@@ -246,7 +263,7 @@ static void execute_pending_switch(uint32_t gen, uint32_t seq,
     bool send_mute = false;
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     if (s_status.is_running && s_session_gen == gen && s_switch_seq == seq) {
-      flush_ab_exposure_locked(xTaskGetTickCount());
+      flush_ab_exposure_locked(bt_now_ms());
       s_exposure_tracking_active = false;
       s_muted_by_blind_test = true;
       send_mute = true;
@@ -269,7 +286,7 @@ static void execute_pending_switch(uint32_t gen, uint32_t seq,
   } else {
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     if (s_status.is_running && s_session_gen == gen && s_switch_seq == seq) {
-      flush_ab_exposure_locked(xTaskGetTickCount());
+      flush_ab_exposure_locked(bt_now_ms());
       s_exposure_tracking_active = false;
     } else {
       xSemaphoreGive(s_mutex);
@@ -305,14 +322,14 @@ static void execute_pending_switch(uint32_t gen, uint32_t seq,
 
   xSemaphoreTake(s_mutex, portMAX_DELAY);
   if (s_status.is_running && s_session_gen == gen && s_switch_seq == seq) {
-    TickType_t now = xTaskGetTickCount();
+    int64_t now_ms = bt_now_ms();
     do_unmute = s_muted_by_blind_test;
     s_muted_by_blind_test = false;
     s_status.is_switching = false;
     if (s_status.mode == BLIND_TEST_MODE_AB) {
-      s_exposure_start_ticks = now;
+      s_exposure_start_ms = now_ms;
       s_exposure_tracking_active = true;
-      s_next_ab_switch_ticks = compute_next_ab_switch_ticks(&s_ab_config, now);
+      s_next_ab_switch_ms = compute_next_ab_switch_ms(&s_ab_config, now_ms);
     }
     notify_done = true;
   }
@@ -342,12 +359,23 @@ static void blind_test_worker_task(void *arg) {
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     is_running = s_status.is_running;
     if (is_running) {
-      TickType_t now = xTaskGetTickCount();
-      s_status.elapsed_ms = (uint32_t)pdTICKS_TO_MS(now - s_test_start_ticks);
+      int64_t now_ms = bt_now_ms();
+      s_status.elapsed_ms = clamp_u32_ms(now_ms - s_test_start_ms);
 
       if (!usb_driver_is_connected()) {
         ESP_LOGW(TAG, "Amplifier USB disconnected; ending active blind test.");
-        bool need_unmute = cancel_active_session_locked(now, true);
+        bool need_unmute = cancel_active_session_locked(now_ms, true);
+        xSemaphoreGive(s_mutex);
+        if (need_unmute) {
+          enqueue_unmute_command();
+        }
+        notify_blind_test_changed();
+        continue;
+      }
+
+      if ((now_ms - s_test_start_ms) >= BLIND_TEST_MAX_SESSION_MS) {
+        ESP_LOGW(TAG, "Blind test auto-stopped after 4-hour safety timeout.");
+        bool need_unmute = cancel_active_session_locked(now_ms, true);
         xSemaphoreGive(s_mutex);
         if (need_unmute) {
           enqueue_unmute_command();
@@ -357,7 +385,7 @@ static void blind_test_worker_task(void *arg) {
       }
 
       if (!s_switch_pending && s_status.mode == BLIND_TEST_MODE_AB &&
-          (int32_t)(now - s_next_ab_switch_ticks) >= 0) {
+          now_ms >= s_next_ab_switch_ms) {
         uint8_t next_preset =
             pick_random_preset(s_ab_config.preset_a, s_ab_config.preset_b);
         ESP_LOGD(TAG, "A/B interval elapsed; queuing masked transition.");
@@ -374,16 +402,15 @@ static void blind_test_worker_task(void *arg) {
       } else {
         is_ab_mode = (s_status.mode == BLIND_TEST_MODE_AB);
         if (is_ab_mode) {
-          int32_t remaining = (int32_t)(s_next_ab_switch_ticks - now);
-          TickType_t max_poll = pdMS_TO_TICKS(AB_WORKER_POLL_INTERVAL_MS);
-          if (max_poll == 0) {
-            max_poll = 1;
-          }
-          if (remaining <= 0) {
+          int64_t remaining_ms = s_next_ab_switch_ms - now_ms;
+          uint32_t wait_ms = (remaining_ms <= 0)
+                                 ? 1U
+                                 : ((remaining_ms < (int64_t)AB_WORKER_POLL_INTERVAL_MS)
+                                        ? (uint32_t)remaining_ms
+                                        : AB_WORKER_POLL_INTERVAL_MS);
+          sleep_ticks = pdMS_TO_TICKS(wait_ms);
+          if (sleep_ticks == 0) {
             sleep_ticks = 1;
-          } else {
-            sleep_ticks =
-                ((TickType_t)remaining < max_poll) ? (TickType_t)remaining : max_poll;
           }
         } else {
           sleep_ticks = pdMS_TO_TICKS(AB_WORKER_POLL_INTERVAL_MS);
@@ -451,8 +478,7 @@ void blind_test_get_status(blind_test_status_t *out_status) {
   if (s_mutex != NULL && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
     *out_status = s_status;
     if (s_status.is_running) {
-      out_status->elapsed_ms =
-          (uint32_t)pdTICKS_TO_MS(xTaskGetTickCount() - s_test_start_ticks);
+      out_status->elapsed_ms = clamp_u32_ms(bt_now_ms() - s_test_start_ms);
     }
     xSemaphoreGive(s_mutex);
   } else {
@@ -476,10 +502,10 @@ esp_err_t blind_test_start_ab(const blind_ab_config_t *cfg) {
   }
 
   bool need_unmute = false;
-  TickType_t now = xTaskGetTickCount();
+  int64_t now_ms = bt_now_ms();
 
   xSemaphoreTake(s_mutex, portMAX_DELAY);
-  need_unmute = cancel_active_session_locked(now, false);
+  need_unmute = cancel_active_session_locked(now_ms, false);
 
   s_ab_config = *cfg;
   memset(&s_status, 0, sizeof(s_status));
@@ -490,11 +516,11 @@ esp_err_t blind_test_start_ab(const blind_ab_config_t *cfg) {
   s_status.preset_b = cfg->preset_b;
   s_status.p_value = 1.0;
 
-  s_test_start_ticks = now;
-  s_exposure_start_ticks = now;
+  s_test_start_ms = now_ms;
+  s_exposure_start_ms = now_ms;
   s_exposure_tracking_active = false;
   s_current_playing_preset = PRESET_NONE;
-  s_next_ab_switch_ticks = compute_next_ab_switch_ticks(&s_ab_config, now);
+  s_next_ab_switch_ms = compute_next_ab_switch_ms(&s_ab_config, now_ms);
 
   uint8_t initial_preset = pick_random_preset(cfg->preset_a, cfg->preset_b);
   schedule_switch_locked(initial_preset, cfg->mute_on_switch);
@@ -555,10 +581,10 @@ esp_err_t blind_test_start_abx(const blind_abx_config_t *cfg) {
   }
 
   bool need_unmute = false;
-  TickType_t now = xTaskGetTickCount();
+  int64_t now_ms = bt_now_ms();
 
   xSemaphoreTake(s_mutex, portMAX_DELAY);
-  need_unmute = cancel_active_session_locked(now, false);
+  need_unmute = cancel_active_session_locked(now_ms, false);
 
   s_abx_config = *cfg;
   memset(&s_status, 0, sizeof(s_status));
@@ -574,7 +600,7 @@ esp_err_t blind_test_start_abx(const blind_abx_config_t *cfg) {
   s_status.correct_guesses = 0U;
   s_status.p_value = 1.0;
 
-  s_test_start_ticks = now;
+  s_test_start_ms = now_ms;
   s_current_playing_preset = PRESET_NONE;
   s_secret_abx_preset_x = pick_random_preset(cfg->preset_a, cfg->preset_b);
 
@@ -651,7 +677,7 @@ esp_err_t blind_test_abx_submit_guess(bool guess_is_a) {
   if (s_status.completed_trials >= s_status.total_trials) {
     finished_now = true;
     s_status.current_trial = s_status.completed_trials;
-    need_unmute = cancel_active_session_locked(xTaskGetTickCount(), true);
+    need_unmute = cancel_active_session_locked(bt_now_ms(), true);
   } else {
     s_status.current_trial = (uint16_t)(s_status.completed_trials + 1U);
     s_secret_abx_preset_x =
@@ -683,7 +709,7 @@ esp_err_t blind_test_stop(void) {
   bool need_unmute = false;
   xSemaphoreTake(s_mutex, portMAX_DELAY);
   if (s_status.mode != BLIND_TEST_MODE_NONE) {
-    need_unmute = cancel_active_session_locked(xTaskGetTickCount(), true);
+    need_unmute = cancel_active_session_locked(bt_now_ms(), true);
   }
   xSemaphoreGive(s_mutex);
 
@@ -703,7 +729,7 @@ esp_err_t blind_test_reset(void) {
 
   bool need_unmute = false;
   xSemaphoreTake(s_mutex, portMAX_DELAY);
-  need_unmute = cancel_active_session_locked(xTaskGetTickCount(), false);
+  need_unmute = cancel_active_session_locked(bt_now_ms(), false);
   blind_test_mode_t preserved_mode = s_status.mode;
   memset(&s_status, 0, sizeof(s_status));
   s_status.mode = preserved_mode;
@@ -729,7 +755,7 @@ esp_err_t blind_test_disable_mode(void) {
 
   bool need_unmute = false;
   xSemaphoreTake(s_mutex, portMAX_DELAY);
-  need_unmute = cancel_active_session_locked(xTaskGetTickCount(), false);
+  need_unmute = cancel_active_session_locked(bt_now_ms(), false);
   memset(&s_status, 0, sizeof(s_status));
   s_status.mode = BLIND_TEST_MODE_NONE;
   s_status.p_value = 1.0;

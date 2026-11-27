@@ -13,8 +13,8 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 ## Features
 
 - **Mobile Captive-Portal Wi-Fi Onboarding (NVS-Backed):**
-  - No hardcoded Wi-Fi credentials or recompilation required: on first boot (or if the saved Wi-Fi network is unreachable for 20 s), the controller opens a **`UsbAmpControl-XXXX`** Setup AP (`http://192.168.4.1/setup`) with automatic iOS/Android captive-portal pop-up, live network scan, NVS credential storage, and automatic handoff to **`http://amp.local`**.
-  - Switch networks anytime from `/setup` or hold the board's **`BOOT` (`GPIO 0`)** button for **5 seconds** to erase saved Wi-Fi credentials.
+  - No hardcoded Wi-Fi credentials or recompilation required: on first boot (when unprovisioned), the controller opens a **`UsbAmpControl-XXXX`** Setup AP (`http://192.168.4.1/setup`) with automatic iOS/Android captive-portal pop-up, live network scan, NVS credential storage, and automatic handoff to **`http://amp.local`**.
+  - Once provisioned, routine router reboots and power outages stay in low-power STA mode with silent `1–30 s` backoff (never exposing an unencrypted SoftAP); switch networks anytime from `/setup` or hold the board's **`BOOT` (`GPIO 0`)** button for **5 seconds** to erase saved Wi-Fi credentials and reopen the Setup AP.
 - **Real-Time WebSocket Control (`http://amp.local`):**
   - Responsive single-page web UI embedded directly into flash (`EMBED_TXTFILES` / `EMBED_FILES`) with automatic mDNS discovery (`amp.local`, `_http._tcp` port 80) and `Origin`/`Host` WebSocket handshake protection.
   - Multi-client real-time state synchronization across phones, tablets, and desktop browsers.

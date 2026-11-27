@@ -41,9 +41,9 @@
 
 /* Timing constants */
 #define WIFI_RECONNECT_INITIAL_MS 1000U
-#define WIFI_RECONNECT_MAX_MS 15000U
+#define WIFI_RECONNECT_MAX_MS 30000U
 #define WIFI_AP_IDLE_STA_RETRY_MS 30000U
-#define WIFI_BOOT_AP_FALLBACK_MS 20000U
+#define WIFI_AP_SAVED_CREDS_EXPIRE_MS 600000U /* 10 min idle recovery */
 #define WIFI_PROVISION_TIMEOUT_MS 15000U
 #define WIFI_AP_GRACE_SHUTDOWN_MS 8000U
 #define WIFI_RESET_DEFER_MS 250U
@@ -63,6 +63,7 @@
 #define WIFI_EVT_DO_RESET (1UL << 5)
 #define WIFI_EVT_BOOT_BTN (1UL << 6)
 #define WIFI_EVT_SYNC_POWER (1UL << 7)
+#define WIFI_EVT_EXPIRE_SAVED_AP (1UL << 8)
 
 static const char *TAG = "WIFI_MGR";
 
@@ -84,11 +85,12 @@ static volatile bool s_dns_running = false;
 
 static esp_pm_lock_handle_t s_wifi_pm_lock = NULL;
 static bool s_wifi_pm_lock_held = false;
+static bool s_mdns_running = false;
 static wifi_wake_activity_cb_t s_activity_cb = NULL;
 static void *s_activity_ctx = NULL;
 
 static esp_timer_handle_t s_reconnect_timer = NULL;
-static esp_timer_handle_t s_fallback_timer = NULL;
+static esp_timer_handle_t s_ap_idle_timer = NULL;
 static esp_timer_handle_t s_ap_shutdown_timer = NULL;
 static esp_timer_handle_t s_provision_timer = NULL;
 static esp_timer_handle_t s_reset_defer_timer = NULL;
@@ -490,9 +492,9 @@ static void reconnect_timer_cb(void *arg) {
   notify_worker(WIFI_EVT_RECONNECT_STA);
 }
 
-static void fallback_timer_cb(void *arg) {
+static void ap_idle_timer_cb(void *arg) {
   (void)arg;
-  notify_worker(WIFI_EVT_ENABLE_AP);
+  notify_worker(WIFI_EVT_EXPIRE_SAVED_AP);
 }
 
 static void ap_shutdown_timer_cb(void *arg) {
@@ -513,9 +515,11 @@ static void reset_defer_timer_cb(void *arg) {
 static void enable_setup_ap(void) {
   bool already_active = false;
   bool should_arm_idle_retry = false;
+  bool has_saved_creds = false;
 
   xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
   already_active = s_ap_active;
+  has_saved_creds = s_has_saved_creds;
   if (!s_ap_active) {
     s_ap_active = true;
     s_ap_sta_count = 0;
@@ -527,6 +531,12 @@ static void enable_setup_ap(void) {
         (s_has_saved_creds && !s_sta_connected && !s_active_provision_attempt);
   }
   xSemaphoreGive(s_wifi_mutex);
+
+  if (has_saved_creds && s_ap_idle_timer != NULL) {
+    (void)esp_timer_stop(s_ap_idle_timer);
+    (void)esp_timer_start_once(
+        s_ap_idle_timer, (uint64_t)WIFI_AP_SAVED_CREDS_EXPIRE_MS * 1000ULL);
+  }
 
   if (already_active) {
     start_captive_dns();
@@ -573,6 +583,9 @@ static void disable_setup_ap_if_connected(void) {
     return;
   }
 
+  if (s_ap_idle_timer != NULL) {
+    (void)esp_timer_stop(s_ap_idle_timer);
+  }
   stop_captive_dns();
   esp_err_t err = esp_wifi_set_mode(WIFI_MODE_STA);
   if (err != ESP_OK) {
@@ -652,11 +665,9 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
 
     bool schedule_retry = false;
     bool open_ap_now = false;
-    bool arm_fallback = false;
     uint32_t delay_ms = 0U;
 
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-    bool was_connected = s_sta_connected;
     s_sta_connected = false;
     s_sta_ip[0] = '\0';
 
@@ -688,13 +699,15 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
       }
     } else if (s_has_saved_creds) {
       if (!s_ap_active) {
+        /* 24/7 Resilience: Never open an unencrypted SoftAP on routine router
+         * reboots or post-blackout boots when saved credentials exist. Retry
+         * silently in STA mode with 1..30 s backoff (Light Sleep between tries). */
         s_state = WIFI_ONBOARD_STATE_CONNECTING;
         delay_ms = s_retry_delay_ms;
         s_retry_delay_ms = (s_retry_delay_ms * 2U > WIFI_RECONNECT_MAX_MS)
                                ? WIFI_RECONNECT_MAX_MS
                                : (s_retry_delay_ms * 2U);
         schedule_retry = true;
-        arm_fallback = was_connected;
       } else {
         if (s_state != WIFI_ONBOARD_STATE_FAILED) {
           s_state = WIFI_ONBOARD_STATE_AP_ACTIVE;
@@ -710,11 +723,6 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
 
     if (s_ap_shutdown_timer != NULL) {
       (void)esp_timer_stop(s_ap_shutdown_timer);
-    }
-    if (arm_fallback && s_fallback_timer != NULL) {
-      (void)esp_timer_stop(s_fallback_timer);
-      (void)esp_timer_start_once(s_fallback_timer,
-                                 (uint64_t)WIFI_BOOT_AP_FALLBACK_MS * 1000ULL);
     }
     if (open_ap_now) {
       notify_worker(WIFI_EVT_ENABLE_AP);
@@ -737,8 +745,8 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
     if (s_reconnect_timer != NULL) {
       (void)esp_timer_stop(s_reconnect_timer);
     }
-    if (s_fallback_timer != NULL) {
-      (void)esp_timer_stop(s_fallback_timer);
+    if (s_ap_idle_timer != NULL) {
+      (void)esp_timer_stop(s_ap_idle_timer);
     }
     if (s_provision_timer != NULL) {
       (void)esp_timer_stop(s_provision_timer);
@@ -811,12 +819,15 @@ static void disarm_boot_btn_wakeup(void) {
   (void)gpio_wakeup_disable(WIFI_RESET_BUTTON_GPIO);
 }
 
+static esp_err_t start_mdns_service(void);
+static void stop_mdns_service(void);
+
 static void execute_credential_reset_hw(void) {
   if (s_reconnect_timer != NULL) {
     (void)esp_timer_stop(s_reconnect_timer);
   }
-  if (s_fallback_timer != NULL) {
-    (void)esp_timer_stop(s_fallback_timer);
+  if (s_ap_idle_timer != NULL) {
+    (void)esp_timer_stop(s_ap_idle_timer);
   }
   if (s_ap_shutdown_timer != NULL) {
     (void)esp_timer_stop(s_ap_shutdown_timer);
@@ -834,6 +845,7 @@ static void execute_credential_reset_hw(void) {
 
   if (was_eco_suspended) {
     (void)esp_wifi_start();
+    (void)start_mdns_service();
   }
 
   (void)esp_wifi_disconnect();
@@ -872,8 +884,8 @@ static void handle_eco_power_transition(void) {
       if (s_reconnect_timer != NULL) {
         (void)esp_timer_stop(s_reconnect_timer);
       }
-      if (s_fallback_timer != NULL) {
-        (void)esp_timer_stop(s_fallback_timer);
+      if (s_ap_idle_timer != NULL) {
+        (void)esp_timer_stop(s_ap_idle_timer);
       }
       if (s_ap_shutdown_timer != NULL) {
         (void)esp_timer_stop(s_ap_shutdown_timer);
@@ -886,13 +898,16 @@ static void handle_eco_power_transition(void) {
       s_state = WIFI_ONBOARD_STATE_IDLE;
       xSemaphoreGive(s_wifi_mutex);
 
+      /* Stop mDNS periodic timer before stopping Wi-Fi so Eco Sleep achieves
+       * true 0 Hz background timer wakeups. */
+      stop_mdns_service();
       (void)esp_wifi_disconnect();
       esp_err_t stop_err = esp_wifi_stop();
       if (stop_err != ESP_OK) {
         ESP_LOGW(TAG, "esp_wifi_stop() for Eco Sleep returned %s",
                  esp_err_to_name(stop_err));
       } else {
-        ESP_LOGI(TAG, "Wi-Fi suspended for Eco Trigger Sleep.");
+        ESP_LOGI(TAG, "Wi-Fi & mDNS suspended for Eco Trigger Sleep.");
       }
       xSemaphoreGive(s_scan_mutex);
     }
@@ -921,13 +936,10 @@ static void handle_eco_power_transition(void) {
         } else {
           ESP_LOGI(TAG, "Resumed Wi-Fi STA from Eco Trigger Sleep.");
         }
-        if (s_fallback_timer != NULL) {
-          (void)esp_timer_stop(s_fallback_timer);
-          (void)esp_timer_start_once(
-              s_fallback_timer, (uint64_t)WIFI_BOOT_AP_FALLBACK_MS * 1000ULL);
-        }
+        (void)start_mdns_service();
       } else {
         (void)esp_wifi_start();
+        (void)start_mdns_service();
         enable_setup_ap();
       }
       xSemaphoreGive(s_scan_mutex);
@@ -1030,8 +1042,8 @@ static void wifi_worker_task(void *arg) {
       if (s_reconnect_timer != NULL) {
         (void)esp_timer_stop(s_reconnect_timer);
       }
-      if (s_fallback_timer != NULL) {
-        (void)esp_timer_stop(s_fallback_timer);
+      if (s_ap_idle_timer != NULL) {
+        (void)esp_timer_stop(s_ap_idle_timer);
       }
       if (s_ap_shutdown_timer != NULL) {
         (void)esp_timer_stop(s_ap_shutdown_timer);
@@ -1052,6 +1064,7 @@ static void wifi_worker_task(void *arg) {
         xSemaphoreGive(s_wifi_mutex);
         if (was_eco) {
           (void)esp_wifi_start();
+          (void)start_mdns_service();
         }
         (void)esp_wifi_disconnect();
         esp_err_t cfg_err = apply_sta_config(ssid_copy, pass_copy);
@@ -1113,8 +1126,32 @@ static void wifi_worker_task(void *arg) {
       xSemaphoreGive(s_wifi_mutex);
 
       if (should_enable) {
-        ESP_LOGW(TAG, "STA did not obtain IP within 20 s; starting Setup AP.");
+        ESP_LOGW(TAG, "Provisioning failed; opening Setup SoftAP.");
         enable_setup_ap();
+      }
+    }
+
+    if ((bits & WIFI_EVT_EXPIRE_SAVED_AP) != 0U) {
+      bool close_idle_ap = false;
+      xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+      if (s_ap_active && s_has_saved_creds && !s_active_provision_attempt) {
+        s_ap_active = false;
+        s_ap_sta_count = 0;
+        if (!s_sta_connected) {
+          s_state = WIFI_ONBOARD_STATE_CONNECTING;
+          s_retry_delay_ms = WIFI_RECONNECT_INITIAL_MS;
+        }
+        close_idle_ap = true;
+      }
+      xSemaphoreGive(s_wifi_mutex);
+
+      if (close_idle_ap) {
+        ESP_LOGI(TAG, "Setup SoftAP idle for 10 min with saved credentials; "
+                      "returning to STA mode.");
+        stop_captive_dns();
+        (void)esp_wifi_set_mode(WIFI_MODE_STA);
+        sync_wifi_pm_and_ps();
+        notify_worker(WIFI_EVT_RECONNECT_STA);
       }
     }
 
@@ -1154,6 +1191,9 @@ static void wifi_worker_task(void *arg) {
  * ========================================================================== */
 
 static esp_err_t start_mdns_service(void) {
+  if (s_mdns_running) {
+    return ESP_OK;
+  }
   esp_err_t err = mdns_init();
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "mDNS init failed: %s", esp_err_to_name(err));
@@ -1163,12 +1203,14 @@ static esp_err_t start_mdns_service(void) {
   err = mdns_hostname_set(WIFI_MDNS_HOSTNAME);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "mDNS hostname set failed: %s", esp_err_to_name(err));
+    mdns_free();
     return err;
   }
 
   err = mdns_instance_name_set(WIFI_MDNS_INSTANCE_NAME);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "mDNS instance set failed: %s", esp_err_to_name(err));
+    mdns_free();
     return err;
   }
 
@@ -1178,9 +1220,18 @@ static esp_err_t start_mdns_service(void) {
              esp_err_to_name(err));
   }
 
+  s_mdns_running = true;
   ESP_LOGI(TAG, "mDNS responder configured: http://%s.local",
            WIFI_MDNS_HOSTNAME);
   return ESP_OK;
+}
+
+static void stop_mdns_service(void) {
+  if (!s_mdns_running) {
+    return;
+  }
+  mdns_free();
+  s_mdns_running = false;
 }
 
 static void configure_ap_netif_ip(void) {
@@ -1233,10 +1284,10 @@ esp_err_t wifi_manager_init_and_start(void) {
       .dispatch_method = ESP_TIMER_TASK,
       .name = "wifi_reconn",
   };
-  const esp_timer_create_args_t fallback_args = {
-      .callback = &fallback_timer_cb,
+  const esp_timer_create_args_t ap_idle_args = {
+      .callback = &ap_idle_timer_cb,
       .dispatch_method = ESP_TIMER_TASK,
-      .name = "wifi_ap_fb",
+      .name = "wifi_ap_idl",
   };
   const esp_timer_create_args_t shutdown_args = {
       .callback = &ap_shutdown_timer_cb,
@@ -1254,7 +1305,7 @@ esp_err_t wifi_manager_init_and_start(void) {
       .name = "wifi_rst",
   };
   ESP_ERROR_CHECK(esp_timer_create(&reconn_args, &s_reconnect_timer));
-  ESP_ERROR_CHECK(esp_timer_create(&fallback_args, &s_fallback_timer));
+  ESP_ERROR_CHECK(esp_timer_create(&ap_idle_args, &s_ap_idle_timer));
   ESP_ERROR_CHECK(esp_timer_create(&shutdown_args, &s_ap_shutdown_timer));
   ESP_ERROR_CHECK(esp_timer_create(&prov_args, &s_provision_timer));
   ESP_ERROR_CHECK(esp_timer_create(&reset_args, &s_reset_defer_timer));
@@ -1296,8 +1347,6 @@ esp_err_t wifi_manager_init_and_start(void) {
     ESP_ERROR_CHECK(apply_sta_config(s_configured_ssid, s_configured_pass));
     ESP_ERROR_CHECK(esp_wifi_start());
     sync_wifi_pm_and_ps();
-    ESP_ERROR_CHECK(esp_timer_start_once(
-        s_fallback_timer, (uint64_t)WIFI_BOOT_AP_FALLBACK_MS * 1000ULL));
   } else {
     ESP_LOGI(TAG, "No saved Wi-Fi credentials in NVS; starting Setup SoftAP.");
     s_ap_active = true;
@@ -1324,6 +1373,22 @@ esp_err_t wifi_manager_init_and_start(void) {
 void wifi_manager_register_activity_cb(wifi_wake_activity_cb_t cb, void *ctx) {
   s_activity_cb = cb;
   s_activity_ctx = ctx;
+}
+
+void wifi_manager_notify_portal_activity(void) {
+  if (s_wifi_mutex == NULL || s_ap_idle_timer == NULL) {
+    return;
+  }
+  bool refresh = false;
+  if (xSemaphoreTake(s_wifi_mutex, portMAX_DELAY) == pdTRUE) {
+    refresh = s_ap_active && s_has_saved_creds && !s_active_provision_attempt;
+    xSemaphoreGive(s_wifi_mutex);
+  }
+  if (refresh) {
+    (void)esp_timer_stop(s_ap_idle_timer);
+    (void)esp_timer_start_once(
+        s_ap_idle_timer, (uint64_t)WIFI_AP_SAVED_CREDS_EXPIRE_MS * 1000ULL);
+  }
 }
 
 void wifi_manager_set_low_power_standby(bool standby) {
@@ -1575,8 +1640,16 @@ esp_err_t wifi_manager_scan_networks(wifi_scan_item_t *out_items,
     return err;
   }
 
-  /* Deduplicate by SSID keeping strongest RSSI, then sort descending */
-  wifi_scan_item_t unique[WIFI_MAX_SCAN_RESULTS * 2U];
+  /* Deduplicate by SSID keeping strongest RSSI, then sort descending.
+   * Heap-allocate unique[] to preserve ~1.44 KB of httpd caller stack. */
+  const size_t max_unique = WIFI_MAX_SCAN_RESULTS * 2U;
+  wifi_scan_item_t *unique =
+      (wifi_scan_item_t *)calloc(max_unique, sizeof(wifi_scan_item_t));
+  if (unique == NULL) {
+    free(records);
+    xSemaphoreGive(s_scan_mutex);
+    return ESP_ERR_NO_MEM;
+  }
   size_t unique_len = 0U;
 
   for (uint16_t i = 0U; i < raw_count; i++) {
@@ -1605,7 +1678,7 @@ esp_err_t wifi_manager_scan_networks(wifi_scan_item_t *out_items,
       }
     }
 
-    if (!found && unique_len < (sizeof(unique) / sizeof(unique[0]))) {
+    if (!found && unique_len < max_unique) {
       strlcpy(unique[unique_len].ssid, ssid_buf,
               sizeof(unique[unique_len].ssid));
       unique[unique_len].rssi = rssi;
@@ -1624,6 +1697,7 @@ esp_err_t wifi_manager_scan_networks(wifi_scan_item_t *out_items,
 
   size_t copy_count = (unique_len < max_items) ? unique_len : max_items;
   memcpy(out_items, unique, copy_count * sizeof(wifi_scan_item_t));
+  free(unique);
   *out_count = copy_count;
   return ESP_OK;
 }

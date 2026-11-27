@@ -815,6 +815,11 @@ power_mode_t power_control_get_mode(void) {
 }
 
 esp_err_t power_control_set_eco_sleep(bool enable) {
+  if (power_control_get_eco_sleep() == enable) {
+    power_control_notify_activity();
+    return ESP_OK;
+  }
+
   esp_err_t err = save_eco_sleep_to_nvs(enable);
   if (err != ESP_OK) {
     ESP_LOGW(TAG, "Failed to persist eco_sleep in NVS: %s",

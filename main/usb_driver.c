@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
@@ -43,11 +44,13 @@
  * while coalescing rapid volume bursts inside s_command_queue. */
 #define MIN_SETTINGS_WRITE_INTERVAL_MS 150U
 #define INIT_REQ_RETRY_INTERVAL_MS 250U
+#define USB_REOPEN_BACKOFF_MS 2000U
 #define MAX_INFO_REQ_RETRIES 3U
 #define MAX_STATE_REQ_RETRIES 20U
 #define MAX_FILTER_REQ_RETRIES 5U
 #define MAX_EP_RECOVERY_RETRIES 5U
 #define MAX_CMD_SUBMIT_RETRIES 3U
+#define MAX_DEV_REOPEN_RETRIES 5U
 
 #define ACTION_OPEN_DEV (1U << 0)
 #define ACTION_TRANSFER (1U << 1)
@@ -61,6 +64,8 @@ typedef struct {
   uint32_t actions;
   uint8_t pending_dev_addr;
   uint8_t open_dev_addr;
+  uint8_t reopen_addr;
+  uint8_t reopen_retries;
   usb_host_client_handle_t client_hdl;
   usb_device_handle_t dev_hdl;
   usb_transfer_t *out_transfer;
@@ -72,10 +77,11 @@ typedef struct {
   bool ep_in_halted;
   bool device_gone_seen;
   bool awaiting_state_ack;
-  TickType_t state_ack_start_tick;
+  int64_t state_ack_start_ms;
   bool has_sent_settings_out;
-  TickType_t last_settings_out_tick;
-  TickType_t last_init_req_tick;
+  int64_t last_settings_out_ms;
+  int64_t last_init_req_ms;
+  int64_t reopen_due_ms;
   bool init_req_sent_once;
   uint8_t info_req_retries;
   uint8_t state_req_retries;
@@ -116,6 +122,8 @@ static QueueHandle_t s_command_queue = NULL;
 static TaskHandle_t s_host_task_hdl = NULL;
 static TaskHandle_t s_driver_task_hdl = NULL;
 
+static int64_t usb_now_ms(void) { return esp_timer_get_time() / 1000LL; }
+
 static TickType_t ms_to_ticks_min1(uint32_t ms) {
   if (ms == 0U) {
     return 0;
@@ -124,18 +132,16 @@ static TickType_t ms_to_ticks_min1(uint32_t ms) {
   return (ticks > 0) ? ticks : 1;
 }
 
-static TickType_t settings_settle_remaining_ticks(
-    const class_driver_t *driver_obj, TickType_t now) {
+static uint32_t settings_settle_remaining_ms(const class_driver_t *driver_obj,
+                                             int64_t now_ms) {
   if (driver_obj == NULL || !driver_obj->has_sent_settings_out) {
-    return 0;
+    return 0U;
   }
-  const TickType_t min_interval_ticks =
-      ms_to_ticks_min1(MIN_SETTINGS_WRITE_INTERVAL_MS);
-  TickType_t elapsed = now - driver_obj->last_settings_out_tick;
-  if (elapsed >= min_interval_ticks) {
-    return 0;
+  int64_t elapsed = now_ms - driver_obj->last_settings_out_ms;
+  if (elapsed < 0 || elapsed >= (int64_t)MIN_SETTINGS_WRITE_INTERVAL_MS) {
+    return 0U;
   }
-  return min_interval_ticks - elapsed;
+  return (uint32_t)((int64_t)MIN_SETTINGS_WRITE_INTERVAL_MS - elapsed);
 }
 
 static void notify_state_updated(void) {
@@ -539,9 +545,11 @@ static void in_transfer_callback(usb_transfer_t *transfer) {
               driver_obj->init_req_sent_once = false;
             }
             driver_obj->awaiting_state_ack = false;
-            TickType_t now_tick = xTaskGetTickCount();
+            driver_obj->reopen_retries = 0U;
+            driver_obj->reopen_addr = 0U;
+            int64_t now_ms = usb_now_ms();
             bool in_settle_window =
-                (settings_settle_remaining_ticks(driver_obj, now_tick) > 0U);
+                (settings_settle_remaining_ms(driver_obj, now_ms) > 0U);
             sync_shadow = !driver_obj->out_inflight && !in_settle_window &&
                           (uxQueueMessagesWaiting(s_command_queue) == 0U);
           }
@@ -812,12 +820,12 @@ static void action_execute_command(class_driver_t *driver_obj) {
 
     prepare_command_packet(driver_obj->out_transfer->data_buffer, command);
     if (submit_out_packet(driver_obj) == ESP_OK) {
-      TickType_t sent_tick = xTaskGetTickCount();
+      int64_t sent_ms = usb_now_ms();
       commit_shadow_settings(driver_obj->out_transfer->data_buffer);
       driver_obj->has_sent_settings_out = true;
-      driver_obj->last_settings_out_tick = sent_tick;
+      driver_obj->last_settings_out_ms = sent_ms;
       driver_obj->awaiting_state_ack = true;
-      driver_obj->state_ack_start_tick = sent_tick;
+      driver_obj->state_ack_start_ms = sent_ms;
       driver_obj->cmd_submit_retries = 0U;
       ESP_LOGD(TAG_DRIVER, "Dispatched coalesced volume (%d centi-dB).",
                (int)command.value);
@@ -830,12 +838,12 @@ static void action_execute_command(class_driver_t *driver_obj) {
   if (err == ESP_OK) {
     control_action_t popped;
     (void)xQueueReceive(s_command_queue, &popped, 0);
-    TickType_t sent_tick = xTaskGetTickCount();
+    int64_t sent_ms = usb_now_ms();
     commit_shadow_settings(driver_obj->out_transfer->data_buffer);
     driver_obj->has_sent_settings_out = true;
-    driver_obj->last_settings_out_tick = sent_tick;
+    driver_obj->last_settings_out_ms = sent_ms;
     driver_obj->awaiting_state_ack = true;
-    driver_obj->state_ack_start_tick = sent_tick;
+    driver_obj->state_ack_start_ms = sent_ms;
     driver_obj->cmd_submit_retries = 0U;
     ESP_LOGD(TAG_DRIVER, "Dispatched command %d (value=%d).",
              (int)command.action, (int)command.value);
@@ -891,9 +899,13 @@ static void client_event_cb(const usb_host_client_event_msg_t *event_msg,
   switch (event_msg->event) {
     case USB_HOST_CLIENT_EVENT_NEW_DEV:
       driver_obj->pending_dev_addr = event_msg->new_dev.address;
+      driver_obj->reopen_addr = 0U;
+      driver_obj->reopen_retries = 0U;
       driver_obj->actions |= ACTION_OPEN_DEV;
       break;
     case USB_HOST_CLIENT_EVENT_DEV_GONE:
+      driver_obj->reopen_addr = 0U;
+      driver_obj->reopen_retries = 0U;
       if (driver_obj->dev_hdl == NULL ||
           event_msg->dev_gone.dev_hdl == driver_obj->dev_hdl) {
         driver_obj->device_gone_seen = true;
@@ -1006,7 +1018,8 @@ static bool action_open_dev(class_driver_t *driver_obj) {
   driver_obj->device_gone_seen = false;
   driver_obj->awaiting_state_ack = false;
   driver_obj->has_sent_settings_out = false;
-  driver_obj->last_settings_out_tick = 0;
+  driver_obj->last_settings_out_ms = 0;
+  driver_obj->last_init_req_ms = 0;
   driver_obj->init_req_sent_once = false;
   driver_obj->info_req_retries = 0U;
   driver_obj->state_req_retries = 0U;
@@ -1068,7 +1081,8 @@ static void action_close_dev(class_driver_t *driver_obj) {
   driver_obj->device_gone_seen = false;
   driver_obj->awaiting_state_ack = false;
   driver_obj->has_sent_settings_out = false;
-  driver_obj->last_settings_out_tick = 0;
+  driver_obj->last_settings_out_ms = 0;
+  driver_obj->last_init_req_ms = 0;
   driver_obj->init_req_sent_once = false;
 
   clear_caches();
@@ -1113,9 +1127,7 @@ static void recover_halted_endpoint(class_driver_t *driver_obj,
 
 static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
   const TickType_t idle_ticks = ms_to_ticks_min1(CLIENT_IDLE_WAIT_MS);
-  const TickType_t init_retry_ticks = ms_to_ticks_min1(INIT_REQ_RETRY_INTERVAL_MS);
-  const TickType_t ack_timeout_ticks = ms_to_ticks_min1(STATE_ACK_TIMEOUT_MS);
-  TickType_t now = xTaskGetTickCount();
+  int64_t now_ms = usb_now_ms();
 
   if ((driver_obj->actions & (ACTION_CLOSE_DEV | ACTION_OPEN_DEV)) != 0U) {
     return 0;
@@ -1128,6 +1140,10 @@ static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
     return 0;
   }
   if (driver_obj->dev_hdl == NULL && driver_obj->actions == 0U) {
+    if (driver_obj->reopen_addr != 0U) {
+      int64_t rem_ms = driver_obj->reopen_due_ms - now_ms;
+      return (rem_ms <= 0) ? 0 : ms_to_ticks_min1((uint32_t)rem_ms);
+    }
     /* Sleep indefinitely until client_event_cb posts NEW_DEV so Core 1 never
      * wakes at 10 Hz while the amplifier is unpowered in standby. */
     return portMAX_DELAY;
@@ -1151,11 +1167,12 @@ static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
       if (!driver_obj->init_req_sent_once) {
         return 0;
       }
-      TickType_t elapsed = now - driver_obj->last_init_req_tick;
-      if (elapsed >= init_retry_ticks) {
+      int64_t elapsed_ms = now_ms - driver_obj->last_init_req_ms;
+      if (elapsed_ms >= (int64_t)INIT_REQ_RETRY_INTERVAL_MS) {
         return 0;
       }
-      TickType_t rem = init_retry_ticks - elapsed;
+      TickType_t rem =
+          ms_to_ticks_min1((uint32_t)((int64_t)INIT_REQ_RETRY_INTERVAL_MS - elapsed_ms));
       if (rem < wait_ticks) {
         wait_ticks = rem;
       }
@@ -1163,18 +1180,22 @@ static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
 
     if ((driver_obj->actions & ACTION_TRANSFER) != 0U && s_has_valid_state &&
         uxQueueMessagesWaiting(s_command_queue) > 0U) {
-      TickType_t settle_rem = settings_settle_remaining_ticks(driver_obj, now);
-      TickType_t ack_rem = 0;
+      uint32_t settle_rem_ms = settings_settle_remaining_ms(driver_obj, now_ms);
+      uint32_t ack_rem_ms = 0U;
       if (driver_obj->awaiting_state_ack) {
-        TickType_t ack_elapsed = now - driver_obj->state_ack_start_tick;
-        if (ack_elapsed < ack_timeout_ticks) {
-          ack_rem = ack_timeout_ticks - ack_elapsed;
+        int64_t ack_elapsed_ms = now_ms - driver_obj->state_ack_start_ms;
+        if (ack_elapsed_ms >= 0 &&
+            ack_elapsed_ms < (int64_t)STATE_ACK_TIMEOUT_MS) {
+          ack_rem_ms =
+              (uint32_t)((int64_t)STATE_ACK_TIMEOUT_MS - ack_elapsed_ms);
         }
       }
-      TickType_t cmd_wait = (settle_rem > ack_rem) ? settle_rem : ack_rem;
-      if (cmd_wait == 0U) {
+      uint32_t cmd_wait_ms =
+          (settle_rem_ms > ack_rem_ms) ? settle_rem_ms : ack_rem_ms;
+      if (cmd_wait_ms == 0U) {
         return 0;
       }
+      TickType_t cmd_wait = ms_to_ticks_min1(cmd_wait_ms);
       if (cmd_wait < wait_ticks) {
         wait_ticks = cmd_wait;
       }
@@ -1248,10 +1269,6 @@ static void usb_driver_task(void *arg) {
   driver_obj.in_transfer->context = &driver_obj;
   driver_obj.in_transfer->num_bytes = HYPEX_PACKET_SIZE;
 
-  const TickType_t init_retry_ticks =
-      ms_to_ticks_min1(INIT_REQ_RETRY_INTERVAL_MS);
-  const TickType_t ack_timeout_ticks = ms_to_ticks_min1(STATE_ACK_TIMEOUT_MS);
-
   while (1) {
     TickType_t wait_ticks = compute_client_wait_ticks(&driver_obj);
     (void)usb_host_client_handle_events(driver_obj.client_hdl, wait_ticks);
@@ -1260,9 +1277,50 @@ static void usb_driver_task(void *arg) {
      *    overwrite an active handle or leak HCD channels. */
     if ((driver_obj.actions & ACTION_CLOSE_DEV) != 0U) {
       uint32_t keep_open = driver_obj.actions & ACTION_OPEN_DEV;
+      bool schedule_reopen =
+          !driver_obj.device_gone_seen && driver_obj.open_dev_addr != 0U &&
+          keep_open == 0U && driver_obj.reopen_retries < MAX_DEV_REOPEN_RETRIES;
+      uint8_t prev_addr = driver_obj.open_dev_addr;
       action_close_dev(&driver_obj);
       driver_obj.actions = keep_open;
+      if (schedule_reopen) {
+        driver_obj.reopen_addr = prev_addr;
+        driver_obj.reopen_due_ms =
+            usb_now_ms() + (int64_t)USB_REOPEN_BACKOFF_MS;
+        driver_obj.reopen_retries++;
+        ESP_LOGW(TAG_DRIVER,
+                 "Scheduled USB reopen for addr %u in %u ms (attempt %u/%u).",
+                 (unsigned)prev_addr, (unsigned)USB_REOPEN_BACKOFF_MS,
+                 (unsigned)driver_obj.reopen_retries,
+                 (unsigned)MAX_DEV_REOPEN_RETRIES);
+      }
       continue;
+    }
+
+    /* Re-probe an attached USB device if an EMI error closed dev_hdl while
+     * VBUS remained energized (no physical detach/NEW_DEV event). */
+    if (driver_obj.dev_hdl == NULL && driver_obj.reopen_addr != 0U &&
+        usb_now_ms() >= driver_obj.reopen_due_ms) {
+      uint8_t addr_list[4] = {0};
+      int num_devs = 0;
+      uint8_t target_addr = 0U;
+      if (usb_host_device_addr_list_fill(4, addr_list, &num_devs) == ESP_OK &&
+          num_devs > 0) {
+        target_addr = addr_list[0];
+        for (int i = 0; i < num_devs; i++) {
+          if (addr_list[i] == driver_obj.reopen_addr) {
+            target_addr = addr_list[i];
+            break;
+          }
+        }
+      }
+      driver_obj.reopen_addr = 0U;
+      if (target_addr != 0U) {
+        driver_obj.pending_dev_addr = target_addr;
+        driver_obj.actions |= ACTION_OPEN_DEV;
+      } else {
+        driver_obj.reopen_retries = 0U;
+      }
     }
 
     if ((driver_obj.actions & ACTION_OPEN_DEV) != 0U) {
@@ -1302,9 +1360,10 @@ static void usb_driver_task(void *arg) {
 
     /* 4. Expire 0x05 state-ack pacing window if the DSP suppressed a duplicate
      *    report on an idempotent command. */
-    TickType_t now = xTaskGetTickCount();
+    int64_t now_ms = usb_now_ms();
     if (driver_obj.awaiting_state_ack &&
-        (now - driver_obj.state_ack_start_tick) >= ack_timeout_ticks) {
+        (now_ms - driver_obj.state_ack_start_ms) >=
+            (int64_t)STATE_ACK_TIMEOUT_MS) {
       driver_obj.awaiting_state_ack = false;
     }
 
@@ -1312,9 +1371,10 @@ static void usb_driver_task(void *arg) {
     if (!driver_obj.out_inflight && !driver_obj.device_gone_seen &&
         driver_obj.dev_hdl != NULL) {
       bool init_due = !driver_obj.init_req_sent_once ||
-                      ((now - driver_obj.last_init_req_tick) >= init_retry_ticks);
+                      ((now_ms - driver_obj.last_init_req_ms) >=
+                       (int64_t)INIT_REQ_RETRY_INTERVAL_MS);
       bool settings_write_due =
-          (settings_settle_remaining_ticks(&driver_obj, now) == 0U);
+          (settings_settle_remaining_ms(&driver_obj, now_ms) == 0U);
       UBaseType_t queued_cmds = uxQueueMessagesWaiting(s_command_queue);
 
       if ((driver_obj.actions & ACTION_GET_DEVICE_INFO) != 0U && init_due) {
@@ -1326,7 +1386,7 @@ static void usb_driver_task(void *arg) {
         } else if (action_request_device_info(&driver_obj) == ESP_OK) {
           driver_obj.info_req_retries++;
           driver_obj.init_req_sent_once = true;
-          driver_obj.last_init_req_tick = now;
+          driver_obj.last_init_req_ms = now_ms;
         }
       } else if ((driver_obj.actions & ACTION_GET_STATE) != 0U && init_due) {
         if (driver_obj.state_req_retries >= MAX_STATE_REQ_RETRIES) {
@@ -1337,7 +1397,7 @@ static void usb_driver_task(void *arg) {
         } else if (action_request_initial_state(&driver_obj) == ESP_OK) {
           driver_obj.state_req_retries++;
           driver_obj.init_req_sent_once = true;
-          driver_obj.last_init_req_tick = now;
+          driver_obj.last_init_req_ms = now_ms;
         }
       } else if ((driver_obj.actions & ACTION_TRANSFER) != 0U &&
                  s_has_valid_state && !driver_obj.awaiting_state_ack &&
@@ -1353,7 +1413,7 @@ static void usb_driver_task(void *arg) {
         } else if (action_request_filter_name(&driver_obj) == ESP_OK) {
           driver_obj.filter_req_retries++;
           driver_obj.init_req_sent_once = true;
-          driver_obj.last_init_req_tick = now;
+          driver_obj.last_init_req_ms = now_ms;
         }
       }
     }

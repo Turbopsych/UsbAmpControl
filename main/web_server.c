@@ -1094,6 +1094,7 @@ static esp_err_t send_captive_redirect(httpd_req_t *req) {
 }
 
 static esp_err_t setup_get_handler(httpd_req_t *req) {
+  wifi_manager_notify_portal_activity();
   if (wifi_manager_is_ap_active()) {
     char host_hdr[96] = {0};
     if (httpd_req_get_hdr_value_str(req, "Host", host_hdr, sizeof(host_hdr)) ==
@@ -1130,6 +1131,7 @@ static esp_err_t wifi_status_get_handler(httpd_req_t *req) {
   if (validate_http_api_request(req, false) != ESP_OK) {
     return ESP_OK;
   }
+  wifi_manager_notify_portal_activity();
 
   wifi_manager_status_t st = {0};
   wifi_manager_get_status(&st);
@@ -1169,11 +1171,14 @@ static esp_err_t wifi_scan_get_handler(httpd_req_t *req) {
   if (validate_http_api_request(req, false) != ESP_OK) {
     return ESP_OK;
   }
+  wifi_manager_notify_portal_activity();
 
   wifi_scan_item_t raw_items[WIFI_MAX_SCAN_RESULTS];
   memset(raw_items, 0, sizeof(raw_items));
   size_t raw_count = 0;
 
+  /* wifi_manager_scan_networks() already strips blank/own-AP SSIDs,
+   * deduplicates keeping strongest RSSI/authmode, and sorts descending. */
   esp_err_t scan_err =
       wifi_manager_scan_networks(raw_items, WIFI_MAX_SCAN_RESULTS, &raw_count);
   if (scan_err != ESP_OK) {
@@ -1185,44 +1190,6 @@ static esp_err_t wifi_scan_get_handler(httpd_req_t *req) {
     raw_count = WIFI_MAX_SCAN_RESULTS;
   }
 
-  /* Deduplicate by SSID keeping strongest RSSI, then sort descending by RSSI */
-  wifi_scan_item_t dedup[WIFI_MAX_SCAN_RESULTS];
-  size_t dedup_count = 0;
-
-  for (size_t i = 0; i < raw_count; i++) {
-    raw_items[i].ssid[sizeof(raw_items[i].ssid) - 1] = '\0';
-    if (raw_items[i].ssid[0] == '\0') {
-      continue;
-    }
-
-    bool merged = false;
-    for (size_t j = 0; j < dedup_count; j++) {
-      if (strcmp(dedup[j].ssid, raw_items[i].ssid) == 0) {
-        if (raw_items[i].rssi > dedup[j].rssi) {
-          dedup[j].rssi = raw_items[i].rssi;
-        }
-        if (raw_items[i].authmode > dedup[j].authmode) {
-          dedup[j].authmode = raw_items[i].authmode;
-        }
-        merged = true;
-        break;
-      }
-    }
-    if (!merged && dedup_count < WIFI_MAX_SCAN_RESULTS) {
-      dedup[dedup_count++] = raw_items[i];
-    }
-  }
-
-  for (size_t i = 1; i < dedup_count; i++) {
-    wifi_scan_item_t key = dedup[i];
-    size_t j = i;
-    while (j > 0 && dedup[j - 1].rssi < key.rssi) {
-      dedup[j] = dedup[j - 1];
-      j--;
-    }
-    dedup[j] = key;
-  }
-
   cJSON *root = cJSON_CreateObject();
   cJSON *arr = cJSON_CreateArray();
   if (root == NULL || arr == NULL) {
@@ -1232,17 +1199,21 @@ static esp_err_t wifi_scan_get_handler(httpd_req_t *req) {
                                "Out of memory");
   }
 
-  for (size_t i = 0; i < dedup_count; i++) {
+  for (size_t i = 0; i < raw_count; i++) {
+    raw_items[i].ssid[sizeof(raw_items[i].ssid) - 1] = '\0';
+    if (raw_items[i].ssid[0] == '\0') {
+      continue;
+    }
     cJSON *item = cJSON_CreateObject();
     if (item == NULL) {
       continue;
     }
-    char safe_ssid[sizeof(dedup[i].ssid)];
-    sanitize_utf8_string(dedup[i].ssid, safe_ssid, sizeof(safe_ssid));
+    char safe_ssid[sizeof(raw_items[i].ssid)];
+    sanitize_utf8_string(raw_items[i].ssid, safe_ssid, sizeof(safe_ssid));
     cJSON_AddStringToObject(item, "ssid", safe_ssid);
-    cJSON_AddNumberToObject(item, "rssi", dedup[i].rssi);
-    cJSON_AddNumberToObject(item, "authmode", dedup[i].authmode);
-    cJSON_AddBoolToObject(item, "secure", dedup[i].authmode > 0U);
+    cJSON_AddNumberToObject(item, "rssi", raw_items[i].rssi);
+    cJSON_AddNumberToObject(item, "authmode", raw_items[i].authmode);
+    cJSON_AddBoolToObject(item, "secure", raw_items[i].authmode > 0U);
     cJSON_AddItemToArray(arr, item);
   }
 
@@ -1255,6 +1226,7 @@ static esp_err_t wifi_connect_post_handler(httpd_req_t *req) {
   if (validate_http_api_request(req, true) != ESP_OK) {
     return ESP_OK;
   }
+  wifi_manager_notify_portal_activity();
 
   if (req->content_len == 0 || req->content_len > WIFI_API_MAX_BODY_LEN) {
     return send_json_error(req, "400 Bad Request",
