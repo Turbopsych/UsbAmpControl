@@ -6,12 +6,19 @@
 
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
+#include "soc/gpio_num.h"
+
+/* Hardware GPIO assignments (Option 1 PCB header mapping) */
+#define POWER_TRIGGER_PIN_PRESET_1 GPIO_NUM_1  /**< J3 Pin 4: Preset 1 12V trigger (active-low) */
+#define POWER_TRIGGER_PIN_PRESET_2 GPIO_NUM_2  /**< J3 Pin 5: Preset 2 12V trigger (active-low) */
+#define POWER_TRIGGER_PIN_PRESET_3 GPIO_NUM_42 /**< J3 Pin 6: Preset 3 12V trigger (active-low) */
+#define POWER_RELAY_PIN GPIO_NUM_14            /**< J1 Pin 20: Mains power relay (active-high) */
 
 /**
  * @brief Operating mode for amplifier mains relay control.
  */
 typedef enum {
-  POWER_MODE_AUTO = 0,      /**< Follow active-low 12V triggers (GPIO 4/5/6) */
+  POWER_MODE_AUTO = 0,      /**< Follow active-low 12V triggers (GPIO 1/2/42) */
   POWER_MODE_FORCE_ON = 1,  /**< Force amplifier ON from Web UI (respects cooldown) */
   POWER_MODE_FORCE_OFF = 2, /**< Force amplifier OFF immediately from Web UI */
 } power_mode_t;

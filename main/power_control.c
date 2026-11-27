@@ -19,12 +19,6 @@
 #include "freertos/task.h"
 #include "usb_driver.h"
 
-/* Hardware GPIO assignments */
-#define POWER_TRIGGER_PIN_PRESET_1 GPIO_NUM_4
-#define POWER_TRIGGER_PIN_PRESET_2 GPIO_NUM_5
-#define POWER_TRIGGER_PIN_PRESET_3 GPIO_NUM_6
-#define POWER_RELAY_PIN GPIO_NUM_14
-
 /* Timing constants */
 #define POWER_OFF_COOLDOWN_MS 10000U
 #define POWER_OFF_DELAY_MS 10000U
@@ -303,7 +297,7 @@ static void trigger_monitor_task(void *arg) {
         }
       }
     } else {
-      /* POWER_MODE_AUTO: follow active-low 12V triggers (GPIO 4/5/6) */
+      /* POWER_MODE_AUTO: follow active-low 12V triggers (GPIO 1/2/42) */
       if (debounced_trigger == 0) {
         last_acted_trigger = 0;
         pending_preset = 0;

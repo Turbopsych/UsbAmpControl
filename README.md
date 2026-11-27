@@ -26,7 +26,7 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 - **Unified Mains Power & 12V Trigger State Machine:**
   - **Three Operating Modes:** `Auto (12V Trigger)`, `Force On`, and `Force Off` selectable directly from the Web UI with live relay, USB readiness, 10 s shutdown countdown, and 10 s cooldown telemetry.
   - **Hardware Protection:** Glitch-free early boot initialization on `GPIO 14`, **10 s trigger-loss shutdown delay**, and **10 s SMPS NTC inrush cooldown** persisted in `RTC_NOINIT_ATTR` across warm/watchdog resets.
-  - **Noise-Immune Trigger Inputs:** Active-low optocoupler inputs (`GPIO 4/5/6`) combine internal pull-ups, ESP32-S3 hardware pin glitch filters, and multi-sample software debouncing.
+  - **Noise-Immune Trigger Inputs:** Active-low optocoupler inputs (`GPIO 1/2/42`) combine internal pull-ups, ESP32-S3 hardware pin glitch filters, and multi-sample software debouncing.
 - **ESP32-Managed Blind Listening Tests (A/B & ABX):**
   - **Blind A/B Preference Test:** Timed randomized switching between two presets with server-side like tallying and per-preset listening exposure tracking.
   - **Blind ABX Identification Test:** Server-managed trials (`A`, `B`, and hidden `X`) with exact binomial cumulative *p*-value calculation.
@@ -47,9 +47,9 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 | ESP32-S3 Pin | Direction / Mode | Function | Notes |
 | :--- | :--- | :--- | :--- |
 | `GPIO 0` | Input (`PULLUP_ENABLE`) | **Wi-Fi Reset (`BOOT`)** | Hold low for **5 seconds** to erase saved NVS Wi-Fi credentials and open the Setup SoftAP. |
-| `GPIO 4` | Input (`PULLUP_ENABLE`) | **Preset 1** 12V Trigger | Active-low (`0` = asserted). External 4.7 kΩ–10 kΩ pull-up to 3.3V recommended for long cable runs. |
-| `GPIO 5` | Input (`PULLUP_ENABLE`) | **Preset 2** 12V Trigger | Active-low (`0` = asserted). |
-| `GPIO 6` | Input (`PULLUP_ENABLE`) | **Preset 3** 12V Trigger | Active-low (`0` = asserted). |
+| `GPIO 1` | Input (`PULLUP_ENABLE`) | **Preset 1** 12V Trigger | Active-low (`0` = asserted, `J3` Pin 4). External 4.7 kΩ–10 kΩ pull-up to 3.3V recommended for long cable runs. |
+| `GPIO 2` | Input (`PULLUP_ENABLE`) | **Preset 2** 12V Trigger | Active-low (`0` = asserted, `J3` Pin 5). |
+| `GPIO 42` | Input (`PULLUP_ENABLE`) | **Preset 3** 12V Trigger | Active-low (`0` = asserted, `J3` Pin 6). |
 | `GPIO 14` | Output (`PULLDOWN_ENABLE`) | **Mains Power Relay** | Active-high (`1` = Relay ON, `0` = Relay OFF). Driven low immediately on boot. |
 | `GPIO 19` | USB-OTG `D-` | **Hypex USB Data -** | Claims internal USB PHY in Host mode. |
 | `GPIO 20` | USB-OTG `D+` | **Hypex USB Data +** | Use the board's `UART0` USB-bridge port for flashing & serial logs. |
@@ -92,7 +92,7 @@ idf.py -p COMx flash monitor
 | Module | Core Affinity | Responsibility |
 | :--- | :--- | :--- |
 | `main/main.c` | Core 0 | Early GPIO safety init, deterministic subsystem init/start barrier, and FreeRTOS task-notification state broadcast coalescer. |
-| `main/power_control.c` | Core 0 | `GPIO 4/5/6` glitch-filtered & debounced trigger polling, `GPIO 14` relay control, `AUTO`/`FORCE_ON`/`FORCE_OFF` state machine, `RTC_NOINIT_ATTR` warm-reset cooldown protection, and Task Watchdog supervision. |
+| `main/power_control.c` | Core 0 | `GPIO 1/2/42` glitch-filtered & debounced trigger polling, `GPIO 14` relay control, `AUTO`/`FORCE_ON`/`FORCE_OFF` state machine, `RTC_NOINIT_ATTR` warm-reset cooldown protection, and Task Watchdog supervision. |
 | `main/usb_driver.c` | Core 1 | `usb_host_lib_task` + `usb_driver_task`, hot-plug enumeration & endpoint recovery, in-flight guarded 64-byte interrupt transfers, and Hypex HID state codec. |
 | `main/wifi_manager.c` | Core 0 | NVS `"wifi_cfg"` credential persistence, SoftAP `UsbAmpControl-XXXX` + UDP `:53` Captive DNS onboarding, `GPIO 0` 5 s reset hold, `WIFI_PS_NONE` STA mode, and mDNS (`amp.local` + `_http._tcp`). |
 | `main/blind_test.c` | Core 0 | Server-side Blind A/B & ABX test engine, preset identity masking, pop-free muted switching, and binomial *p*-value calculation. |

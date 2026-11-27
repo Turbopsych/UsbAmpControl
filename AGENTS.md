@@ -6,7 +6,7 @@
 ## Hardware & Architecture
 - **Target Hardware:** ESP32-S3 (`CONFIG_IDF_TARGET="esp32s3"`) with USB-OTG Host (`GPIO 19` D- / `GPIO 20` D+) connected to a **Hypex Fusion** series DSP amplifier (e.g., FA253 3-way, FA251 1-way subwoofer).
 - **Power & GPIO Control (`main/power_control.c` / `main/power_control.h`, `main/wifi_manager.c`):**
-  - Active-low 12V optocoupler trigger inputs (`GPIO_PULLUP_ENABLE` + hardware pin glitch filters + software debounce): `GPIO 4` (Preset 1), `GPIO 5` (Preset 2), `GPIO 6` (Preset 3).
+  - Active-low 12V optocoupler trigger inputs (`GPIO_PULLUP_ENABLE` + hardware pin glitch filters + software debounce): `GPIO 1` (Preset 1), `GPIO 2` (Preset 2), `GPIO 42` (Preset 3).
   - Amplifier mains power relay output: `GPIO 14` (active-high, early safe-low boot init, unified `AUTO` / `FORCE_ON` / `FORCE_OFF` state machine, 10 s power-off delay, and 10 s SMPS NTC power-off cooldown persisted in `RTC_NOINIT_ATTR` across warm resets).
   - Physical Wi-Fi credential reset input: `GPIO 0` (`BOOT` button, active-low, hold 5 s to clear NVS `"wifi_cfg"` credentials and activate Setup SoftAP).
 - **USB HID Protocol (`main/usb_driver.c` / `main/usb_driver.h`):**
