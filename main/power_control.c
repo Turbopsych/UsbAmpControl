@@ -533,8 +533,8 @@ static void trigger_monitor_task(void *arg) {
     }
 
     /* Non-blocking USB readiness check & deferred preset application */
-    bool usb_ready =
-        usb_driver_is_connected() && usb_driver_has_valid_state();
+    bool usb_connected = usb_driver_is_connected();
+    bool usb_ready = usb_connected && usb_driver_has_valid_state();
     if (relay_on) {
       if (usb_ready) {
         if (usb_wait_active) {
@@ -598,6 +598,15 @@ static void trigger_monitor_task(void *arg) {
         wifi_manager_exit_eco_sleep();
       }
       last_standby_entry_ms = now;
+    } else if (usb_connected) {
+      /* Externally powered amplifier connected over USB while relay is OFF:
+       * keep Wi-Fi in low-latency mode and defer Eco Trigger Sleep. */
+      wifi_manager_set_low_power_standby(false);
+      if (eco_sleep_active) {
+        eco_sleep_active = false;
+        wifi_manager_exit_eco_sleep();
+      }
+      last_standby_entry_ms = now;
     } else if (eco_sleep_active) {
       int64_t act_ms = get_last_activity_ms();
       if (!eco_cfg || mode != POWER_MODE_AUTO || act_ms > eco_entered_at_ms) {
@@ -646,7 +655,8 @@ static void trigger_monitor_task(void *arg) {
       int64_t idle_elapsed_ms = now - idle_since_ms;
 
       /* Enter radio-off Eco Trigger Sleep once 60 s idle grace elapses */
-      if (eco_cfg && !eco_sleep_active && mode == POWER_MODE_AUTO &&
+      if (eco_cfg && !eco_sleep_active && !usb_connected &&
+          mode == POWER_MODE_AUTO &&
           idle_elapsed_ms >= (int64_t)ECO_SLEEP_IDLE_GRACE_MS) {
         if (wifi_manager_can_eco_sleep()) {
           eco_sleep_active = true;
@@ -670,7 +680,7 @@ static void trigger_monitor_task(void *arg) {
         }
       }
 
-      wifi_manager_set_low_power_standby(true);
+      wifi_manager_set_low_power_standby(!usb_connected);
 
       int expected_levels[3] = {
           gpio_get_level(k_trigger_pins[0]),
@@ -688,7 +698,8 @@ static void trigger_monitor_task(void *arg) {
 
       if (arm_trigger_standby_wakeups(expected_levels)) {
         TickType_t sleep_ticks = portMAX_DELAY;
-        if (eco_cfg && !eco_sleep_active && mode == POWER_MODE_AUTO) {
+        if (eco_cfg && !eco_sleep_active && !usb_connected &&
+            mode == POWER_MODE_AUTO) {
           int64_t rem_ms =
               (int64_t)ECO_SLEEP_IDLE_GRACE_MS - (now_ms() - idle_since_ms);
           if (rem_ms <= 0) {
@@ -870,6 +881,15 @@ void power_control_notify_activity(void) {
     if (s_trigger_task_hdl != NULL) {
       xTaskNotifyGive(s_trigger_task_hdl);
     }
+  }
+}
+
+void power_control_notify_usb_change(void) {
+  if (usb_driver_is_connected()) {
+    power_control_notify_activity();
+  }
+  if (s_trigger_task_hdl != NULL) {
+    xTaskNotifyGive(s_trigger_task_hdl);
   }
 }
 

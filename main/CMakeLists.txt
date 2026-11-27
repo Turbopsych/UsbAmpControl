@@ -24,8 +24,10 @@ idf_component_register(
     esp_system
     esp_timer
     esp_wifi
+    hal
     json
     lwip
     nvs_flash
+    soc
     usb
 )

@@ -104,4 +104,10 @@ bool power_control_get_eco_sleep(void);
  */
 void power_control_notify_activity(void);
 
+/**
+ * @brief Notify the power supervisor that USB amplifier connectivity changed
+ *        (e.g. externally powered bench amplifier attached or detached).
+ */
+void power_control_notify_usb_change(void);
+
 #endif  // POWER_CONTROL_H

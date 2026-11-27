@@ -31,6 +31,7 @@ static TaskHandle_t s_main_task_hdl = NULL;
 
 static void on_amp_state_changed(void *ctx) {
   (void)ctx;
+  power_control_notify_usb_change();
   if (s_main_task_hdl != NULL) {
     xTaskNotify(s_main_task_hdl, EVENT_BIT_AMP_STATE, eSetBits);
   }
@@ -90,20 +91,21 @@ void app_main(void) {
   /* Elevate dispatcher priority above idle/mDNS so state broadcasts stay responsive */
   vTaskPrioritySet(NULL, TRIGGER_TASK_PRIORITY);
 
-  ESP_ERROR_CHECK(wifi_manager_init_and_start());
-  ESP_ERROR_CHECK(web_server_start());
-  ESP_ERROR_CHECK(usb_driver_start(USB_LIB_TASK_PRIORITY,
-                                   USB_CLASS_TASK_PRIORITY, USB_CORE_ID));
-  ESP_ERROR_CHECK(power_control_start(TRIGGER_TASK_PRIORITY, CONTROL_CORE_ID));
-
-  /* Enable DFS (240 MHz <-> 40 MHz) & Tickless Automatic Light Sleep; active
-   * PM locks hold 240 MHz whenever the amp or SoftAP is running. */
+  /* Enable DFS (240 MHz <-> 40 MHz) & Tickless Automatic Light Sleep before
+   * starting USB Host so PLL/APB config is settled prior to PHY init; active
+   * PM locks hold 240 MHz whenever the amp, USB bus, or SoftAP is running. */
   const esp_pm_config_t pm_cfg = {
       .max_freq_mhz = 240,
       .min_freq_mhz = 40,
       .light_sleep_enable = true,
   };
   ESP_ERROR_CHECK(esp_pm_configure(&pm_cfg));
+
+  ESP_ERROR_CHECK(wifi_manager_init_and_start());
+  ESP_ERROR_CHECK(web_server_start());
+  ESP_ERROR_CHECK(usb_driver_start(USB_LIB_TASK_PRIORITY,
+                                   USB_CLASS_TASK_PRIORITY, USB_CORE_ID));
+  ESP_ERROR_CHECK(power_control_start(TRIGGER_TASK_PRIORITY, CONTROL_CORE_ID));
 
   ESP_LOGI(TAG, "All subsystems started (Tickless Light Sleep enabled).");
 
