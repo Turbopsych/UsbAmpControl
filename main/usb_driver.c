@@ -1127,6 +1127,11 @@ static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
       !driver_obj->device_gone_seen) {
     return 0;
   }
+  if (driver_obj->dev_hdl == NULL && driver_obj->actions == 0U) {
+    /* Sleep indefinitely until client_event_cb posts NEW_DEV so Core 1 never
+     * wakes at 10 Hz while the amplifier is unpowered in standby. */
+    return portMAX_DELAY;
+  }
 
   TickType_t wait_ticks = idle_ticks;
 

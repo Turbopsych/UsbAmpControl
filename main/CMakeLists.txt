@@ -20,6 +20,7 @@ idf_component_register(
     esp_http_server
     esp_hw_support
     esp_netif
+    esp_pm
     esp_system
     esp_timer
     esp_wifi

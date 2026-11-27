@@ -38,4 +38,10 @@ void web_server_notify_state_changed(const system_state_snapshot_t *snapshot);
  */
 void web_server_broadcast_current_state(bool include_amp_state);
 
+/**
+ * @brief Flush pending WebSocket broadcast and close active client sockets
+ *        cleanly prior to suspending Wi-Fi for Eco Trigger Sleep.
+ */
+void web_server_prepare_for_eco_sleep(void);
+
 #endif  // WEB_SERVER_H

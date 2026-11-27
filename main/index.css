@@ -470,6 +470,17 @@ input[type="range"].boost-unlocked::-moz-range-thumb {
     cursor: pointer;
 }
 
+.checkbox-row input[type="checkbox"]:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.eco-sleep-row {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid #323232;
+}
+
 .inline-hint {
     margin: 0 0 10px;
     padding: 8px 10px;

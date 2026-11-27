@@ -2,10 +2,14 @@
 #include <stdint.h>
 
 #include "blind_test.h"
+#include "driver/gpio.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_pm.h"
+#include "esp_sleep.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs_flash.h"
 #include "power_control.h"
 #include "usb_driver.h"
 #include "web_server.h"
@@ -46,9 +50,33 @@ static void on_blind_test_changed(void *ctx) {
   }
 }
 
+static void on_wifi_wake_activity(void *ctx) {
+  (void)ctx;
+  power_control_notify_activity();
+}
+
 void app_main(void) {
   /* Hold GPIO 14 mains relay low immediately and inspect warm-reset state */
   power_control_early_gpio_init();
+
+  /* Initialize NVS early so both power_control and wifi_manager can load cfg */
+  esp_err_t nvs_err = nvs_flash_init();
+  if (nvs_err == ESP_ERR_NVS_NO_FREE_PAGES ||
+      nvs_err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+    ESP_LOGW(TAG, "Erasing and re-initializing NVS (%s)...",
+             esp_err_to_name(nvs_err));
+    ESP_ERROR_CHECK(nvs_flash_erase());
+    nvs_err = nvs_flash_init();
+  }
+  ESP_ERROR_CHECK(nvs_err);
+
+  /* Install shared GPIO ISR service & enable Light Sleep GPIO wakeup across
+   * both RTC IOs (GPIO 0, 1, 2) and digital IO (GPIO 42). */
+  esp_err_t isr_err = gpio_install_isr_service(0);
+  if (isr_err != ESP_OK && isr_err != ESP_ERR_INVALID_STATE) {
+    ESP_ERROR_CHECK(isr_err);
+  }
+  ESP_ERROR_CHECK(esp_sleep_enable_gpio_wakeup());
 
   ESP_LOGI(TAG, "Initializing UsbAmpControl subsystems...");
   s_main_task_hdl = xTaskGetCurrentTaskHandle();
@@ -57,6 +85,7 @@ void app_main(void) {
   ESP_ERROR_CHECK(power_control_init(on_power_state_changed, NULL));
   ESP_ERROR_CHECK(blind_test_init(on_blind_test_changed, NULL));
   ESP_ERROR_CHECK(web_server_init());
+  wifi_manager_register_activity_cb(on_wifi_wake_activity, NULL);
 
   /* Elevate dispatcher priority above idle/mDNS so state broadcasts stay responsive */
   vTaskPrioritySet(NULL, TRIGGER_TASK_PRIORITY);
@@ -67,7 +96,16 @@ void app_main(void) {
                                    USB_CLASS_TASK_PRIORITY, USB_CORE_ID));
   ESP_ERROR_CHECK(power_control_start(TRIGGER_TASK_PRIORITY, CONTROL_CORE_ID));
 
-  ESP_LOGI(TAG, "All subsystems started.");
+  /* Enable DFS (240 MHz <-> 40 MHz) & Tickless Automatic Light Sleep; active
+   * PM locks hold 240 MHz whenever the amp or SoftAP is running. */
+  const esp_pm_config_t pm_cfg = {
+      .max_freq_mhz = 240,
+      .min_freq_mhz = 40,
+      .light_sleep_enable = true,
+  };
+  ESP_ERROR_CHECK(esp_pm_configure(&pm_cfg));
+
+  ESP_LOGI(TAG, "All subsystems started (Tickless Light Sleep enabled).");
 
   bool was_masking = blind_test_should_mask_state();
 

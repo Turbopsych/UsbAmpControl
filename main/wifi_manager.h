@@ -37,7 +37,15 @@ typedef struct {
   char fail_reason[48];
 } wifi_manager_status_t;
 
+typedef void (*wifi_wake_activity_cb_t)(void *ctx);
+
 esp_err_t wifi_manager_init_and_start(void);
+void wifi_manager_register_activity_cb(wifi_wake_activity_cb_t cb, void *ctx);
+void wifi_manager_set_low_power_standby(bool standby);
+bool wifi_manager_can_eco_sleep(void);
+bool wifi_manager_is_eco_suspended(void);
+esp_err_t wifi_manager_enter_eco_sleep(void);
+void wifi_manager_exit_eco_sleep(void);
 bool wifi_manager_is_connected(void);
 bool wifi_manager_is_ap_active(void);
 esp_err_t wifi_manager_get_ip_str(char *buf, size_t buf_size);

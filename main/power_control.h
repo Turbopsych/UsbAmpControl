@@ -41,6 +41,8 @@ typedef struct {
   power_mode_t mode;
   power_state_t state;
   bool relay_on;
+  bool eco_sleep_enabled;          /**< Persisted NVS toggle: stop Wi-Fi after 60 s in AUTO off */
+  bool eco_sleep_active;           /**< True while Wi-Fi is suspended in Eco Trigger Sleep */
   uint8_t active_trigger_preset;   /**< 0 when no trigger is asserted, else 1..3 */
   uint32_t off_delay_remaining_ms; /**< Remaining ms before relay turns off */
   uint32_t cooldown_remaining_ms;  /**< Remaining ms before relay may turn on */
@@ -85,5 +87,21 @@ void power_control_get_status(power_status_t *out_status);
  * @brief Return true if the amplifier mains relay output is currently energized.
  */
 bool power_control_is_powered_on(void);
+
+/**
+ * @brief Enable or disable Eco Trigger Sleep (persisted in NVS "power_cfg").
+ */
+esp_err_t power_control_set_eco_sleep(bool enable);
+
+/**
+ * @brief Return whether Eco Trigger Sleep is enabled.
+ */
+bool power_control_get_eco_sleep(void);
+
+/**
+ * @brief Reset the 60 s Eco Sleep idle grace timer (e.g. on HTTP/WS or BOOT tap)
+ *        and resume Wi-Fi immediately if currently Eco-suspended.
+ */
+void power_control_notify_activity(void);
 
 #endif  // POWER_CONTROL_H

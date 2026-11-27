@@ -101,6 +101,8 @@
             mode: POWER_MODE.AUTO,
             state: POWER_STATE.OFF,
             relayOn: false,
+            ecoSleep: false,
+            ecoSleeping: false,
             activeTriggerPreset: 0,
             offDelayRemainingMs: 0,
             cooldownRemainingMs: 0,
@@ -238,12 +240,26 @@
                     WsClient.sendCommand('set_power_mode', mode);
                 });
             });
+
+            const ecoToggle = document.getElementById('ecoSleepToggle');
+            if (ecoToggle) {
+                ecoToggle.addEventListener('change', (event) => {
+                    const enabled = Boolean(event.currentTarget.checked);
+                    if (!WsClient.sendCommand('set_eco_sleep', enabled)) {
+                        event.currentTarget.checked = AppState.power.ecoSleep;
+                    }
+                });
+            }
         },
 
         render(power) {
             AppState.power.mode = Number(power.mode) || 0;
             AppState.power.state = Number(power.state) || 0;
             AppState.power.relayOn = Boolean(power.relay_on);
+            if (typeof power.eco_sleep === 'boolean') {
+                AppState.power.ecoSleep = power.eco_sleep;
+            }
+            AppState.power.ecoSleeping = Boolean(power.eco_sleeping);
             AppState.power.activeTriggerPreset = Number(power.active_trigger_preset) || 0;
             AppState.power.offDelayRemainingMs = Number(power.off_delay_remaining_ms) || 0;
             AppState.power.cooldownRemainingMs = Number(power.cooldown_remaining_ms) || 0;
@@ -253,6 +269,11 @@
                 const btnMode = parseInt(btn.getAttribute('data-power-mode'), 10);
                 setPressedState(btn, btnMode === AppState.power.mode);
             });
+
+            const ecoToggle = document.getElementById('ecoSleepToggle');
+            if (ecoToggle) {
+                ecoToggle.checked = AppState.power.ecoSleep;
+            }
 
             const triggerEl = document.getElementById('triggerStatusBadge');
             triggerEl.textContent =
@@ -292,8 +313,18 @@
             badgeEl.className = 'status-badge';
 
             if (!AppState.wsConnected) {
-                badgeEl.classList.add('status-offline');
-                badgeEl.textContent = 'Offline — Reconnecting…';
+                if (
+                    AppState.power.ecoSleeping ||
+                    (AppState.power.ecoSleep &&
+                        AppState.power.state === POWER_STATE.OFF &&
+                        AppState.power.mode === POWER_MODE.AUTO)
+                ) {
+                    badgeEl.classList.add('status-standby');
+                    badgeEl.textContent = 'Eco Sleep — Waiting for 12V Trigger…';
+                } else {
+                    badgeEl.classList.add('status-offline');
+                    badgeEl.textContent = 'Offline — Reconnecting…';
+                }
                 return;
             }
 
@@ -1230,6 +1261,8 @@
             mode: POWER_MODE.AUTO,
             state: POWER_STATE.ON,
             relay_on: true,
+            eco_sleep: false,
+            eco_sleeping: false,
             active_trigger_preset: 1,
             off_delay_remaining_ms: 0,
             cooldown_remaining_ms: 0,
@@ -1301,6 +1334,9 @@
                     this.power.relay_on = value !== POWER_MODE.FORCE_OFF;
                     this.power.state = this.power.relay_on ? POWER_STATE.ON : POWER_STATE.OFF;
                     this.amp.usb_connected = this.power.relay_on;
+                    break;
+                case 'set_eco_sleep':
+                    this.power.eco_sleep = Boolean(value);
                     break;
                 case 'set_preset':
                     this.amp.preset = value;

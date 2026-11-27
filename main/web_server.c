@@ -472,6 +472,8 @@ static cJSON *build_power_status_json(const power_status_t *power) {
   cJSON_AddNumberToObject(power_json, "mode", power->mode);
   cJSON_AddNumberToObject(power_json, "state", power->state);
   cJSON_AddBoolToObject(power_json, "relay_on", power->relay_on);
+  cJSON_AddBoolToObject(power_json, "eco_sleep", power->eco_sleep_enabled);
+  cJSON_AddBoolToObject(power_json, "eco_sleeping", power->eco_sleep_active);
   cJSON_AddNumberToObject(power_json, "active_trigger_preset",
                           power->active_trigger_preset);
   cJSON_AddNumberToObject(power_json, "off_delay_remaining_ms",
@@ -569,6 +571,23 @@ void web_server_broadcast_current_state(bool include_amp_state) {
   web_server_notify_state_changed(&snapshot);
 }
 
+void web_server_prepare_for_eco_sleep(void) {
+  if (s_server == NULL) {
+    return;
+  }
+  /* Allow queued eco_sleeping broadcast frame to flush over TCP, then close
+   * open client sockets so lwIP has zero active SO_KEEPALIVE timers asleep. */
+  vTaskDelay(pdMS_TO_TICKS(60));
+  int fds[HTTPD_EFFECTIVE_OPEN_SOCKETS];
+  size_t count = HTTPD_EFFECTIVE_OPEN_SOCKETS;
+  if (httpd_get_client_list(s_server, &count, fds) == ESP_OK) {
+    for (size_t i = 0; i < count; i++) {
+      (void)httpd_sess_trigger_close(s_server, fds[i]);
+    }
+  }
+  vTaskDelay(pdMS_TO_TICKS(20));
+}
+
 static void send_unicast_state_to_client(httpd_req_t *req) {
   system_state_snapshot_t snapshot = {0};
   snapshot.include_amp_state = true;
@@ -639,6 +658,7 @@ static bool json_parse_bool_flag(const cJSON *item, bool *out_val) {
 static void dispatch_ws_command(httpd_req_t *req, const char *action,
                                 const cJSON *value_json) {
   control_action_t cmd = {0};
+  power_control_notify_activity();
 
   if (strcmp(action, "get_state") == 0) {
     send_unicast_state_to_client(req);
@@ -652,6 +672,16 @@ static void dispatch_ws_command(httpd_req_t *req, const char *action,
       (void)power_control_set_mode((power_mode_t)mode);
     } else {
       ESP_LOGW(TAG, "Rejected invalid set_power_mode payload.");
+    }
+    return;
+  }
+
+  if (strcmp(action, "set_eco_sleep") == 0) {
+    bool eco = false;
+    if (json_parse_bool_flag(value_json, &eco)) {
+      (void)power_control_set_eco_sleep(eco);
+    } else {
+      ESP_LOGW(TAG, "Rejected invalid set_eco_sleep payload.");
     }
     return;
   }
@@ -909,6 +939,7 @@ static esp_err_t websocket_handler(httpd_req_t *req) {
 
     ESP_LOGI(TAG, "WebSocket client connected on socket #%d (%zu/%d active).",
              sockfd, active_ws, MAX_WS_CLIENTS);
+    power_control_notify_activity();
     return ESP_OK;
   }
 
@@ -1354,6 +1385,7 @@ static esp_err_t root_get_handler(httpd_req_t *req) {
     }
   }
 
+  power_control_notify_activity();
   httpd_resp_set_type(req, "text/html; charset=utf-8");
   set_common_security_headers(req, "no-cache");
   return httpd_resp_send(req, (const char *)index_html_start,

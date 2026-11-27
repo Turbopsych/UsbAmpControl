@@ -11,13 +11,19 @@
 #include "driver/gpio_filter.h"
 #include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_pm.h"
+#include "esp_sleep.h"
 #include "esp_system.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 #include "usb_driver.h"
+#include "web_server.h"
+#include "wifi_manager.h"
 
 /* Timing constants */
 #define POWER_OFF_COOLDOWN_MS 10000U
@@ -25,6 +31,11 @@
 #define USB_CONNECT_TIMEOUT_MS 10000U
 #define TRIGGER_POLL_INTERVAL_MS 25U
 #define TRIGGER_DEBOUNCE_SAMPLES 3U
+#define ECO_SLEEP_IDLE_GRACE_MS 60000U
+
+/* NVS storage for persisted power settings */
+#define POWER_NVS_NAMESPACE "power_cfg"
+#define POWER_NVS_KEY_ECO_SLEEP "eco_sleep"
 
 /* Persistent RTC state across warm/WDT/panic resets to protect Hypex SMPS NTC */
 #define POWER_RTC_MAGIC 0x55414350UL
@@ -40,17 +51,32 @@ static bool s_boot_force_cooldown = false;
 
 static const char *TAG = "POWER_CTRL";
 
+static const gpio_num_t k_trigger_pins[3] = {
+    POWER_TRIGGER_PIN_PRESET_1,
+    POWER_TRIGGER_PIN_PRESET_2,
+    POWER_TRIGGER_PIN_PRESET_3,
+};
+
 static SemaphoreHandle_t s_power_mutex = NULL;
 static StaticSemaphore_t s_power_mutex_buf;
 static TaskHandle_t s_trigger_task_hdl = NULL;
 static gpio_glitch_filter_handle_t s_glitch_filters[3] = {NULL, NULL, NULL};
+static bool s_glitch_filters_enabled = false;
+
+static esp_pm_lock_handle_t s_no_ls_lock = NULL;
+static esp_pm_lock_handle_t s_cpu_max_lock = NULL;
+static bool s_pm_locks_held = false;
 
 static power_state_change_cb_t s_on_change_cb = NULL;
 static void *s_on_change_ctx = NULL;
+static int64_t s_last_activity_ms = 0;
+
 static power_status_t s_status = {
     .mode = POWER_MODE_AUTO,
     .state = POWER_STATE_OFF,
     .relay_on = false,
+    .eco_sleep_enabled = false,
+    .eco_sleep_active = false,
     .active_trigger_preset = 0,
     .off_delay_remaining_ms = 0,
     .cooldown_remaining_ms = 0,
@@ -64,8 +90,59 @@ static void notify_power_changed(void) {
   }
 }
 
+static bool load_eco_sleep_from_nvs(void) {
+  nvs_handle_t hdl = 0;
+  if (nvs_open(POWER_NVS_NAMESPACE, NVS_READONLY, &hdl) != ESP_OK) {
+    return false;
+  }
+  uint8_t val = 0;
+  esp_err_t err = nvs_get_u8(hdl, POWER_NVS_KEY_ECO_SLEEP, &val);
+  nvs_close(hdl);
+  return (err == ESP_OK && val != 0U);
+}
+
+static esp_err_t save_eco_sleep_to_nvs(bool enable) {
+  nvs_handle_t hdl = 0;
+  esp_err_t err = nvs_open(POWER_NVS_NAMESPACE, NVS_READWRITE, &hdl);
+  if (err != ESP_OK) {
+    return err;
+  }
+  err = nvs_set_u8(hdl, POWER_NVS_KEY_ECO_SLEEP, enable ? 1U : 0U);
+  if (err == ESP_OK) {
+    err = nvs_commit(hdl);
+  }
+  nvs_close(hdl);
+  return err;
+}
+
+static void set_active_pm_locks(bool active) {
+  if (active && !s_pm_locks_held) {
+    if (s_no_ls_lock != NULL) {
+      (void)esp_pm_lock_acquire(s_no_ls_lock);
+    }
+    if (s_cpu_max_lock != NULL) {
+      (void)esp_pm_lock_acquire(s_cpu_max_lock);
+    }
+    s_pm_locks_held = true;
+  } else if (!active && s_pm_locks_held) {
+    if (s_cpu_max_lock != NULL) {
+      (void)esp_pm_lock_release(s_cpu_max_lock);
+    }
+    if (s_no_ls_lock != NULL) {
+      (void)esp_pm_lock_release(s_no_ls_lock);
+    }
+    s_pm_locks_held = false;
+  }
+}
+
 static void set_relay_level(bool on) {
+  /* Unlatch pad hold before toggling; re-latch low when OFF so Light Sleep
+   * transitions can never float or glitch GPIO 14. */
+  (void)gpio_hold_dis(POWER_RELAY_PIN);
   gpio_set_level(POWER_RELAY_PIN, on ? 1 : 0);
+  if (!on) {
+    (void)gpio_hold_en(POWER_RELAY_PIN);
+  }
 }
 
 static uint8_t sample_raw_trigger_preset(bool *out_multi_active) {
@@ -90,6 +167,65 @@ static uint8_t sample_raw_trigger_preset(bool *out_multi_active) {
   return 0;
 }
 
+static void trigger_gpio_isr_handler(void *arg) {
+  gpio_num_t pin = (gpio_num_t)(uintptr_t)arg;
+  gpio_intr_disable(pin);
+  BaseType_t hp_woken = pdFALSE;
+  if (s_trigger_task_hdl != NULL) {
+    vTaskNotifyGiveFromISR(s_trigger_task_hdl, &hp_woken);
+  }
+  if (hp_woken == pdTRUE) {
+    portYIELD_FROM_ISR();
+  }
+}
+
+static void set_glitch_filters_enabled(bool enable) {
+  if (enable == s_glitch_filters_enabled) {
+    return;
+  }
+  for (size_t i = 0; i < 3; i++) {
+    if (s_glitch_filters[i] == NULL) {
+      continue;
+    }
+    if (enable) {
+      (void)gpio_glitch_filter_enable(s_glitch_filters[i]);
+    } else {
+      /* Must disable during standby because ESP-IDF's pin glitch filter holds
+       * an internal ESP_PM_NO_LIGHT_SLEEP / ESP_PM_APB_FREQ_MAX lock. */
+      (void)gpio_glitch_filter_disable(s_glitch_filters[i]);
+    }
+  }
+  s_glitch_filters_enabled = enable;
+}
+
+static bool arm_trigger_standby_wakeups(const int expected_levels[3]) {
+  for (size_t i = 0; i < 3; i++) {
+    gpio_num_t pin = k_trigger_pins[i];
+    /* Wake on the opposite of each pin's settled level so inactive triggers
+     * wake on LOW assertion while a held trigger under FORCE_OFF wakes only
+     * when released HIGH (preventing low-level interrupt spin loops). */
+    gpio_int_type_t wake_type =
+        (expected_levels[i] == 0) ? GPIO_INTR_HIGH_LEVEL : GPIO_INTR_LOW_LEVEL;
+    (void)gpio_set_intr_type(pin, wake_type);
+    (void)gpio_wakeup_enable(pin, wake_type);
+    (void)gpio_intr_enable(pin);
+  }
+
+  for (size_t i = 0; i < 3; i++) {
+    if (gpio_get_level(k_trigger_pins[i]) != expected_levels[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static void disarm_trigger_standby_wakeups(void) {
+  for (size_t i = 0; i < 3; i++) {
+    (void)gpio_intr_disable(k_trigger_pins[i]);
+    (void)gpio_wakeup_disable(k_trigger_pins[i]);
+  }
+}
+
 static void configure_trigger_gpios(void) {
   const uint64_t trigger_pin_mask = (1ULL << POWER_TRIGGER_PIN_PRESET_1) |
                                     (1ULL << POWER_TRIGGER_PIN_PRESET_2) |
@@ -105,30 +241,31 @@ static void configure_trigger_gpios(void) {
   };
   ESP_ERROR_CHECK(gpio_config(&trigger_io_conf));
 
-  static const gpio_num_t k_trigger_pins[3] = {
-      POWER_TRIGGER_PIN_PRESET_1,
-      POWER_TRIGGER_PIN_PRESET_2,
-      POWER_TRIGGER_PIN_PRESET_3,
-  };
-
   for (size_t i = 0; i < 3; i++) {
+    gpio_num_t pin = k_trigger_pins[i];
+    /* Preserve pull-up & input path across Light Sleep on both RTC (GPIO 1/2)
+     * and digital (GPIO 42) trigger pins. */
+    (void)gpio_sleep_sel_dis(pin);
+    (void)gpio_isr_handler_add(pin, trigger_gpio_isr_handler,
+                               (void *)(uintptr_t)pin);
+
     gpio_pin_glitch_filter_config_t filt_cfg = {
         .clk_src = GLITCH_FILTER_CLK_SRC_DEFAULT,
-        .gpio_num = k_trigger_pins[i],
+        .gpio_num = pin,
     };
-    if (gpio_new_pin_glitch_filter(&filt_cfg, &s_glitch_filters[i]) == ESP_OK) {
-      (void)gpio_glitch_filter_enable(s_glitch_filters[i]);
-    }
+    (void)gpio_new_pin_glitch_filter(&filt_cfg, &s_glitch_filters[i]);
   }
+  set_glitch_filters_enabled(true);
 }
 
 static void update_cached_status(power_state_t state, bool relay_on,
-                                 uint8_t active_trigger, uint32_t off_delay_ms,
-                                 uint32_t cooldown_ms) {
+                                 bool eco_sleep_active, uint8_t active_trigger,
+                                 uint32_t off_delay_ms, uint32_t cooldown_ms) {
   if (s_power_mutex != NULL &&
       xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
     s_status.state = state;
     s_status.relay_on = relay_on;
+    s_status.eco_sleep_active = eco_sleep_active;
     s_status.active_trigger_preset = active_trigger;
     s_status.off_delay_remaining_ms = off_delay_ms;
     s_status.cooldown_remaining_ms = cooldown_ms;
@@ -136,8 +273,22 @@ static void update_cached_status(power_state_t state, bool relay_on,
   }
 }
 
+static int64_t get_last_activity_ms(void) {
+  int64_t ts = 0;
+  if (s_power_mutex != NULL &&
+      xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    ts = s_last_activity_ms;
+    xSemaphoreGive(s_power_mutex);
+  }
+  return ts;
+}
+
 static void energize_relay(int64_t now, bool *relay_on, bool *usb_wait_active,
                            int64_t *usb_wait_end_ms, bool *usb_timeout_logged) {
+  set_active_pm_locks(true);
+  wifi_manager_set_low_power_standby(false);
+  wifi_manager_exit_eco_sleep();
+
   set_relay_level(true);
   *relay_on = true;
   *usb_wait_active = true;
@@ -170,16 +321,20 @@ static void trigger_monitor_task(void *arg) {
   (void)arg;
   ESP_LOGI(TAG, "Power & trigger monitor task started.");
 
+  set_active_pm_locks(true);
   configure_trigger_gpios();
 
-  esp_err_t wdt_err = esp_task_wdt_add(NULL);
-  if (wdt_err != ESP_OK) {
-    ESP_LOGW(TAG, "Failed to subscribe trigger_monitor to TWDT: %s",
-             esp_err_to_name(wdt_err));
+  bool wdt_subscribed = false;
+  if (esp_task_wdt_add(NULL) == ESP_OK) {
+    wdt_subscribed = true;
+  } else {
+    ESP_LOGW(TAG, "Failed to subscribe trigger_monitor to TWDT.");
   }
 
   int64_t start_ms = now_ms();
   int64_t last_sample_ms = start_ms;
+  int64_t last_standby_entry_ms = start_ms;
+  int64_t eco_entered_at_ms = 0;
 
   bool multi_active = false;
   uint8_t debounced_trigger = sample_raw_trigger_preset(&multi_active);
@@ -197,14 +352,19 @@ static void trigger_monitor_task(void *arg) {
   int64_t usb_wait_end_ms = 0;
   bool usb_timeout_logged = false;
   bool cooldown_suppressed_logged = false;
+  bool eco_sleep_active = false;
+  bool immediate_rescan = true;
 
   uint8_t last_acted_trigger = 0;
   uint8_t pending_preset = 0;
   power_mode_t prev_mode = power_control_get_mode();
+  bool prev_eco_cfg = power_control_get_eco_sleep();
 
   power_state_t prev_notified_state =
       cooldown_active ? POWER_STATE_COOLDOWN : POWER_STATE_OFF;
   bool prev_notified_relay = relay_on;
+  bool prev_notified_eco_cfg = prev_eco_cfg;
+  bool prev_notified_eco_act = false;
   uint8_t prev_notified_trigger = debounced_trigger;
   power_mode_t prev_notified_mode = prev_mode;
   uint32_t prev_notified_off_sec = 0;
@@ -217,12 +377,18 @@ static void trigger_monitor_task(void *arg) {
   }
 
   while (1) {
-    (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(TRIGGER_POLL_INTERVAL_MS));
-    (void)esp_task_wdt_reset();
+    if (!immediate_rescan) {
+      (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(TRIGGER_POLL_INTERVAL_MS));
+    }
+    immediate_rescan = false;
+
+    if (wdt_subscribed) {
+      (void)esp_task_wdt_reset();
+    }
 
     int64_t now = now_ms();
 
-    /* Sample & debounce active-low optocoupler inputs on regular poll ticks */
+    /* Sample & debounce active-low optocoupler inputs on poll ticks or wake */
     if ((now - last_sample_ms) >= (int64_t)(TRIGGER_POLL_INTERVAL_MS - 5U)) {
       last_sample_ms = now;
       bool raw_multi = false;
@@ -250,14 +416,20 @@ static void trigger_monitor_task(void *arg) {
     }
 
     power_mode_t mode = power_control_get_mode();
+    bool eco_cfg = power_control_get_eco_sleep();
     if (mode != prev_mode) {
       ESP_LOGI(TAG, "Power mode changed: %d -> %d", (int)prev_mode, (int)mode);
       cooldown_suppressed_logged = false;
+      last_standby_entry_ms = now;
       if (mode == POWER_MODE_AUTO) {
         /* Re-evaluate current hardware trigger state on returning to AUTO */
         last_acted_trigger = 0;
       }
       prev_mode = mode;
+    }
+    if (eco_cfg != prev_eco_cfg) {
+      last_standby_entry_ms = now;
+      prev_eco_cfg = eco_cfg;
     }
 
     /* Expire SMPS NTC cooldown when elapsed */
@@ -265,7 +437,8 @@ static void trigger_monitor_task(void *arg) {
       cooldown_active = false;
       cooldown_suppressed_logged = false;
       s_rtc_state.cooldown_was_active = false;
-      ESP_LOGI(TAG, "Power-off cooldown complete.");
+      last_standby_entry_ms = now;
+      ESP_LOGI(TAG, "Power-off cooldown complete; entering low-power standby.");
     }
 
     /* Unified mode & trigger state machine */
@@ -294,6 +467,7 @@ static void trigger_monitor_task(void *arg) {
           ESP_LOGI(TAG, "Force-on active; enabling amplifier mains relay.");
           energize_relay(now, &relay_on, &usb_wait_active, &usb_wait_end_ms,
                          &usb_timeout_logged);
+          eco_sleep_active = false;
         }
       }
     } else {
@@ -338,6 +512,7 @@ static void trigger_monitor_task(void *arg) {
                      (unsigned)debounced_trigger);
             energize_relay(now, &relay_on, &usb_wait_active, &usb_wait_end_ms,
                            &usb_timeout_logged);
+            eco_sleep_active = false;
             last_acted_trigger = debounced_trigger;
             if (!blind_test_is_active()) {
               pending_preset = debounced_trigger;
@@ -414,8 +589,26 @@ static void trigger_monitor_task(void *arg) {
       current_state = POWER_STATE_POWERING_ON;
     }
 
-    update_cached_status(current_state, relay_on, debounced_trigger,
-                         off_delay_rem_ms, cooldown_rem_ms);
+    /* Manage active vs low-power standby transitions */
+    if (current_state != POWER_STATE_OFF) {
+      set_active_pm_locks(true);
+      wifi_manager_set_low_power_standby(false);
+      if (eco_sleep_active) {
+        eco_sleep_active = false;
+        wifi_manager_exit_eco_sleep();
+      }
+      last_standby_entry_ms = now;
+    } else if (eco_sleep_active) {
+      int64_t act_ms = get_last_activity_ms();
+      if (!eco_cfg || mode != POWER_MODE_AUTO || act_ms > eco_entered_at_ms) {
+        eco_sleep_active = false;
+        last_standby_entry_ms = now;
+        wifi_manager_exit_eco_sleep();
+      }
+    }
+
+    update_cached_status(current_state, relay_on, eco_sleep_active,
+                         debounced_trigger, off_delay_rem_ms, cooldown_rem_ms);
 
     /* Notify immediately on discrete transitions and at 1 Hz during countdowns */
     uint32_t off_sec = (off_delay_rem_ms + 999U) / 1000U;
@@ -423,23 +616,113 @@ static void trigger_monitor_task(void *arg) {
 
     if (current_state != prev_notified_state ||
         relay_on != prev_notified_relay ||
+        eco_cfg != prev_notified_eco_cfg ||
+        eco_sleep_active != prev_notified_eco_act ||
         debounced_trigger != prev_notified_trigger ||
         mode != prev_notified_mode || off_sec != prev_notified_off_sec ||
         cool_sec != prev_notified_cool_sec) {
       prev_notified_state = current_state;
       prev_notified_relay = relay_on;
+      prev_notified_eco_cfg = eco_cfg;
+      prev_notified_eco_act = eco_sleep_active;
       prev_notified_trigger = debounced_trigger;
       prev_notified_mode = mode;
       prev_notified_off_sec = off_sec;
       prev_notified_cool_sec = cool_sec;
       notify_power_changed();
     }
+
+    /* Park in zero-polling event-driven Light Sleep when settled in OFF */
+    bool can_park_standby =
+        (current_state == POWER_STATE_OFF) &&
+        (stable_samples >= TRIGGER_DEBOUNCE_SAMPLES) &&
+        (mode != POWER_MODE_FORCE_ON) &&
+        (mode != POWER_MODE_AUTO || debounced_trigger == 0U);
+
+    if (can_park_standby) {
+      int64_t act_ms = get_last_activity_ms();
+      int64_t idle_since_ms =
+          (act_ms > last_standby_entry_ms) ? act_ms : last_standby_entry_ms;
+      int64_t idle_elapsed_ms = now - idle_since_ms;
+
+      /* Enter radio-off Eco Trigger Sleep once 60 s idle grace elapses */
+      if (eco_cfg && !eco_sleep_active && mode == POWER_MODE_AUTO &&
+          idle_elapsed_ms >= (int64_t)ECO_SLEEP_IDLE_GRACE_MS) {
+        if (wifi_manager_can_eco_sleep()) {
+          eco_sleep_active = true;
+          eco_entered_at_ms = now;
+          prev_notified_eco_act = true;
+          update_cached_status(current_state, relay_on, true, debounced_trigger,
+                               0U, 0U);
+          notify_power_changed();
+          web_server_prepare_for_eco_sleep();
+          if (wifi_manager_enter_eco_sleep() != ESP_OK) {
+            eco_sleep_active = false;
+            prev_notified_eco_act = false;
+            last_standby_entry_ms = now_ms();
+            update_cached_status(current_state, relay_on, false,
+                                 debounced_trigger, 0U, 0U);
+            notify_power_changed();
+          }
+        } else {
+          last_standby_entry_ms = now;
+          idle_since_ms = now;
+        }
+      }
+
+      wifi_manager_set_low_power_standby(true);
+
+      int expected_levels[3] = {
+          gpio_get_level(k_trigger_pins[0]),
+          gpio_get_level(k_trigger_pins[1]),
+          gpio_get_level(k_trigger_pins[2]),
+      };
+
+      if (wdt_subscribed) {
+        (void)esp_task_wdt_delete(NULL);
+        wdt_subscribed = false;
+      }
+
+      set_glitch_filters_enabled(false);
+      set_active_pm_locks(false);
+
+      if (arm_trigger_standby_wakeups(expected_levels)) {
+        TickType_t sleep_ticks = portMAX_DELAY;
+        if (eco_cfg && !eco_sleep_active && mode == POWER_MODE_AUTO) {
+          int64_t rem_ms =
+              (int64_t)ECO_SLEEP_IDLE_GRACE_MS - (now_ms() - idle_since_ms);
+          if (rem_ms <= 0) {
+            sleep_ticks = 1;
+          } else {
+            sleep_ticks = pdMS_TO_TICKS((uint32_t)rem_ms);
+            if (sleep_ticks == 0) {
+              sleep_ticks = 1;
+            }
+          }
+        }
+        (void)ulTaskNotifyTake(pdTRUE, sleep_ticks);
+      }
+
+      disarm_trigger_standby_wakeups();
+      set_active_pm_locks(true);
+      set_glitch_filters_enabled(true);
+
+      if (!wdt_subscribed && esp_task_wdt_add(NULL) == ESP_OK) {
+        wdt_subscribed = true;
+      }
+
+      /* Sample trigger pins immediately on wakeup without an extra 25 ms wait */
+      last_sample_ms = now_ms() - (int64_t)TRIGGER_POLL_INTERVAL_MS;
+      immediate_rescan = true;
+    }
   }
 }
 
 void power_control_early_gpio_init(void) {
-  /* Pre-set output register low BEFORE enabling GPIO 14 output driver */
-  set_relay_level(false);
+  /* Pre-set output register low BEFORE enabling GPIO 14 output driver and
+   * latch pad hold so Light Sleep transitions never glitch the mains relay. */
+  (void)gpio_hold_dis(POWER_RELAY_PIN);
+  gpio_set_level(POWER_RELAY_PIN, 0);
   gpio_config_t relay_io_conf = {
       .pin_bit_mask = (1ULL << POWER_RELAY_PIN),
       .mode = GPIO_MODE_INPUT_OUTPUT,
@@ -448,7 +731,9 @@ void power_control_early_gpio_init(void) {
       .intr_type = GPIO_INTR_DISABLE,
   };
   ESP_ERROR_CHECK(gpio_config(&relay_io_conf));
-  set_relay_level(false);
+  gpio_set_level(POWER_RELAY_PIN, 0);
+  (void)gpio_sleep_sel_dis(POWER_RELAY_PIN);
+  (void)gpio_hold_en(POWER_RELAY_PIN);
 
   esp_reset_reason_t reason = esp_reset_reason();
   bool abnormal_reset =
@@ -479,6 +764,17 @@ esp_err_t power_control_init(power_state_change_cb_t on_change, void *cb_ctx) {
   }
   s_on_change_cb = on_change;
   s_on_change_ctx = cb_ctx;
+
+  (void)esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "amp_active",
+                           &s_no_ls_lock);
+  (void)esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "amp_cpu", &s_cpu_max_lock);
+  set_active_pm_locks(true);
+
+  s_last_activity_ms = now_ms();
+  s_status.eco_sleep_enabled = load_eco_sleep_from_nvs();
+  s_status.eco_sleep_active = false;
+  ESP_LOGI(TAG, "Eco Trigger Sleep NVS setting: %s",
+           s_status.eco_sleep_enabled ? "enabled" : "disabled");
   return ESP_OK;
 }
 
@@ -497,6 +793,7 @@ esp_err_t power_control_set_mode(power_mode_t mode) {
   if (s_power_mutex != NULL &&
       xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
     s_status.mode = mode;
+    s_last_activity_ms = now_ms();
     xSemaphoreGive(s_power_mutex);
   }
   if (s_trigger_task_hdl != NULL) {
@@ -515,6 +812,60 @@ power_mode_t power_control_get_mode(void) {
     xSemaphoreGive(s_power_mutex);
   }
   return mode;
+}
+
+esp_err_t power_control_set_eco_sleep(bool enable) {
+  esp_err_t err = save_eco_sleep_to_nvs(enable);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Failed to persist eco_sleep in NVS: %s",
+             esp_err_to_name(err));
+    return err;
+  }
+
+  if (s_power_mutex != NULL &&
+      xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    s_status.eco_sleep_enabled = enable;
+    s_last_activity_ms = now_ms();
+    xSemaphoreGive(s_power_mutex);
+  }
+
+  ESP_LOGI(TAG, "Eco Trigger Sleep %s.", enable ? "enabled" : "disabled");
+  if (!enable) {
+    wifi_manager_exit_eco_sleep();
+  }
+  if (s_trigger_task_hdl != NULL) {
+    xTaskNotifyGive(s_trigger_task_hdl);
+  } else {
+    notify_power_changed();
+  }
+  return ESP_OK;
+}
+
+bool power_control_get_eco_sleep(void) {
+  bool enabled = false;
+  if (s_power_mutex != NULL &&
+      xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    enabled = s_status.eco_sleep_enabled;
+    xSemaphoreGive(s_power_mutex);
+  }
+  return enabled;
+}
+
+void power_control_notify_activity(void) {
+  bool was_eco = false;
+  if (s_power_mutex != NULL &&
+      xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    s_last_activity_ms = now_ms();
+    was_eco = s_status.eco_sleep_active;
+    xSemaphoreGive(s_power_mutex);
+  }
+
+  if (was_eco || wifi_manager_is_eco_suspended()) {
+    wifi_manager_exit_eco_sleep();
+    if (s_trigger_task_hdl != NULL) {
+      xTaskNotifyGive(s_trigger_task_hdl);
+    }
+  }
 }
 
 void power_control_get_status(power_status_t *out_status) {
