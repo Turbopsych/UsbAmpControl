@@ -17,12 +17,16 @@
 #define BLIND_TEST_TASK_CORE_ID 0
 
 #define BLIND_TEST_MAX_AB_TIME_S 3600U
-#define BLIND_TEST_MIN_ABX_TRIALS 1U
+/* n = 5 is the mathematical floor where P(X = n | p=0.5) = 0.03125 <= 0.05 */
+#define BLIND_TEST_MIN_ABX_TRIALS 5U
 #define BLIND_TEST_MAX_ABX_TRIALS 100U
 #define BLIND_TEST_MAX_SESSION_MS (4LL * 3600LL * 1000LL) /* 4 h safety cap */
+#define AB_MAX_CONSECUTIVE_SAME 2U
 
-/* Atomic masked preset transition timings (ms) */
-#define SWITCH_PRE_MUTE_SETTLE_MS 150U
+/* Atomic masked preset transition timings (ms):
+ * 200 ms pre-mute exceeds usb_driver's 150 ms write pacing so mute commits on
+ * the Hypex DSP before ACTION_SET_PRESET is transmitted. */
+#define SWITCH_PRE_MUTE_SETTLE_MS 200U
 #define SWITCH_POST_PRESET_SETTLE_MS 650U
 #define AB_WORKER_POLL_INTERVAL_MS 200U
 
@@ -49,6 +53,13 @@ static bool s_pending_mute_mask = true;
 static uint8_t s_current_playing_preset = PRESET_NONE;
 static uint8_t s_secret_abx_preset_x = PRESET_NONE;
 static bool s_muted_by_blind_test = false;
+static bool s_segment_liked = false;
+static uint8_t s_ab_last_picked_preset = PRESET_NONE;
+static uint8_t s_ab_consecutive_count = 0U;
+
+static bool s_has_saved_pre_test_state = false;
+static uint8_t s_saved_pre_test_preset = PRESET_NONE;
+static bool s_saved_pre_test_muted = false;
 
 static int64_t s_test_start_ms = 0;
 static int64_t s_exposure_start_ms = 0;
@@ -87,8 +98,28 @@ static bool is_valid_preset_pair(uint8_t preset_a, uint8_t preset_b) {
           preset_a != preset_b);
 }
 
+/* Strictly i.i.d. Bernoulli(0.5) draw required for ABX binomial validity */
 static uint8_t pick_random_preset(uint8_t preset_a, uint8_t preset_b) {
   return ((esp_random() & 1U) == 0U) ? preset_a : preset_b;
+}
+
+/* Run-length-bounded draw for Timed A/B (allows single repeats so transitions
+ * remain unpredictable while preventing 6:0 / 5:1 starvation on short runs). */
+static uint8_t pick_balanced_ab_preset_locked(uint8_t preset_a,
+                                              uint8_t preset_b) {
+  uint8_t chosen = pick_random_preset(preset_a, preset_b);
+  if (s_ab_last_picked_preset != PRESET_NONE &&
+      s_ab_consecutive_count >= AB_MAX_CONSECUTIVE_SAME &&
+      chosen == s_ab_last_picked_preset) {
+    chosen = (s_ab_last_picked_preset == preset_a) ? preset_b : preset_a;
+  }
+  if (chosen == s_ab_last_picked_preset) {
+    s_ab_consecutive_count++;
+  } else {
+    s_ab_last_picked_preset = chosen;
+    s_ab_consecutive_count = 1U;
+  }
+  return chosen;
 }
 
 static int64_t compute_next_ab_switch_ms(const blind_ab_config_t *cfg,
@@ -152,7 +183,9 @@ static void schedule_switch_locked(uint8_t target_preset, bool mute_mask) {
   s_pending_mute_mask = mute_mask;
   s_switch_pending = true;
   s_switch_seq++;
-  s_status.is_switching = true;
+  /* Only mark is_switching when audio is muted so unmuted Timed A/B switches
+   * remain completely invisible on the client UI and WebSocket stream. */
+  s_status.is_switching = mute_mask;
 }
 
 /* Must be called with s_mutex held; returns true if caller must send unmute */
@@ -183,12 +216,28 @@ static bool cancel_active_session_locked(int64_t now_ms, bool mark_finished) {
   return need_unmute;
 }
 
-static void enqueue_unmute_command(void) {
-  control_action_t unmute_cmd = {
+static void enqueue_mute_command(bool mute) {
+  control_action_t cmd = {
       .action = ACTION_SET_MUTE,
-      .value = 0,
+      .value = mute ? 1 : 0,
   };
-  (void)usb_driver_enqueue_command(unmute_cmd);
+  (void)usb_driver_enqueue_command(cmd);
+}
+
+static void capture_pre_test_amp_state(bool *out_currently_muted) {
+  usb_amp_state_t amp = {0};
+  usb_driver_get_state(&amp);
+  if (out_currently_muted != NULL) {
+    *out_currently_muted = amp.is_muted;
+  }
+
+  xSemaphoreTake(s_mutex, portMAX_DELAY);
+  if (!s_has_saved_pre_test_state && amp.has_valid_state) {
+    s_saved_pre_test_preset = (uint8_t)amp.preset;
+    s_saved_pre_test_muted = amp.is_muted;
+    s_has_saved_pre_test_state = true;
+  }
+  xSemaphoreGive(s_mutex);
 }
 
 static void wake_worker_task(void) {
@@ -241,8 +290,11 @@ static bool wait_switch_phase(uint32_t delay_ms, uint32_t expected_gen,
 
 static void execute_pending_switch(uint32_t gen, uint32_t seq,
                                    uint8_t target_preset, bool mute_mask) {
-  /* Notify clients immediately that a masked transition has started */
-  notify_blind_test_changed();
+  /* Only broadcast transition start when muted so unmuted Timed A/B switches
+   * emit zero WebSocket frames and remain visually undetectable. */
+  if (mute_mask) {
+    notify_blind_test_changed();
+  }
 
   if (!usb_driver_is_connected()) {
     bool need_unmute = false;
@@ -253,7 +305,7 @@ static void execute_pending_switch(uint32_t gen, uint32_t seq,
     }
     xSemaphoreGive(s_mutex);
     if (need_unmute) {
-      enqueue_unmute_command();
+      enqueue_mute_command(false);
     }
     notify_blind_test_changed();
     return;
@@ -265,6 +317,9 @@ static void execute_pending_switch(uint32_t gen, uint32_t seq,
     if (s_status.is_running && s_session_gen == gen && s_switch_seq == seq) {
       flush_ab_exposure_locked(bt_now_ms());
       s_exposure_tracking_active = false;
+      /* Clear playing preset during mute window so late clicks cannot be
+       * misattributed to an unheard preset. */
+      s_current_playing_preset = PRESET_NONE;
       s_muted_by_blind_test = true;
       send_mute = true;
     }
@@ -274,11 +329,7 @@ static void execute_pending_switch(uint32_t gen, uint32_t seq,
       return;
     }
 
-    control_action_t mute_cmd = {
-        .action = ACTION_SET_MUTE,
-        .value = 1,
-    };
-    (void)usb_driver_enqueue_command(mute_cmd);
+    enqueue_mute_command(true);
 
     if (!wait_switch_phase(SWITCH_PRE_MUTE_SETTLE_MS, gen, seq)) {
       return;
@@ -303,14 +354,6 @@ static void execute_pending_switch(uint32_t gen, uint32_t seq,
   };
   (void)usb_driver_enqueue_command(preset_cmd);
 
-  xSemaphoreTake(s_mutex, portMAX_DELAY);
-  if (!s_status.is_running || s_session_gen != gen || s_switch_seq != seq) {
-    xSemaphoreGive(s_mutex);
-    return;
-  }
-  s_current_playing_preset = target_preset;
-  xSemaphoreGive(s_mutex);
-
   if (mute_mask) {
     if (!wait_switch_phase(SWITCH_POST_PRESET_SETTLE_MS, gen, seq)) {
       return;
@@ -325,18 +368,21 @@ static void execute_pending_switch(uint32_t gen, uint32_t seq,
     int64_t now_ms = bt_now_ms();
     do_unmute = s_muted_by_blind_test;
     s_muted_by_blind_test = false;
+    s_current_playing_preset = target_preset;
+    s_segment_liked = false;
+    s_status.segment_liked = false;
     s_status.is_switching = false;
     if (s_status.mode == BLIND_TEST_MODE_AB) {
       s_exposure_start_ms = now_ms;
       s_exposure_tracking_active = true;
       s_next_ab_switch_ms = compute_next_ab_switch_ms(&s_ab_config, now_ms);
     }
-    notify_done = true;
+    notify_done = mute_mask;
   }
   xSemaphoreGive(s_mutex);
 
   if (do_unmute) {
-    enqueue_unmute_command();
+    enqueue_mute_command(false);
   }
   if (notify_done) {
     notify_blind_test_changed();
@@ -367,8 +413,9 @@ static void blind_test_worker_task(void *arg) {
         bool need_unmute = cancel_active_session_locked(now_ms, true);
         xSemaphoreGive(s_mutex);
         if (need_unmute) {
-          enqueue_unmute_command();
+          enqueue_mute_command(false);
         }
+        usb_driver_refresh_filter_name();
         notify_blind_test_changed();
         continue;
       }
@@ -378,17 +425,18 @@ static void blind_test_worker_task(void *arg) {
         bool need_unmute = cancel_active_session_locked(now_ms, true);
         xSemaphoreGive(s_mutex);
         if (need_unmute) {
-          enqueue_unmute_command();
+          enqueue_mute_command(false);
         }
+        usb_driver_refresh_filter_name();
         notify_blind_test_changed();
         continue;
       }
 
       if (!s_switch_pending && s_status.mode == BLIND_TEST_MODE_AB &&
           now_ms >= s_next_ab_switch_ms) {
-        uint8_t next_preset =
-            pick_random_preset(s_ab_config.preset_a, s_ab_config.preset_b);
-        ESP_LOGD(TAG, "A/B interval elapsed; queuing masked transition.");
+        uint8_t next_preset = pick_balanced_ab_preset_locked(
+            s_ab_config.preset_a, s_ab_config.preset_b);
+        ESP_LOGD(TAG, "A/B interval elapsed; queuing transition.");
         schedule_switch_locked(next_preset, s_ab_config.mute_on_switch);
       }
 
@@ -403,11 +451,12 @@ static void blind_test_worker_task(void *arg) {
         is_ab_mode = (s_status.mode == BLIND_TEST_MODE_AB);
         if (is_ab_mode) {
           int64_t remaining_ms = s_next_ab_switch_ms - now_ms;
-          uint32_t wait_ms = (remaining_ms <= 0)
-                                 ? 1U
-                                 : ((remaining_ms < (int64_t)AB_WORKER_POLL_INTERVAL_MS)
-                                        ? (uint32_t)remaining_ms
-                                        : AB_WORKER_POLL_INTERVAL_MS);
+          uint32_t wait_ms =
+              (remaining_ms <= 0)
+                  ? 1U
+                  : ((remaining_ms < (int64_t)AB_WORKER_POLL_INTERVAL_MS)
+                         ? (uint32_t)remaining_ms
+                         : AB_WORKER_POLL_INTERVAL_MS);
           sleep_ticks = pdMS_TO_TICKS(wait_ms);
           if (sleep_ticks == 0) {
             sleep_ticks = 1;
@@ -501,6 +550,9 @@ esp_err_t blind_test_start_ab(const blind_ab_config_t *cfg) {
     return ESP_ERR_INVALID_STATE;
   }
 
+  bool amp_was_muted = false;
+  capture_pre_test_amp_state(&amp_was_muted);
+
   bool need_unmute = false;
   int64_t now_ms = bt_now_ms();
 
@@ -512,6 +564,8 @@ esp_err_t blind_test_start_ab(const blind_ab_config_t *cfg) {
   s_status.mode = BLIND_TEST_MODE_AB;
   s_status.is_running = true;
   s_status.is_finished = false;
+  s_status.mute_on_switch = cfg->mute_on_switch;
+  s_status.segment_liked = false;
   s_status.preset_a = cfg->preset_a;
   s_status.preset_b = cfg->preset_b;
   s_status.p_value = 1.0;
@@ -520,19 +574,25 @@ esp_err_t blind_test_start_ab(const blind_ab_config_t *cfg) {
   s_exposure_start_ms = now_ms;
   s_exposure_tracking_active = false;
   s_current_playing_preset = PRESET_NONE;
+  s_segment_liked = false;
+  s_ab_last_picked_preset = PRESET_NONE;
+  s_ab_consecutive_count = 0U;
   s_next_ab_switch_ms = compute_next_ab_switch_ms(&s_ab_config, now_ms);
 
-  uint8_t initial_preset = pick_random_preset(cfg->preset_a, cfg->preset_b);
+  uint8_t initial_preset =
+      pick_balanced_ab_preset_locked(cfg->preset_a, cfg->preset_b);
   schedule_switch_locked(initial_preset, cfg->mute_on_switch);
   xSemaphoreGive(s_mutex);
 
-  if (need_unmute) {
-    enqueue_unmute_command();
+  if (need_unmute || (!cfg->mute_on_switch && amp_was_muted)) {
+    enqueue_mute_command(false);
   }
 
-  ESP_LOGI(TAG, "Started blind A/B test (presets %u vs %u, %" PRIu32 "..%" PRIu32 " s).",
+  ESP_LOGI(TAG,
+           "Started blind A/B test (presets %u vs %u, %" PRIu32 "..%" PRIu32
+           " s, mute=%d).",
            (unsigned)cfg->preset_a, (unsigned)cfg->preset_b, cfg->min_time_s,
-           cfg->max_time_s);
+           cfg->max_time_s, (int)cfg->mute_on_switch);
   wake_worker_task();
   notify_blind_test_changed();
   return ESP_OK;
@@ -543,25 +603,37 @@ esp_err_t blind_test_record_ab_like(void) {
     return ESP_ERR_INVALID_STATE;
   }
 
+  bool notify = false;
   xSemaphoreTake(s_mutex, portMAX_DELAY);
   if (s_status.mode != BLIND_TEST_MODE_AB || !s_status.is_running ||
+      s_status.is_switching || s_muted_by_blind_test ||
       s_current_playing_preset == PRESET_NONE) {
     xSemaphoreGive(s_mutex);
     return ESP_ERR_INVALID_STATE;
   }
 
-  if (s_current_playing_preset == s_status.preset_a) {
-    s_status.likes_a++;
-  } else if (s_current_playing_preset == s_status.preset_b) {
-    s_status.likes_b++;
-  } else {
-    xSemaphoreGive(s_mutex);
-    return ESP_ERR_INVALID_STATE;
+  /* Count at most 1 preference vote per listening interval to prevent chorus
+   * multi-click skew. In unmuted mode, suppress live WS responses so repeated
+   * taps cannot probe hidden switch boundaries. */
+  if (!s_segment_liked) {
+    if (s_current_playing_preset == s_status.preset_a) {
+      s_status.likes_a++;
+    } else if (s_current_playing_preset == s_status.preset_b) {
+      s_status.likes_b++;
+    } else {
+      xSemaphoreGive(s_mutex);
+      return ESP_ERR_INVALID_STATE;
+    }
+    s_segment_liked = true;
+    s_status.segment_liked = true;
+    s_status.likes_total = s_status.likes_a + s_status.likes_b;
+    notify = s_status.mute_on_switch;
   }
-  s_status.likes_total = s_status.likes_a + s_status.likes_b;
   xSemaphoreGive(s_mutex);
 
-  notify_blind_test_changed();
+  if (notify) {
+    notify_blind_test_changed();
+  }
   return ESP_OK;
 }
 
@@ -580,6 +652,9 @@ esp_err_t blind_test_start_abx(const blind_abx_config_t *cfg) {
     return ESP_ERR_INVALID_STATE;
   }
 
+  bool amp_was_muted = false;
+  capture_pre_test_amp_state(&amp_was_muted);
+
   bool need_unmute = false;
   int64_t now_ms = bt_now_ms();
 
@@ -591,6 +666,7 @@ esp_err_t blind_test_start_abx(const blind_abx_config_t *cfg) {
   s_status.mode = BLIND_TEST_MODE_ABX;
   s_status.is_running = true;
   s_status.is_finished = false;
+  s_status.mute_on_switch = cfg->mute_on_switch;
   s_status.preset_a = cfg->preset_a;
   s_status.preset_b = cfg->preset_b;
   s_status.active_slot = BLIND_ABX_SLOT_A;
@@ -607,13 +683,13 @@ esp_err_t blind_test_start_abx(const blind_abx_config_t *cfg) {
   schedule_switch_locked(cfg->preset_a, cfg->mute_on_switch);
   xSemaphoreGive(s_mutex);
 
-  if (need_unmute) {
-    enqueue_unmute_command();
+  if (need_unmute || (!cfg->mute_on_switch && amp_was_muted)) {
+    enqueue_mute_command(false);
   }
 
-  ESP_LOGI(TAG, "Started blind ABX test (presets %u vs %u, %u trials).",
+  ESP_LOGI(TAG, "Started blind ABX test (presets %u vs %u, %u trials, mute=%d).",
            (unsigned)cfg->preset_a, (unsigned)cfg->preset_b,
-           (unsigned)cfg->total_trials);
+           (unsigned)cfg->total_trials, (int)cfg->mute_on_switch);
   wake_worker_task();
   notify_blind_test_changed();
   return ESP_OK;
@@ -661,7 +737,8 @@ esp_err_t blind_test_abx_submit_guess(bool guess_is_a) {
   uint16_t logged_completed = 0;
 
   xSemaphoreTake(s_mutex, portMAX_DELAY);
-  if (s_status.mode != BLIND_TEST_MODE_ABX || !s_status.is_running) {
+  if (s_status.mode != BLIND_TEST_MODE_ABX || !s_status.is_running ||
+      s_status.is_switching || s_muted_by_blind_test) {
     xSemaphoreGive(s_mutex);
     return ESP_ERR_INVALID_STATE;
   }
@@ -688,13 +765,14 @@ esp_err_t blind_test_abx_submit_guess(bool guess_is_a) {
   xSemaphoreGive(s_mutex);
 
   if (need_unmute) {
-    enqueue_unmute_command();
+    enqueue_mute_command(false);
   }
   if (!finished_now) {
     wake_worker_task();
   } else {
     ESP_LOGI(TAG, "ABX test completed (%u/%u correct).",
              (unsigned)logged_correct, (unsigned)logged_completed);
+    usb_driver_refresh_filter_name();
   }
 
   notify_blind_test_changed();
@@ -714,9 +792,10 @@ esp_err_t blind_test_stop(void) {
   xSemaphoreGive(s_mutex);
 
   if (need_unmute) {
-    enqueue_unmute_command();
+    enqueue_mute_command(false);
   }
   ESP_LOGI(TAG, "Stopped active blind test.");
+  usb_driver_refresh_filter_name();
   wake_worker_task();
   notify_blind_test_changed();
   return ESP_OK;
@@ -738,11 +817,13 @@ esp_err_t blind_test_reset(void) {
   memset(&s_abx_config, 0, sizeof(s_abx_config));
   s_current_playing_preset = PRESET_NONE;
   s_secret_abx_preset_x = PRESET_NONE;
+  s_segment_liked = false;
   xSemaphoreGive(s_mutex);
 
   if (need_unmute) {
-    enqueue_unmute_command();
+    enqueue_mute_command(false);
   }
+  usb_driver_refresh_filter_name();
   wake_worker_task();
   notify_blind_test_changed();
   return ESP_OK;
@@ -754,6 +835,10 @@ esp_err_t blind_test_disable_mode(void) {
   }
 
   bool need_unmute = false;
+  bool restore_saved = false;
+  uint8_t restore_preset = PRESET_NONE;
+  bool restore_muted = false;
+
   xSemaphoreTake(s_mutex, portMAX_DELAY);
   need_unmute = cancel_active_session_locked(bt_now_ms(), false);
   memset(&s_status, 0, sizeof(s_status));
@@ -763,11 +848,30 @@ esp_err_t blind_test_disable_mode(void) {
   memset(&s_abx_config, 0, sizeof(s_abx_config));
   s_current_playing_preset = PRESET_NONE;
   s_secret_abx_preset_x = PRESET_NONE;
+  s_segment_liked = false;
+
+  if (s_has_saved_pre_test_state) {
+    restore_saved = true;
+    restore_preset = s_saved_pre_test_preset;
+    restore_muted = s_saved_pre_test_muted;
+    s_has_saved_pre_test_state = false;
+  }
   xSemaphoreGive(s_mutex);
 
-  if (need_unmute) {
-    enqueue_unmute_command();
+  if (restore_saved && usb_driver_is_connected()) {
+    if (restore_preset >= PRESET_1 && restore_preset <= PRESET_3) {
+      control_action_t p_cmd = {
+          .action = ACTION_SET_PRESET,
+          .value = (int16_t)restore_preset,
+      };
+      (void)usb_driver_enqueue_command(p_cmd);
+    }
+    enqueue_mute_command(restore_muted);
+  } else if (need_unmute) {
+    enqueue_mute_command(false);
   }
+
+  usb_driver_refresh_filter_name();
   wake_worker_task();
   notify_blind_test_changed();
   return ESP_OK;

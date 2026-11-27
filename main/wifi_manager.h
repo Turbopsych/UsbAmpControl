@@ -42,6 +42,7 @@ typedef void (*wifi_wake_activity_cb_t)(void *ctx);
 esp_err_t wifi_manager_init_and_start(void);
 void wifi_manager_register_activity_cb(wifi_wake_activity_cb_t cb, void *ctx);
 void wifi_manager_notify_portal_activity(void);
+void wifi_manager_notify_client_activity(void);
 void wifi_manager_set_low_power_standby(bool standby);
 bool wifi_manager_can_eco_sleep(void);
 bool wifi_manager_is_eco_suspended(void);

@@ -434,9 +434,9 @@ static cJSON *build_amp_state_json(const usb_amp_state_t *amp,
   cJSON_AddNumberToObject(amp_json, "supported_sources", src_mask);
   cJSON_AddNumberToObject(amp_json, "volume_db", amp->volume_db);
   cJSON_AddBoolToObject(amp_json, "is_muted", amp->is_muted);
-  cJSON_AddNumberToObject(amp_json, "current_source", amp->current_source);
 
   if (!mask_identity) {
+    cJSON_AddNumberToObject(amp_json, "current_source", amp->current_source);
     cJSON_AddNumberToObject(amp_json, "preset", amp->preset);
 
     cJSON *source_array = cJSON_CreateArray();
@@ -492,10 +492,18 @@ static cJSON *build_blind_test_json(const blind_test_status_t *bt) {
   cJSON_AddBoolToObject(bt_json, "is_running", bt->is_running);
   cJSON_AddBoolToObject(bt_json, "is_finished", bt->is_finished);
   cJSON_AddBoolToObject(bt_json, "is_switching", bt->is_switching);
+  cJSON_AddBoolToObject(bt_json, "mute_on_switch", bt->mute_on_switch);
   cJSON_AddNumberToObject(bt_json, "elapsed_ms", bt->elapsed_ms);
   cJSON_AddNumberToObject(bt_json, "preset_a", bt->preset_a);
   cJSON_AddNumberToObject(bt_json, "preset_b", bt->preset_b);
-  cJSON_AddNumberToObject(bt_json, "likes_total", bt->likes_total);
+  if (bt->is_running && bt->mode == BLIND_TEST_MODE_AB && !bt->mute_on_switch) {
+    /* Hide live tally in unmuted A/B so repeated clicks cannot probe hidden
+     * transition boundaries via DevTools. */
+    cJSON_AddNumberToObject(bt_json, "likes_total", -1);
+  } else {
+    cJSON_AddNumberToObject(bt_json, "likes_total", bt->likes_total);
+    cJSON_AddBoolToObject(bt_json, "segment_liked", bt->segment_liked);
+  }
   cJSON_AddNumberToObject(bt_json, "active_slot", bt->active_slot);
   cJSON_AddNumberToObject(bt_json, "current_trial", bt->current_trial);
   cJSON_AddNumberToObject(bt_json, "completed_trials", bt->completed_trials);
@@ -659,6 +667,18 @@ static void dispatch_ws_command(httpd_req_t *req, const char *action,
                                 const cJSON *value_json) {
   control_action_t cmd = {0};
   power_control_notify_activity();
+  wifi_manager_notify_client_activity();
+
+  if (strcmp(action, "ping") == 0) {
+    static const char k_pong[] = "{\"pong\":true}";
+    httpd_ws_frame_t pong_pkt = {
+        .type = HTTPD_WS_TYPE_TEXT,
+        .payload = (uint8_t *)k_pong,
+        .len = sizeof(k_pong) - 1U,
+    };
+    (void)httpd_ws_send_frame(req, &pong_pkt);
+    return;
+  }
 
   if (strcmp(action, "get_state") == 0) {
     send_unicast_state_to_client(req);
@@ -766,7 +786,7 @@ static void dispatch_ws_command(httpd_req_t *req, const char *action,
         json_parse_bounded_int(cJSON_GetObjectItem(value_json, "preset_b"),
                                PRESET_1, PRESET_3, &preset_b) &&
         preset_a != preset_b &&
-        json_parse_bounded_int(cJSON_GetObjectItem(value_json, "trials"), 1,
+        json_parse_bounded_int(cJSON_GetObjectItem(value_json, "trials"), 5,
                                100, &trials)) {
       blind_abx_config_t cfg = {
           .preset_a = (uint8_t)preset_a,
@@ -940,6 +960,7 @@ static esp_err_t websocket_handler(httpd_req_t *req) {
     ESP_LOGI(TAG, "WebSocket client connected on socket #%d (%zu/%d active).",
              sockfd, active_ws, MAX_WS_CLIENTS);
     power_control_notify_activity();
+    wifi_manager_notify_client_activity();
     return ESP_OK;
   }
 
@@ -1358,6 +1379,7 @@ static esp_err_t root_get_handler(httpd_req_t *req) {
   }
 
   power_control_notify_activity();
+  wifi_manager_notify_client_activity();
   httpd_resp_set_type(req, "text/html; charset=utf-8");
   set_common_security_headers(req, "no-cache");
   return httpd_resp_send(req, (const char *)index_html_start,
@@ -1402,11 +1424,11 @@ esp_err_t web_server_start(void) {
   config.max_uri_handlers = HTTPD_MAX_URI_HANDLERS;
   config.lru_purge_enable = true;
   config.recv_wait_timeout = 5;
-  config.send_wait_timeout = 2;
+  config.send_wait_timeout = 5;
   config.keep_alive_enable = true;
-  config.keep_alive_idle = 15;
-  config.keep_alive_interval = 5;
-  config.keep_alive_count = 3;
+  config.keep_alive_idle = 45;
+  config.keep_alive_interval = 10;
+  config.keep_alive_count = 4;
 
   esp_err_t err = httpd_start(&s_server, &config);
   if (err != ESP_OK) {

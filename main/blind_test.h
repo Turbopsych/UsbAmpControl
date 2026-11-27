@@ -56,6 +56,8 @@ typedef struct {
   bool is_running;
   bool is_finished;
   bool is_switching;
+  bool mute_on_switch;
+  bool segment_liked;
   uint32_t elapsed_ms;
 
   uint8_t preset_a;

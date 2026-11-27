@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "blind_test.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -112,6 +113,7 @@ static uint8_t s_supported_sources_mask = HYPEX_SOURCE_MASK_ALL;
 static volatile bool s_dev_opened = false;
 static volatile bool s_device_connected = false;
 static volatile bool s_has_valid_state = false;
+static volatile bool s_request_filter_refresh = false;
 static volatile usb_host_client_handle_t s_client_hdl = NULL;
 
 static StaticQueue_t s_command_queue_buf;
@@ -264,9 +266,17 @@ static void sanitize_shadow_reserved_bytes(uint8_t *buf) {
 }
 
 static bool exported_amp_fields_differ(const uint8_t *a, const uint8_t *b) {
-  return (a[2] != b[2]) || (a[3] != b[3]) || (a[4] != b[4]) ||
-         ((a[6] & 0x80U) != (b[6] & 0x80U)) ||
-         ((a[12] & 0x1FU) != (b[12] & 0x1FU)) ||
+  bool common_diff = (a[3] != b[3]) || (a[4] != b[4]) ||
+                     ((a[6] & 0x80U) != (b[6] & 0x80U));
+  if (common_diff) {
+    return true;
+  }
+  if (blind_test_should_mask_state()) {
+    /* Suppress preset/source/EQ change broadcasts during active blind tests so
+     * WebSocket frame counts never reveal whether X == A or X == B. */
+    return false;
+  }
+  return (a[2] != b[2]) || ((a[12] & 0x1FU) != (b[12] & 0x1FU)) ||
          ((a[13] & 0x1FU) != (b[13] & 0x1FU)) ||
          ((a[14] & 0x1FU) != (b[14] & 0x1FU)) || (a[50] != b[50]);
 }
@@ -353,7 +363,7 @@ static void cache_filter_name(const uint8_t *data, size_t actual_bytes) {
     xSemaphoreGive(s_state_mutex);
   }
 
-  if (changed) {
+  if (changed && !blind_test_should_mask_state()) {
     ESP_LOGI(TAG_CLASS, "Active DSP filter: \"%s\"", sanitized);
     if (can_notify) {
       notify_state_updated();
@@ -513,6 +523,17 @@ void usb_driver_get_filter_name(char *out_name, size_t max_len) {
   }
 }
 
+void usb_driver_refresh_filter_name(void) {
+  if (!s_dev_opened) {
+    return;
+  }
+  s_request_filter_refresh = true;
+  usb_host_client_handle_t client_hdl = s_client_hdl;
+  if (client_hdl != NULL) {
+    (void)usb_host_client_unblock(client_hdl);
+  }
+}
+
 bool usb_driver_is_connected(void) { return s_device_connected; }
 
 bool usb_driver_has_valid_state(void) { return s_has_valid_state; }
@@ -555,8 +576,10 @@ static void in_transfer_callback(usb_transfer_t *transfer) {
           }
           bool preset_changed =
               cache_hypex_state_buffer(transfer->data_buffer, sync_shadow);
-          /* Official HFD re-queries 0x03 0x08 after preset switches */
-          if (preset_changed && driver_obj != NULL) {
+          /* Official HFD re-queries 0x03 0x08 after preset switches; suppress
+           * during blind tests so USB/UART/WS traffic stays indistinguishable. */
+          if (preset_changed && driver_obj != NULL &&
+              !blind_test_should_mask_state()) {
             driver_obj->actions |= ACTION_GET_FILTER_NAME;
             driver_obj->filter_req_retries = 0U;
             driver_obj->init_req_sent_once = false;
@@ -1132,6 +1155,10 @@ static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
   if ((driver_obj->actions & (ACTION_CLOSE_DEV | ACTION_OPEN_DEV)) != 0U) {
     return 0;
   }
+  if (s_request_filter_refresh && driver_obj->dev_hdl != NULL &&
+      !driver_obj->device_gone_seen) {
+    return 0;
+  }
   if (driver_obj->ep_in_halted || driver_obj->ep_out_halted) {
     return 0;
   }
@@ -1325,10 +1352,21 @@ static void usb_driver_task(void *arg) {
 
     if ((driver_obj.actions & ACTION_OPEN_DEV) != 0U) {
       driver_obj.actions &= ~ACTION_OPEN_DEV;
+      s_request_filter_refresh = false;
       if (action_open_dev(&driver_obj)) {
         driver_obj.actions |=
             (ACTION_POLL | ACTION_GET_DEVICE_INFO | ACTION_GET_STATE |
              ACTION_GET_FILTER_NAME | ACTION_TRANSFER);
+      }
+    }
+
+    if (s_request_filter_refresh) {
+      s_request_filter_refresh = false;
+      if (driver_obj.dev_hdl != NULL && !driver_obj.device_gone_seen &&
+          !blind_test_should_mask_state()) {
+        driver_obj.actions |= ACTION_GET_FILTER_NAME;
+        driver_obj.filter_req_retries = 0U;
+        driver_obj.init_req_sent_once = false;
       }
     }
 

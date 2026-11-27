@@ -51,6 +51,7 @@
 
     const WS_RECONNECT_MIN_MS = 1000;
     const WS_RECONNECT_MAX_MS = 15000;
+    const WS_HEARTBEAT_INTERVAL_MS = 25000;
 
     const SCAN_SOURCE_LABELS = {
         1: 'Scan (XLR)',
@@ -96,6 +97,8 @@
         presetSources: [0, 0, 0],
         serverTestMode: BLIND_MODE.NONE,
         isTestSwitching: false,
+        isSegmentLiked: false,
+        isUnmutedAbRunning: false,
 
         power: {
             mode: POWER_MODE.AUTO,
@@ -124,6 +127,7 @@
         ab: {
             startTimeMs: 0,
             timerInterval: null,
+            likeTapTimer: null,
         },
     };
 
@@ -222,6 +226,13 @@
                         btn.disabled = true;
                     }
                 });
+            }
+
+            if (ampReady && AppState.isSegmentLiked) {
+                const likeBtn = document.getElementById('abLikeBtn');
+                if (likeBtn) {
+                    likeBtn.disabled = true;
+                }
             }
 
             document.body.classList.toggle('connected', ampReady);
@@ -722,7 +733,19 @@
                 this.exitTestMode();
             });
             document.getElementById('abLikeBtn').addEventListener('click', () => {
-                WsClient.sendCommand('ab_like', 0);
+                if (WsClient.sendCommand('ab_like', 0) && AppState.isUnmutedAbRunning) {
+                    const btn = document.getElementById('abLikeBtn');
+                    btn.textContent = 'Vote Recorded \u2713';
+                    if (AppState.ab.likeTapTimer !== null) {
+                        clearTimeout(AppState.ab.likeTapTimer);
+                    }
+                    AppState.ab.likeTapTimer = setTimeout(() => {
+                        AppState.ab.likeTapTimer = null;
+                        if (AppState.isUnmutedAbRunning) {
+                            btn.textContent = 'I like this one!';
+                        }
+                    }, 1000);
+                }
             });
             document.getElementById('stopAbBtn').addEventListener('click', () => {
                 this.stopActiveTest();
@@ -837,6 +860,10 @@
                 clearInterval(AppState.ab.timerInterval);
                 AppState.ab.timerInterval = null;
             }
+            if (AppState.ab.likeTapTimer !== null) {
+                clearTimeout(AppState.ab.likeTapTimer);
+                AppState.ab.likeTapTimer = null;
+            }
         },
 
         /* --- Outbound Test Actions --- */
@@ -926,6 +953,8 @@
             if (AppState.serverTestMode !== BLIND_MODE.NONE) {
                 AppState.serverTestMode = BLIND_MODE.NONE;
                 AppState.isTestSwitching = false;
+                AppState.isSegmentLiked = false;
+                AppState.isUnmutedAbRunning = false;
                 this.stopTimer();
                 if (
                     AppState.activeView !== 'abControlView' &&
@@ -965,15 +994,29 @@
                 Router.switchView('abActiveView');
                 this.ensureTimerRunning(bt.elapsed_ms);
 
+                const unmutedMode = bt.mute_on_switch === false;
+                AppState.isUnmutedAbRunning = unmutedMode;
+                AppState.isSegmentLiked = Boolean(!unmutedMode && bt.segment_liked);
+
                 document.getElementById('abSwitchStatus').textContent = bt.is_switching
                     ? 'Switching…'
                     : 'Listening';
-                document.getElementById('abLikesTotal').textContent = String(
-                    Number(bt.likes_total) || 0
-                );
+                const likesTotal = Number(bt.likes_total);
+                document.getElementById('abLikesTotal').textContent =
+                    likesTotal < 0 ? 'Hidden until end' : String(likesTotal || 0);
+
+                const likeBtn = document.getElementById('abLikeBtn');
+                if (AppState.isSegmentLiked) {
+                    likeBtn.textContent = 'Vote Recorded \u2713';
+                } else if (AppState.ab.likeTapTimer === null) {
+                    likeBtn.textContent = 'I like this one!';
+                }
                 return;
             }
 
+            AppState.isSegmentLiked = false;
+            AppState.isUnmutedAbRunning = false;
+            document.getElementById('abLikeBtn').textContent = 'I like this one!';
             this.stopTimer();
 
             if (bt.is_finished) {
@@ -1064,6 +1107,12 @@
                     pValueEl.textContent = 'N/A';
                     pValueEl.classList.remove('abx-success', 'abx-fail');
                     interpretationEl.textContent = 'No trials were completed.';
+                } else if (completedTrials < 5) {
+                    pValueEl.textContent = pVal.toFixed(4);
+                    const pct = (pVal * 100).toFixed(2);
+                    pValueEl.classList.remove('abx-success', 'abx-fail');
+                    interpretationEl.textContent =
+                        `Stopped early after ${completedTrials} trial(s) (p = ${pct}%) — at least 5 completed trials are required to reach the <= 5% significance threshold.`;
                 } else {
                     pValueEl.textContent = pVal.toFixed(4);
                     const pct = (pVal * 100).toFixed(2);
@@ -1094,6 +1143,7 @@
     const WsClient = {
         socket: null,
         reconnectTimer: null,
+        heartbeatTimer: null,
         backoffMs: WS_RECONNECT_MIN_MS,
 
         getGatewayUrl() {
@@ -1105,7 +1155,10 @@
         init() {
             document.addEventListener('visibilitychange', () => {
                 if (document.visibilityState === 'visible') {
+                    this.syncHeartbeat();
                     this.handleWakeOrOnline();
+                } else {
+                    this.syncHeartbeat();
                 }
             });
             window.addEventListener('online', () => {
@@ -1113,6 +1166,22 @@
             });
 
             this.connect();
+        },
+
+        syncHeartbeat() {
+            const shouldBeat =
+                Boolean(this.socket && this.socket.readyState === WebSocket.OPEN) &&
+                document.visibilityState !== 'hidden';
+            if (shouldBeat && this.heartbeatTimer === null) {
+                this.heartbeatTimer = setInterval(() => {
+                    if (document.visibilityState !== 'hidden') {
+                        this.sendCommand('ping', 0);
+                    }
+                }, WS_HEARTBEAT_INTERVAL_MS);
+            } else if (!shouldBeat && this.heartbeatTimer !== null) {
+                clearInterval(this.heartbeatTimer);
+                this.heartbeatTimer = null;
+            }
         },
 
         handleWakeOrOnline() {
@@ -1164,6 +1233,7 @@
         onOpen() {
             this.backoffMs = WS_RECONNECT_MIN_MS;
             AppState.wsConnected = true;
+            this.syncHeartbeat();
             PowerControls.renderStatusBadge();
             Router.syncControlStates();
             this.sendCommand('get_state', 0);
@@ -1171,12 +1241,15 @@
 
         onClose() {
             this.socket = null;
+            this.syncHeartbeat();
             AppState.wsConnected = false;
             AppState.usbConnected = false;
             AppState.hasSyncedVolume = false;
             AppState.ampChannels = 0;
             AppState.supportedSourcesMask = SOURCE_MASK_ALL;
             AppState.isTestSwitching = false;
+            AppState.isSegmentLiked = false;
+            AppState.isUnmutedAbRunning = false;
 
             PowerControls.stopCountdownTimer();
             PowerControls.renderStatusBadge();
@@ -1207,7 +1280,7 @@
             } catch (_) {
                 return;
             }
-            if (!payload || typeof payload !== 'object') {
+            if (!payload || typeof payload !== 'object' || payload.pong) {
                 return;
             }
 
@@ -1306,9 +1379,9 @@
                 supported_sources: this.amp.supported_sources,
                 volume_db: this.amp.volume_db,
                 is_muted: this.amp.is_muted,
-                current_source: this.amp.current_source,
             };
             if (!masked) {
+                ampOut.current_source = this.amp.current_source;
                 ampOut.preset = this.amp.preset;
                 ampOut.eq_on = this.amp.eq_on.slice();
                 ampOut.preset_source = this.amp.preset_source.slice();
@@ -1329,6 +1402,8 @@
             switch (action) {
                 case 'get_state':
                     break;
+                case 'ping':
+                    return;
                 case 'set_power_mode':
                     this.power.mode = value;
                     this.power.relay_on = value !== POWER_MODE.FORCE_OFF;

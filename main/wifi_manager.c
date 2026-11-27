@@ -53,6 +53,7 @@
 #define WIFI_WORKER_POLL_MS 100U
 #define WIFI_RESET_HOLD_TICKS 50U /* 50 * 100 ms = 5.0 s */
 #define WIFI_STA_LISTEN_INTERVAL 3U
+#define WIFI_CLIENT_ACTIVE_WINDOW_MS 65000U /* Hold MIN_MODEM while UI open */
 
 /* Worker task notification bits */
 #define WIFI_EVT_ENABLE_AP (1UL << 0)
@@ -94,6 +95,7 @@ static esp_timer_handle_t s_ap_idle_timer = NULL;
 static esp_timer_handle_t s_ap_shutdown_timer = NULL;
 static esp_timer_handle_t s_provision_timer = NULL;
 static esp_timer_handle_t s_reset_defer_timer = NULL;
+static esp_timer_handle_t s_client_ps_timer = NULL;
 
 /* Protected by s_wifi_mutex */
 static bool s_ap_active = false;
@@ -102,6 +104,7 @@ static bool s_has_saved_creds = false;
 static bool s_active_provision_attempt = false;
 static bool s_scan_in_progress = false;
 static bool s_amp_standby = false;
+static bool s_client_recently_active = false;
 static bool s_eco_desired = false;
 static bool s_eco_suspended = false;
 static bool s_boot_btn_pressed = false;
@@ -276,6 +279,7 @@ static void sync_wifi_pm_and_ps(void) {
   bool ap_active = false;
   bool eco_suspended = false;
   bool amp_standby = false;
+  bool client_active = false;
 
   if (s_wifi_mutex == NULL) {
     return;
@@ -285,6 +289,7 @@ static void sync_wifi_pm_and_ps(void) {
   ap_active = s_ap_active;
   eco_suspended = s_eco_suspended;
   amp_standby = s_amp_standby;
+  client_active = s_client_recently_active;
   /* Hold ESP_PM_NO_LIGHT_SLEEP while SoftAP/Captive-DNS is serving clients or
    * while GPIO 0 is actively held down for the 5 s credential reset timer. */
   need_no_ls = s_ap_active || s_boot_btn_pressed;
@@ -300,8 +305,13 @@ static void sync_wifi_pm_and_ps(void) {
   xSemaphoreGive(s_wifi_mutex);
 
   if (!eco_suspended) {
-    wifi_ps_type_t ps_mode =
-        (!ap_active && amp_standby) ? WIFI_PS_MAX_MODEM : WIFI_PS_NONE;
+    wifi_ps_type_t ps_mode = WIFI_PS_NONE;
+    if (!ap_active && amp_standby) {
+      /* While a mobile/desktop browser is actively viewing the UI, use DTIM-1
+       * WIFI_PS_MIN_MODEM (~30 ms RTT, zero dropped ACKs, still Light Sleeping
+       * between beacons); drop to DTIM-3 WIFI_PS_MAX_MODEM once idle. */
+      ps_mode = client_active ? WIFI_PS_MIN_MODEM : WIFI_PS_MAX_MODEM;
+    }
     (void)esp_wifi_set_ps(ps_mode);
   }
 }
@@ -510,6 +520,16 @@ static void provision_timer_cb(void *arg) {
 static void reset_defer_timer_cb(void *arg) {
   (void)arg;
   notify_worker(WIFI_EVT_DO_RESET);
+}
+
+static void client_ps_timer_cb(void *arg) {
+  (void)arg;
+  if (s_wifi_mutex != NULL &&
+      xSemaphoreTake(s_wifi_mutex, portMAX_DELAY) == pdTRUE) {
+    s_client_recently_active = false;
+    xSemaphoreGive(s_wifi_mutex);
+  }
+  notify_worker(WIFI_EVT_SYNC_POWER);
 }
 
 static void enable_setup_ap(void) {
@@ -890,9 +910,13 @@ static void handle_eco_power_transition(void) {
       if (s_ap_shutdown_timer != NULL) {
         (void)esp_timer_stop(s_ap_shutdown_timer);
       }
+      if (s_client_ps_timer != NULL) {
+        (void)esp_timer_stop(s_client_ps_timer);
+      }
 
       xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
       s_eco_suspended = true;
+      s_client_recently_active = false;
       s_sta_connected = false;
       s_sta_ip[0] = '\0';
       s_state = WIFI_ONBOARD_STATE_IDLE;
@@ -1304,11 +1328,17 @@ esp_err_t wifi_manager_init_and_start(void) {
       .dispatch_method = ESP_TIMER_TASK,
       .name = "wifi_rst",
   };
+  const esp_timer_create_args_t client_ps_args = {
+      .callback = &client_ps_timer_cb,
+      .dispatch_method = ESP_TIMER_TASK,
+      .name = "wifi_cli_ps",
+  };
   ESP_ERROR_CHECK(esp_timer_create(&reconn_args, &s_reconnect_timer));
   ESP_ERROR_CHECK(esp_timer_create(&ap_idle_args, &s_ap_idle_timer));
   ESP_ERROR_CHECK(esp_timer_create(&shutdown_args, &s_ap_shutdown_timer));
   ESP_ERROR_CHECK(esp_timer_create(&prov_args, &s_provision_timer));
   ESP_ERROR_CHECK(esp_timer_create(&reset_args, &s_reset_defer_timer));
+  ESP_ERROR_CHECK(esp_timer_create(&client_ps_args, &s_client_ps_timer));
 
   s_sta_netif = esp_netif_create_default_wifi_sta();
   s_ap_netif = esp_netif_create_default_wifi_ap();
@@ -1388,6 +1418,26 @@ void wifi_manager_notify_portal_activity(void) {
     (void)esp_timer_stop(s_ap_idle_timer);
     (void)esp_timer_start_once(
         s_ap_idle_timer, (uint64_t)WIFI_AP_SAVED_CREDS_EXPIRE_MS * 1000ULL);
+  }
+}
+
+void wifi_manager_notify_client_activity(void) {
+  if (s_wifi_mutex == NULL || s_client_ps_timer == NULL) {
+    return;
+  }
+  bool need_sync = false;
+  if (xSemaphoreTake(s_wifi_mutex, portMAX_DELAY) == pdTRUE) {
+    if (!s_client_recently_active) {
+      s_client_recently_active = true;
+      need_sync = s_amp_standby && !s_eco_suspended && !s_ap_active;
+    }
+    xSemaphoreGive(s_wifi_mutex);
+  }
+  (void)esp_timer_stop(s_client_ps_timer);
+  (void)esp_timer_start_once(
+      s_client_ps_timer, (uint64_t)WIFI_CLIENT_ACTIVE_WINDOW_MS * 1000ULL);
+  if (need_sync) {
+    notify_worker(WIFI_EVT_SYNC_POWER);
   }
 }
 

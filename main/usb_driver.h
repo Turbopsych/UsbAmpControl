@@ -158,6 +158,12 @@ void usb_driver_get_state(usb_amp_state_t *out_state);
 void usb_driver_get_filter_name(char *out_name, size_t max_len);
 
 /**
+ * @brief Request an asynchronous 0x03 0x08 filter-name refresh from the DSP
+ *        (e.g. when exiting blind-test identity masking).
+ */
+void usb_driver_refresh_filter_name(void);
+
+/**
  * @brief Return true if the Hypex USB device is currently enumerated and open.
  */
 bool usb_driver_is_connected(void);
