@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "usb_amp_control_local")(type "KiCad")(uri "${KIPRJMOD}/usb_amp_control_local.kicad_sym")(options "")(descr "Project-local KiCad 10 symbols for UsbAmpControl Rev 2.0"))
+)

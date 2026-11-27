@@ -23,3 +23,12 @@ secrets.h
 __pycache__/
 *.py[cod]
 
+# KiCad temporary, lock, cache, backup, and local history files
+~*.lck
+*.lck
+*.kicad_prl
+*-backups/
+fp-info-cache
+.history/
+
+
