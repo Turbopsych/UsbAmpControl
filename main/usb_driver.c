@@ -18,7 +18,9 @@
 #include "freertos/task.h"
 #include "hal/usb_dwc_ll.h"
 #include "hal/usb_wrap_ll.h"
+#include "hypex_codec.h"
 #include "usb/usb_host.h"
+#include "utf8_sanitize.h"
 
 #define USB_OTG_DM_PIN GPIO_NUM_19
 #define USB_OTG_DP_PIN GPIO_NUM_20
@@ -32,20 +34,6 @@
 #define HYPEX_ALT_SETTING 0U
 #define HYPEX_EP_OUT_ADDR 0x01U
 #define HYPEX_EP_IN_ADDR 0x81U
-
-#define HYPEX_REPORT_ID_FILTER_NAME 0x03U
-#define HYPEX_REPORT_ID_STATE 0x05U
-#define HYPEX_REPORT_ID_DEVICE_INFO 0x06U
-#define HYPEX_CMD_GET_INFO_0 0x06U
-#define HYPEX_CMD_GET_INFO_1 0x01U
-#define HYPEX_CMD_GET_STATE_0 0x06U
-#define HYPEX_CMD_GET_STATE_1 0x02U
-#define HYPEX_CMD_GET_FILTER_0 0x03U
-#define HYPEX_CMD_GET_FILTER_1 0x08U
-/* Official HFD copies bytes [0..43] from IN 0x05 (preserving display/dim/system
- * settings at bytes [35..36]), zeroes read-only/scratch indices
- * [1, 5, 23, 26, 32, 33, 34], and zeroes live telemetry tail [44..63]. */
-#define HYPEX_SETTINGS_PAYLOAD_LEN 44U
 
 #define CLIENT_IDLE_WAIT_MS 100U
 #define STATE_ACK_TIMEOUT_MS 40U
@@ -245,136 +233,12 @@ static void notify_state_updated(void) {
  * 1. Hypex 64-Byte HID Protocol Codec & State Cache                          *
  * ========================================================================== */
 
-/**
- * @brief Copy and sanitize a raw USB filter-name byte slice into valid UTF-8.
- *
- * Stops at the first NUL byte, allows printable ASCII (0x20..0x7E) and valid
- * RFC 3629 multi-byte UTF-8 sequences, and replaces control or malformed bytes
- * with '?' so outbound WebSocket JSON frames never violate RFC 6455 UTF-8 rules.
- */
-static void sanitize_filter_name_utf8(const uint8_t *src, size_t max_src_bytes,
-                                      char *dst, size_t dst_size) {
-  if (dst == NULL || dst_size == 0U) {
-    return;
-  }
-
-  size_t out_idx = 0U;
-  size_t out_cap = dst_size - 1U;
-  size_t i = 0U;
-
-  while (i < max_src_bytes && out_idx < out_cap) {
-    uint8_t b0 = src[i];
-    if (b0 == 0x00U) {
-      break;
-    }
-
-    /* Printable ASCII */
-    if (b0 >= 0x20U && b0 <= 0x7EU) {
-      dst[out_idx++] = (char)b0;
-      i++;
-      continue;
-    }
-
-    /* 2-byte UTF-8: C2..DF, 80..BF */
-    if (b0 >= 0xC2U && b0 <= 0xDFU) {
-      if ((i + 1U) < max_src_bytes && (out_idx + 2U) <= out_cap) {
-        uint8_t b1 = src[i + 1U];
-        if ((b1 & 0xC0U) == 0x80U) {
-          dst[out_idx++] = (char)b0;
-          dst[out_idx++] = (char)b1;
-          i += 2U;
-          continue;
-        }
-      }
-      dst[out_idx++] = '?';
-      i++;
-      continue;
-    }
-
-    /* 3-byte UTF-8: E0..EF, excluding overlongs and UTF-16 surrogates */
-    if (b0 >= 0xE0U && b0 <= 0xEFU) {
-      if ((i + 2U) < max_src_bytes && (out_idx + 3U) <= out_cap) {
-        uint8_t b1 = src[i + 1U];
-        uint8_t b2 = src[i + 2U];
-        bool valid_b1 = ((b1 & 0xC0U) == 0x80U) &&
-                        !(b0 == 0xE0U && b1 < 0xA0U) &&
-                        !(b0 == 0xEDU && b1 >= 0xA0U);
-        if (valid_b1 && ((b2 & 0xC0U) == 0x80U)) {
-          dst[out_idx++] = (char)b0;
-          dst[out_idx++] = (char)b1;
-          dst[out_idx++] = (char)b2;
-          i += 3U;
-          continue;
-        }
-      }
-      dst[out_idx++] = '?';
-      i++;
-      continue;
-    }
-
-    /* 4-byte UTF-8: F0..F4, <= U+10FFFF */
-    if (b0 >= 0xF0U && b0 <= 0xF4U) {
-      if ((i + 3U) < max_src_bytes && (out_idx + 4U) <= out_cap) {
-        uint8_t b1 = src[i + 1U];
-        uint8_t b2 = src[i + 2U];
-        uint8_t b3 = src[i + 3U];
-        bool valid_b1 = ((b1 & 0xC0U) == 0x80U) &&
-                        !(b0 == 0xF0U && b1 < 0x90U) &&
-                        !(b0 == 0xF4U && b1 >= 0x90U);
-        if (valid_b1 && ((b2 & 0xC0U) == 0x80U) && ((b3 & 0xC0U) == 0x80U)) {
-          dst[out_idx++] = (char)b0;
-          dst[out_idx++] = (char)b1;
-          dst[out_idx++] = (char)b2;
-          dst[out_idx++] = (char)b3;
-          i += 4U;
-          continue;
-        }
-      }
-      dst[out_idx++] = '?';
-      i++;
-      continue;
-    }
-
-    /* Control characters (0x01..0x1F, 0x7F) or invalid UTF-8 bytes */
-    dst[out_idx++] = '?';
-    i++;
-  }
-
-  dst[out_idx] = '\0';
-}
-
-static void sanitize_shadow_reserved_bytes(uint8_t *buf) {
-  buf[0] = HYPEX_REPORT_ID_STATE;
-  buf[1] = 0x00;
-  buf[5] = 0x00;
-  buf[23] = 0x00;
-  buf[26] = 0x00;
-  buf[32] = 0x00;
-  buf[33] = 0x00;
-  buf[34] = 0x00;
-}
-
-static bool exported_amp_fields_differ(const uint8_t *a, const uint8_t *b) {
-  bool common_diff = (a[3] != b[3]) || (a[4] != b[4]) ||
-                     ((a[6] & 0x80U) != (b[6] & 0x80U));
-  if (common_diff) {
-    return true;
-  }
-  if (blind_test_should_mask_state()) {
-    /* Suppress preset/source/EQ change broadcasts during active blind tests so
-     * WebSocket frame counts never reveal whether X == A or X == B. */
-    return false;
-  }
-  return (a[2] != b[2]) || ((a[12] & 0x1FU) != (b[12] & 0x1FU)) ||
-         ((a[13] & 0x1FU) != (b[13] & 0x1FU)) ||
-         ((a[14] & 0x1FU) != (b[14] & 0x1FU)) || (a[50] != b[50]);
-}
-
 static bool cache_hypex_state_buffer(const uint8_t *data,
                                      bool sync_shadow_settings) {
   ESP_LOGD(TAG_DRIVER, "Received Hypex state report:");
   ESP_LOG_BUFFER_HEX_LEVEL(TAG_DRIVER, data, HYPEX_PACKET_SIZE, ESP_LOG_DEBUG);
 
+  bool mask_identity = blind_test_should_mask_state();
   bool state_changed = false;
   bool preset_changed = false;
   if (xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
@@ -382,7 +246,8 @@ static bool cache_hypex_state_buffer(const uint8_t *data,
     if (!first_valid && s_state_cache[2] != data[2]) {
       preset_changed = true;
     }
-    if (first_valid || exported_amp_fields_differ(data, s_state_cache)) {
+    if (first_valid ||
+        hypex_exported_fields_differ(data, s_state_cache, mask_identity)) {
       state_changed = true;
     }
     if (first_valid || memcmp(data, s_state_cache, HYPEX_PACKET_SIZE) != 0) {
@@ -391,7 +256,7 @@ static bool cache_hypex_state_buffer(const uint8_t *data,
 
     if (first_valid || sync_shadow_settings) {
       memcpy(s_shadow_settings, data, HYPEX_SETTINGS_PAYLOAD_LEN);
-      sanitize_shadow_reserved_bytes(s_shadow_settings);
+      hypex_sanitize_shadow_settings(s_shadow_settings);
     }
 
     s_has_valid_state = true;
@@ -409,20 +274,18 @@ static bool cache_hypex_state_buffer(const uint8_t *data,
 }
 
 static void build_hypex_settings_packet(uint8_t *packet) {
-  /* Settings write packets carry bytes [0..43] of the shadow settings (keeping
-   * display/dim/system config at [35..36]) while [44..63] telemetry is 0x00. */
-  memset(packet, 0x00, HYPEX_PACKET_SIZE);
+  uint8_t local_shadow[HYPEX_SETTINGS_PAYLOAD_LEN] = {0};
   if (xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
-    memcpy(packet, s_shadow_settings, HYPEX_SETTINGS_PAYLOAD_LEN);
+    memcpy(local_shadow, s_shadow_settings, HYPEX_SETTINGS_PAYLOAD_LEN);
     xSemaphoreGive(s_state_mutex);
   }
-  sanitize_shadow_reserved_bytes(packet);
+  hypex_build_settings_packet(local_shadow, packet);
 }
 
 static void commit_shadow_settings(const uint8_t *packet) {
   if (xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
     memcpy(s_shadow_settings, packet, HYPEX_SETTINGS_PAYLOAD_LEN);
-    sanitize_shadow_reserved_bytes(s_shadow_settings);
+    hypex_sanitize_shadow_settings(s_shadow_settings);
     xSemaphoreGive(s_state_mutex);
   }
 }
@@ -439,7 +302,7 @@ static void cache_filter_name(const uint8_t *data, size_t actual_bytes) {
   }
 
   char sanitized[HYPEX_FILTER_NAME_MAX_LEN];
-  sanitize_filter_name_utf8(&data[2], max_copy, sanitized, sizeof(sanitized));
+  utf8_sanitize_bytes(&data[2], max_copy, sanitized, sizeof(sanitized));
 
   bool changed = false;
   bool can_notify = false;
@@ -461,39 +324,13 @@ static void cache_filter_name(const uint8_t *data, size_t actual_bytes) {
 }
 
 static void cache_device_info(const uint8_t *data, size_t actual_bytes) {
-  if (actual_bytes < 16U) {
-    return;
-  }
-
-  /* Verified against live Hypex USBPcap captures:
-   * - FA253 (3-way): 06 12 05 06 32 03 ... 03 02 81 05 ...
-   *     byte[5]=3 channels, byte[13]=2 analog inputs (XLR, RCA),
-   *     byte[14] bit 0=1 (digital inputs SPDIF/AES/OPT/EXT present).
-   * - FA251 (1-way): 06 11 05 06 24 01 ... 03 03 80 05 ...
-   *     byte[5]=1 channel, byte[13]=3 analog inputs (XLR, RCA, High-Level),
-   *     byte[14] bit 0=0 (no digital inputs). */
-  uint8_t fw_minor = data[1];
-  uint8_t fw_major = data[2];
-  uint8_t channels = (data[5] <= 8U) ? data[5] : 0U;
-  uint8_t analog_inputs = data[13];
-  uint8_t input_flags = data[14];
-
+  uint8_t fw_major = 0U;
+  uint8_t fw_minor = 0U;
+  uint8_t channels = 0U;
   uint8_t mask = HYPEX_SOURCE_MASK_ALL;
-  if (analog_inputs >= 1U && analog_inputs <= 3U) {
-    mask = (uint8_t)HYPEX_SOURCE_BIT(SOURCE_SCAN);
-    for (uint8_t src = 1U; src <= analog_inputs; src++) {
-      mask |= (uint8_t)HYPEX_SOURCE_BIT(src);
-    }
-    if ((input_flags & 0x01U) != 0U) {
-      mask |= (uint8_t)(HYPEX_SOURCE_BIT(SOURCE_SPDIF) |
-                        HYPEX_SOURCE_BIT(SOURCE_AES) |
-                        HYPEX_SOURCE_BIT(SOURCE_OPT) |
-                        HYPEX_SOURCE_BIT(SOURCE_EXT));
-    }
-  } else if (channels == 1U) {
-    mask = HYPEX_SOURCE_MASK_1WAY;
-  } else if (channels == 2U || channels == 3U) {
-    mask = HYPEX_SOURCE_MASK_MULTIWAY;
+  if (!hypex_parse_device_info(data, actual_bytes, &fw_major, &fw_minor,
+                               &channels, &mask)) {
+    return;
   }
 
   bool changed = false;
@@ -512,8 +349,7 @@ static void cache_device_info(const uint8_t *data, size_t actual_bytes) {
            "Hypex DSP capabilities: %u-ch, fw %u.%u, analog=%u, digital=%u "
            "(source_mask=0x%02X)",
            (unsigned)channels, (unsigned)fw_major, (unsigned)fw_minor,
-           (unsigned)analog_inputs, (unsigned)(input_flags & 0x01U),
-           (unsigned)mask);
+           (unsigned)data[13], (unsigned)(data[14] & 0x01U), (unsigned)mask);
 
   if (changed && can_notify) {
     notify_state_updated();
@@ -531,17 +367,6 @@ static void clear_caches(void) {
     s_device_connected = false;
     xSemaphoreGive(s_state_mutex);
   }
-}
-
-static void encode_volume_in_packet(uint8_t *packet, int16_t volume_centi_db) {
-  if (volume_centi_db < HYPEX_VOLUME_MIN_CENTI_DB) {
-    volume_centi_db = HYPEX_VOLUME_MIN_CENTI_DB;
-  } else if (volume_centi_db > HYPEX_VOLUME_MAX_CENTI_DB) {
-    volume_centi_db = HYPEX_VOLUME_MAX_CENTI_DB;
-  }
-  uint16_t raw = (uint16_t)volume_centi_db;
-  packet[3] = (uint8_t)(raw & 0xFFU);
-  packet[4] = (uint8_t)((raw >> 8) & 0xFFU);
 }
 
 uint8_t usb_driver_get_supported_sources_mask(void) {
@@ -578,19 +403,7 @@ void usb_driver_get_state(usb_amp_state_t *out_state) {
                                             ? s_supported_sources_mask
                                             : HYPEX_SOURCE_MASK_ALL;
     if (s_has_valid_state) {
-      out_state->preset = (preset_t)s_state_cache[2];
-      int16_t centi_db =
-          (int16_t)(((uint16_t)s_state_cache[4] << 8) | s_state_cache[3]);
-      out_state->volume_centi_db = centi_db;
-      out_state->volume_db = (float)centi_db / 100.0f;
-      out_state->is_muted = (s_state_cache[6] & 0x80U) != 0;
-      out_state->current_source = (input_source_t)s_state_cache[50];
-      out_state->preset_source[0] = (input_source_t)(s_state_cache[12] & 0x0FU);
-      out_state->preset_source[1] = (input_source_t)(s_state_cache[13] & 0x0FU);
-      out_state->preset_source[2] = (input_source_t)(s_state_cache[14] & 0x0FU);
-      out_state->is_eq_on[0] = (s_state_cache[12] & 0x10U) != 0;
-      out_state->is_eq_on[1] = (s_state_cache[13] & 0x10U) != 0;
-      out_state->is_eq_on[2] = (s_state_cache[14] & 0x10U) != 0;
+      hypex_decode_state_report(s_state_cache, out_state);
     }
     memcpy(out_state->filter_name, s_filter_name,
            sizeof(out_state->filter_name));
@@ -799,43 +612,24 @@ esp_err_t usb_driver_enqueue_command(control_action_t command) {
     return ESP_ERR_INVALID_STATE;
   }
 
-  switch (command.action) {
-    case ACTION_SET_PRESET:
-      if (command.value < PRESET_1 || command.value > PRESET_3) {
-        ESP_LOGE(TAG_CLASS, "Invalid preset %d (expected 1..3).",
-                 (int)command.value);
-        return ESP_ERR_INVALID_ARG;
-      }
-      break;
-    case ACTION_SET_VOLUME:
-      if (command.value < HYPEX_VOLUME_MIN_CENTI_DB ||
-          command.value > HYPEX_VOLUME_MAX_CENTI_DB) {
-        ESP_LOGE(TAG_CLASS, "Invalid volume %d centi-dB (expected %d..%d).",
-                 (int)command.value, HYPEX_VOLUME_MIN_CENTI_DB,
-                 HYPEX_VOLUME_MAX_CENTI_DB);
-        return ESP_ERR_INVALID_ARG;
-      }
-      break;
-    case ACTION_SET_SOURCE_P1:
-    case ACTION_SET_SOURCE_P2:
-    case ACTION_SET_SOURCE_P3:
-      if (!usb_driver_is_source_supported(command.value)) {
-        ESP_LOGW(TAG_CLASS,
-                 "Rejected unsupported input source %d (mask=0x%02X).",
-                 (int)command.value,
-                 (unsigned)usb_driver_get_supported_sources_mask());
-        return ESP_ERR_INVALID_ARG;
-      }
-      break;
-    case ACTION_SET_MUTE:
-    case ACTION_SET_EQ_P1:
-    case ACTION_SET_EQ_P2:
-    case ACTION_SET_EQ_P3:
-      command.value = (command.value != 0) ? 1 : 0;
-      break;
-    default:
+  uint8_t src_mask = usb_driver_get_supported_sources_mask();
+  hypex_cmd_validation_t v = hypex_validate_command(&command, src_mask);
+  if (v != HYPEX_CMD_OK) {
+    if (v == HYPEX_CMD_ERR_PRESET) {
+      ESP_LOGE(TAG_CLASS, "Invalid preset %d (expected 1..3).",
+               (int)command.value);
+    } else if (v == HYPEX_CMD_ERR_VOLUME) {
+      ESP_LOGE(TAG_CLASS, "Invalid volume %d centi-dB (expected %d..%d).",
+               (int)command.value, HYPEX_VOLUME_MIN_CENTI_DB,
+               HYPEX_VOLUME_MAX_CENTI_DB);
+    } else if (v == HYPEX_CMD_ERR_SOURCE) {
+      ESP_LOGW(TAG_CLASS,
+               "Rejected unsupported input source %d (mask=0x%02X).",
+               (int)command.value, (unsigned)src_mask);
+    } else {
       ESP_LOGE(TAG_CLASS, "Unknown command action %d.", (int)command.action);
-      return ESP_ERR_INVALID_ARG;
+    }
+    return ESP_ERR_INVALID_ARG;
   }
 
   if (xQueueSend(s_command_queue, &command, 0) != pdPASS) {
@@ -856,56 +650,7 @@ esp_err_t usb_driver_enqueue_command(control_action_t command) {
 
 static void prepare_command_packet(uint8_t *buf, control_action_t command) {
   build_hypex_settings_packet(buf);
-
-  switch (command.action) {
-    case ACTION_SET_PRESET:
-      /* Decision #1: Switching presets ALWAYS preserves current volume */
-      buf[2] = (uint8_t)command.value;
-      break;
-
-    case ACTION_SET_VOLUME:
-      encode_volume_in_packet(buf, command.value);
-      break;
-
-    case ACTION_SET_MUTE: {
-      const uint8_t mask = (1U << 7);
-      if (command.value != 0) {
-        buf[6] |= mask;
-      } else {
-        buf[6] &= (uint8_t)~mask;
-      }
-      break;
-    }
-
-    case ACTION_SET_SOURCE_P1:
-    case ACTION_SET_SOURCE_P2:
-    case ACTION_SET_SOURCE_P3: {
-      size_t preset_idx =
-          1U + (size_t)(command.action - ACTION_SET_SOURCE_P1); /* 1..3 */
-      size_t byte_idx = 11U + preset_idx;
-      buf[byte_idx] = (uint8_t)((buf[byte_idx] & 0xF0U) |
-                                ((uint8_t)command.value & 0x0FU));
-      break;
-    }
-
-    case ACTION_SET_EQ_P1:
-    case ACTION_SET_EQ_P2:
-    case ACTION_SET_EQ_P3: {
-      const uint8_t mask = (1U << 4);
-      size_t preset_idx =
-          1U + (size_t)(command.action - ACTION_SET_EQ_P1); /* 1..3 */
-      size_t byte_idx = 11U + preset_idx;
-      if (command.value != 0) {
-        buf[byte_idx] |= mask;
-      } else {
-        buf[byte_idx] &= (uint8_t)~mask;
-      }
-      break;
-    }
-
-    default:
-      break;
-  }
+  hypex_apply_command_to_packet(buf, command);
 }
 
 static void action_execute_command(class_driver_t *driver_obj) {

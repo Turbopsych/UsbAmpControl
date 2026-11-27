@@ -1,4 +1,5 @@
 #include "power_control.h"
+#include "power_logic.h"
 
 #include <inttypes.h>
 #include <stdbool.h>
@@ -149,22 +150,7 @@ static uint8_t sample_raw_trigger_preset(bool *out_multi_active) {
   bool p1 = (gpio_get_level(POWER_TRIGGER_PIN_PRESET_1) == 0);
   bool p2 = (gpio_get_level(POWER_TRIGGER_PIN_PRESET_2) == 0);
   bool p3 = (gpio_get_level(POWER_TRIGGER_PIN_PRESET_3) == 0);
-
-  unsigned active_count = (p1 ? 1U : 0U) + (p2 ? 1U : 0U) + (p3 ? 1U : 0U);
-  if (out_multi_active != NULL) {
-    *out_multi_active = (active_count > 1U);
-  }
-
-  if (p1) {
-    return 1;
-  }
-  if (p2) {
-    return 2;
-  }
-  if (p3) {
-    return 3;
-  }
-  return 0;
+  return power_encode_trigger_priority(p1, p2, p3, out_multi_active);
 }
 
 static void trigger_gpio_isr_handler(void *arg) {
@@ -405,17 +391,9 @@ static void trigger_monitor_task(void *arg) {
         multi_trigger_logged = false;
       }
 
-      if (raw_trigger == candidate_trigger) {
-        if (stable_samples < TRIGGER_DEBOUNCE_SAMPLES) {
-          stable_samples++;
-        }
-        if (stable_samples >= TRIGGER_DEBOUNCE_SAMPLES) {
-          debounced_trigger = candidate_trigger;
-        }
-      } else {
-        candidate_trigger = raw_trigger;
-        stable_samples = 1U;
-      }
+      (void)power_debounce_step(raw_trigger, TRIGGER_DEBOUNCE_SAMPLES,
+                                &debounced_trigger, &candidate_trigger,
+                                &stable_samples);
     }
 
     power_mode_t mode = power_control_get_mode();

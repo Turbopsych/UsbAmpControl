@@ -1,6 +1,9 @@
 idf_component_register(
   SRCS
     "main.c"
+    "hypex_codec.c"
+    "utf8_sanitize.c"
+    "web_security.c"
     "power_control.c"
     "usb_driver.c"
     "wifi_manager.c"

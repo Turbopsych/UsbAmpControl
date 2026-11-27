@@ -21,6 +21,7 @@
 - Activate the local ESP-IDF environment (`C:\Espressif\tools\Microsoft.v5.4.4.PowerShell_profile.ps1`) and build directly in `C:\dev\UsbAmpControl` using `idf.py build` (see `.agents/skills/espidf-workflow/SKILL.md`). Keep intentional Kconfig settings synchronized in `sdkconfig.defaults`.
 - Wi-Fi credentials are provisioned at runtime in NVS via the `/setup` captive portal (no `secrets.h` required at build time).
 - Always run `idf.py build` and verify zero build errors after modifying C code, CMake files, or embedded web assets (`index.html`, `index.css`, `index.js`, `onboarding.html`).
+- Run native host C unit tests (`cmake -S tests -B tests/build -G Ninja`, `cmake --build tests/build`, `ctest --test-dir tests/build --output-on-failure`) after modifying pure protocol, math, UTF-8/security, or trigger logic (`main/hypex_codec.*`, `main/utf8_sanitize.*`, `main/blind_test_math.h`, `main/web_security.*`, `main/power_logic.h`).
 
 ## Git & Security
 - Repository: `origin` → `Turbopsych/UsbAmpControl` (public GitHub repository, branch `main`).

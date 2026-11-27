@@ -1,0 +1,84 @@
+#include "test_harness.h"
+#include "utf8_sanitize.h"
+#include "web_security.h"
+
+static void test_utf8_valid_and_malformed_sequences(void) {
+  char out[64];
+
+  /* Valid ASCII + 2-byte ("ä" C3 A4) + 3-byte ("€" E2 82 AC) + 4-byte (F0 9F 8E B5) */
+  const char *valid = "LRAI_\xC3\xA4_\xE2\x82\xAC_\xF0\x9F\x8E\xB5";
+  utf8_sanitize_cstr(valid, out, sizeof(out));
+  TEST_ASSERT_STR_EQ(out, valid);
+
+  /* Reject overlong 2-byte (C0 AF), UTF-16 surrogate (ED A0 80), >U+10FFFF (F4 90 80 80),
+   * and control char (0x07) -> each invalid byte replaced with '?' */
+  const uint8_t bad[] = {'A',  0xC0, 0xAF, 'B',  0xED, 0xA0, 0x80, 'C',
+                         0xF4, 0x90, 0x80, 0x80, 0x07, 'Z',  0x00};
+  utf8_sanitize_bytes(bad, sizeof(bad), out, sizeof(out));
+  TEST_ASSERT_STR_EQ(out, "A??B???C?????Z");
+
+  /* Clean codepoint-boundary truncation: dst_size = 4 (3 chars max) with "AB" + "€" (3B)
+   * must stop cleanly at "AB" without splitting E2 82 AC or appending '?' */
+  char tiny[4];
+  utf8_sanitize_cstr("AB\xE2\x82\xAC", tiny, sizeof(tiny));
+  TEST_ASSERT_STR_EQ(tiny, "AB");
+
+  /* Genuinely truncated source buffer ("AB" + incomplete E2 82, len=4) emits '?' */
+  const uint8_t trunc_src[] = {'A', 'B', 0xE2, 0x82};
+  utf8_sanitize_bytes(trunc_src, sizeof(trunc_src), out, sizeof(out));
+  TEST_ASSERT_STR_EQ(out, "AB??");
+}
+
+static void test_host_and_origin_validation(void) {
+  /* RFC 5737 TEST-NET-1 documentation IP for STA IP tests */
+  const char *sta_ip = "192.0.2.42";
+  const char *ap_ip = "192.168.4.1";
+
+  /* Legitimate mDNS, STA IP, and IPv6 literal hosts */
+  TEST_ASSERT(web_is_allowed_host_authority("amp.local", "amp", ap_ip, false, sta_ip));
+  TEST_ASSERT(web_is_allowed_host_authority("AMP.LOCAL:80", "amp", ap_ip, false, sta_ip));
+  TEST_ASSERT(web_is_allowed_host_authority("amp.local.", "amp", ap_ip, false, sta_ip));
+  TEST_ASSERT(web_is_allowed_host_authority("amp", "amp", ap_ip, false, sta_ip));
+  TEST_ASSERT(web_is_allowed_host_authority("192.0.2.42:80", "amp", ap_ip, false, sta_ip));
+  TEST_ASSERT(web_is_allowed_host_authority("[fe80::1]", "amp", ap_ip, false, sta_ip));
+  TEST_ASSERT(web_is_allowed_host_authority("[fe80::1]:80", "amp", ap_ip, false, sta_ip));
+
+  /* SoftAP IP allowed ONLY while onboarding SoftAP is active */
+  TEST_ASSERT(!web_is_allowed_host_authority("192.168.4.1", "amp", ap_ip, false, sta_ip));
+  TEST_ASSERT(web_is_allowed_host_authority("192.168.4.1", "amp", ap_ip, true, sta_ip));
+
+  /* Reject DNS-rebinding hosts & malformed port suffixes */
+  TEST_ASSERT(!web_is_allowed_host_authority("amp.local.evil.example", "amp", ap_ip, true, sta_ip));
+  TEST_ASSERT(!web_is_allowed_host_authority("evil-amp.local", "amp", ap_ip, true, sta_ip));
+  TEST_ASSERT(!web_is_allowed_host_authority("amp.local:0", "amp", ap_ip, false, sta_ip));
+  TEST_ASSERT(!web_is_allowed_host_authority("amp.local:70000", "amp", ap_ip, false, sta_ip));
+  TEST_ASSERT(!web_is_allowed_host_authority("amp.local:abc", "amp", ap_ip, false, sta_ip));
+  TEST_ASSERT(!web_is_allowed_host_authority("[]:80", "amp", ap_ip, false, sta_ip));
+
+  /* Origin validation */
+  TEST_ASSERT(web_is_allowed_origin_header("http://amp.local", "amp", ap_ip, false, sta_ip));
+  TEST_ASSERT(web_is_allowed_origin_header("http://192.0.2.42", "amp", ap_ip, false, sta_ip));
+  TEST_ASSERT(!web_is_allowed_origin_header("http://evil.example", "amp", ap_ip, true, sta_ip));
+  TEST_ASSERT(!web_is_allowed_origin_header("http://amp.local@evil.example", "amp", ap_ip, true, sta_ip));
+  TEST_ASSERT(!web_is_allowed_origin_header("http://amp.local/evil", "amp", ap_ip, true, sta_ip));
+  TEST_ASSERT(!web_is_allowed_origin_header("ws://amp.local", "amp", ap_ip, true, sta_ip));
+}
+
+static void test_bounded_double_int_parser(void) {
+  int out = 0;
+  TEST_ASSERT(web_parse_bounded_double_int(-9900.0, -9900, 1800, &out) &&
+              out == -9900);
+  TEST_ASSERT(web_parse_bounded_double_int(1800.0, -9900, 1800, &out) &&
+              out == 1800);
+  TEST_ASSERT(!web_parse_bounded_double_int(-9901.0, -9900, 1800, &out));
+  TEST_ASSERT(!web_parse_bounded_double_int(12.5, -9900, 1800, &out));
+  TEST_ASSERT(!web_parse_bounded_double_int((double)NAN, -9900, 1800, &out));
+  TEST_ASSERT(!web_parse_bounded_double_int((double)INFINITY, -9900, 1800, &out));
+}
+
+int main(void) {
+  RUN_TEST(test_utf8_valid_and_malformed_sequences);
+  RUN_TEST(test_host_and_origin_validation);
+  RUN_TEST(test_bounded_double_int_parser);
+  TEST_MAIN_END("test_utf8_and_security");
+}

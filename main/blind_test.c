@@ -1,4 +1,5 @@
 #include "blind_test.h"
+#include "blind_test_math.h"
 
 #include <inttypes.h>
 #include <math.h>
@@ -73,17 +74,11 @@ static int64_t s_next_ab_switch_ms = 0;
 static int64_t bt_now_ms(void) { return esp_timer_get_time() / 1000LL; }
 
 static uint32_t clamp_u32_ms(int64_t delta_ms) {
-  if (delta_ms <= 0) {
-    return 0U;
-  }
-  if (delta_ms > (int64_t)UINT32_MAX) {
-    return UINT32_MAX;
-  }
-  return (uint32_t)delta_ms;
+  return blind_test_clamp_u32_ms(delta_ms);
 }
 
 static uint32_t sat_add_u32(uint32_t a, uint32_t b) {
-  return (UINT32_MAX - a < b) ? UINT32_MAX : (a + b);
+  return blind_test_sat_add_u32(a, b);
 }
 
 static void notify_blind_test_changed(void) {
@@ -93,9 +88,7 @@ static void notify_blind_test_changed(void) {
 }
 
 static bool is_valid_preset_pair(uint8_t preset_a, uint8_t preset_b) {
-  return (preset_a >= PRESET_1 && preset_a <= PRESET_3 &&
-          preset_b >= PRESET_1 && preset_b <= PRESET_3 &&
-          preset_a != preset_b);
+  return blind_test_is_valid_preset_pair(preset_a, preset_b);
 }
 
 /* Strictly i.i.d. Bernoulli(0.5) draw required for ABX binomial validity */
@@ -107,19 +100,9 @@ static uint8_t pick_random_preset(uint8_t preset_a, uint8_t preset_b) {
  * remain unpredictable while preventing 6:0 / 5:1 starvation on short runs). */
 static uint8_t pick_balanced_ab_preset_locked(uint8_t preset_a,
                                               uint8_t preset_b) {
-  uint8_t chosen = pick_random_preset(preset_a, preset_b);
-  if (s_ab_last_picked_preset != PRESET_NONE &&
-      s_ab_consecutive_count >= AB_MAX_CONSECUTIVE_SAME &&
-      chosen == s_ab_last_picked_preset) {
-    chosen = (s_ab_last_picked_preset == preset_a) ? preset_b : preset_a;
-  }
-  if (chosen == s_ab_last_picked_preset) {
-    s_ab_consecutive_count++;
-  } else {
-    s_ab_last_picked_preset = chosen;
-    s_ab_consecutive_count = 1U;
-  }
-  return chosen;
+  return blind_test_pick_balanced_preset(
+      preset_a, preset_b, (uint8_t)(esp_random() & 1U), AB_MAX_CONSECUTIVE_SAME,
+      &s_ab_last_picked_preset, &s_ab_consecutive_count);
 }
 
 static int64_t compute_next_ab_switch_ms(const blind_ab_config_t *cfg,
@@ -129,38 +112,8 @@ static int64_t compute_next_ab_switch_ms(const blind_ab_config_t *cfg,
   return base_ms + (int64_t)delay_s * 1000LL;
 }
 
-/**
- * @brief Compute one-sided upper-tail binomial p-value P(X >= k | n, p = 0.5).
- *
- * Uses log-space recurrence so large trial counts never overflow IEEE-754 double
- * and guarantees a finite [0.0, 1.0] result (1.0 when n == 0 or k == 0).
- */
 static double compute_abx_p_value(uint16_t n, uint16_t k) {
-  if (n == 0U || k == 0U) {
-    return 1.0;
-  }
-  if (k > n) {
-    return 0.0;
-  }
-
-  const double ln2 = 0.69314718055994530942;
-  double ln_pmf = -(double)n * ln2;
-  double tail_sum = 0.0;
-
-  for (uint16_t i = 1U; i <= n; i++) {
-    ln_pmf += log((double)(n - i + 1U) / (double)i);
-    if (i >= k) {
-      tail_sum += exp(ln_pmf);
-    }
-  }
-
-  if (!isfinite(tail_sum) || tail_sum > 1.0) {
-    return 1.0;
-  }
-  if (tail_sum < 0.0) {
-    return 0.0;
-  }
-  return tail_sum;
+  return blind_test_compute_abx_p_value(n, k);
 }
 
 /* Must be called with s_mutex held */

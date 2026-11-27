@@ -11,6 +11,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "sdkconfig.h"
+#include "utf8_sanitize.h"
+#include "web_security.h"
 #include "wifi_manager.h"
 
 #define HTTPD_SERVER_CORE_ID 0
@@ -68,162 +70,32 @@ static void secure_zero_memory(void *ptr, size_t len) {
   }
 }
 
-/**
- * @brief Sanitize an arbitrary C-string so it contains only valid UTF-8 and
- * printable characters, preventing RFC 6455 1007 WebSocket disconnects.
- */
 static void sanitize_utf8_string(const char *src, char *dst, size_t dst_size) {
-  if (dst_size == 0) {
-    return;
-  }
-  if (src == NULL) {
-    dst[0] = '\0';
-    return;
-  }
-
-  size_t i = 0;
-  size_t o = 0;
-  while (src[i] != '\0' && o + 1 < dst_size) {
-    uint8_t b0 = (uint8_t)src[i];
-    if (b0 < 0x80U) {
-      dst[o++] = (b0 >= 0x20U && b0 != 0x7FU) ? (char)b0 : '?';
-      i += 1;
-    } else if ((b0 & 0xE0U) == 0xC0U && b0 >= 0xC2U) {
-      uint8_t b1 = (uint8_t)src[i + 1];
-      if ((b1 & 0xC0U) == 0x80U && o + 2 < dst_size) {
-        dst[o++] = (char)b0;
-        dst[o++] = (char)b1;
-        i += 2;
-      } else {
-        dst[o++] = '?';
-        i += 1;
-      }
-    } else if ((b0 & 0xF0U) == 0xE0U) {
-      uint8_t b1 = (uint8_t)src[i + 1];
-      if ((b1 & 0xC0U) == 0x80U) {
-        uint8_t b2 = (uint8_t)src[i + 2];
-        bool valid = ((b2 & 0xC0U) == 0x80U) &&
-                     !(b0 == 0xE0U && b1 < 0xA0U) &&
-                     !(b0 == 0xEDU && b1 >= 0xA0U);
-        if (valid && o + 3 < dst_size) {
-          dst[o++] = (char)b0;
-          dst[o++] = (char)b1;
-          dst[o++] = (char)b2;
-          i += 3;
-        } else {
-          dst[o++] = '?';
-          i += 1;
-        }
-      } else {
-        dst[o++] = '?';
-        i += 1;
-      }
-    } else if ((b0 & 0xF8U) == 0xF0U && b0 <= 0xF4U) {
-      uint8_t b1 = (uint8_t)src[i + 1];
-      if ((b1 & 0xC0U) == 0x80U) {
-        uint8_t b2 = (uint8_t)src[i + 2];
-        if ((b2 & 0xC0U) == 0x80U) {
-          uint8_t b3 = (uint8_t)src[i + 3];
-          bool valid = ((b3 & 0xC0U) == 0x80U) &&
-                       !(b0 == 0xF0U && b1 < 0x90U) &&
-                       !(b0 == 0xF4U && b1 >= 0x90U);
-          if (valid && o + 4 < dst_size) {
-            dst[o++] = (char)b0;
-            dst[o++] = (char)b1;
-            dst[o++] = (char)b2;
-            dst[o++] = (char)b3;
-            i += 4;
-          } else {
-            dst[o++] = '?';
-            i += 1;
-          }
-        } else {
-          dst[o++] = '?';
-          i += 1;
-        }
-      } else {
-        dst[o++] = '?';
-        i += 1;
-      }
-    } else {
-      dst[o++] = '?';
-      i += 1;
-    }
-  }
-  dst[o] = '\0';
+  utf8_sanitize_cstr(src, dst, dst_size);
 }
 
 static bool is_allowed_host_authority(const char *authority) {
-  if (authority == NULL || authority[0] == '\0') {
-    return false;
-  }
-
-  /* Allow bracketed IPv6 literal addresses (cannot be forged via DNS rebinding) */
-  if (authority[0] == '[') {
-    const char *close_bracket = strchr(authority, ']');
-    return (close_bracket != NULL &&
-            (close_bracket[1] == '\0' || close_bracket[1] == ':'));
-  }
-
-  const char *colon = strchr(authority, ':');
-  size_t host_len = (colon != NULL) ? (size_t)(colon - authority)
-                                    : strlen(authority);
-  /* Strip optional trailing DNS dot (e.g. amp.local.) */
-  if (host_len > 0 && authority[host_len - 1] == '.') {
-    host_len--;
-  }
-  if (host_len == 0 || host_len >= 64) {
-    return false;
-  }
-
-  char host[64];
-  memcpy(host, authority, host_len);
-  host[host_len] = '\0';
-
-  if (strcasecmp(host, WIFI_MDNS_HOSTNAME ".local") == 0 ||
-      strcasecmp(host, WIFI_MDNS_HOSTNAME) == 0) {
-    return true;
-  }
-
-  if (wifi_manager_is_ap_active() &&
-      strcmp(host, WIFI_SETUP_AP_IP_STR) == 0) {
-    return true;
-  }
-
   char sta_ip[20] = {0};
+  const char *sta_ip_ptr = NULL;
   if (wifi_manager_get_ip_str(sta_ip, sizeof(sta_ip)) == ESP_OK &&
-      sta_ip[0] != '\0' && strcmp(host, sta_ip) == 0) {
-    return true;
+      sta_ip[0] != '\0') {
+    sta_ip_ptr = sta_ip;
   }
-
-  return false;
+  return web_is_allowed_host_authority(
+      authority, WIFI_MDNS_HOSTNAME, WIFI_SETUP_AP_IP_STR,
+      wifi_manager_is_ap_active(), sta_ip_ptr);
 }
 
 static bool is_allowed_origin_header(const char *origin_hdr) {
-  if (origin_hdr == NULL || origin_hdr[0] == '\0') {
-    return false;
+  char sta_ip[20] = {0};
+  const char *sta_ip_ptr = NULL;
+  if (wifi_manager_get_ip_str(sta_ip, sizeof(sta_ip)) == ESP_OK &&
+      sta_ip[0] != '\0') {
+    sta_ip_ptr = sta_ip;
   }
-
-  const char *authority = NULL;
-  if (strncasecmp(origin_hdr, "http://", 7) == 0) {
-    authority = origin_hdr + 7;
-  } else if (strncasecmp(origin_hdr, "https://", 8) == 0) {
-    authority = origin_hdr + 8;
-  } else {
-    return false;
-  }
-
-  char origin_auth[96] = {0};
-  const char *slash = strchr(authority, '/');
-  size_t auth_len =
-      (slash != NULL) ? (size_t)(slash - authority) : strlen(authority);
-  if (auth_len == 0 || auth_len >= sizeof(origin_auth)) {
-    return false;
-  }
-  memcpy(origin_auth, authority, auth_len);
-  origin_auth[auth_len] = '\0';
-
-  return is_allowed_host_authority(origin_auth);
+  return web_is_allowed_origin_header(
+      origin_hdr, WIFI_MDNS_HOSTNAME, WIFI_SETUP_AP_IP_STR,
+      wifi_manager_is_ap_active(), sta_ip_ptr);
 }
 
 static esp_err_t validate_ws_handshake_headers(httpd_req_t *req) {
@@ -632,19 +504,11 @@ static void send_unicast_state_to_client(httpd_req_t *req) {
 
 static bool json_parse_bounded_int(const cJSON *item, int min_val, int max_val,
                                    int *out_val) {
-  if (!cJSON_IsNumber(item) || out_val == NULL) {
+  if (!cJSON_IsNumber(item)) {
     return false;
   }
-  double d = item->valuedouble;
-  if (!isfinite(d) || d < (double)min_val || d > (double)max_val) {
-    return false;
-  }
-  int iv = (int)d;
-  if ((double)iv != d) {
-    return false;
-  }
-  *out_val = iv;
-  return true;
+  return web_parse_bounded_double_int(item->valuedouble, min_val, max_val,
+                                      out_val);
 }
 
 static bool json_parse_bool_flag(const cJSON *item, bool *out_val) {

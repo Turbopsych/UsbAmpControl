@@ -4,6 +4,7 @@
 # ESP-IDF build files
 /build/
 /dist/
+/tests/build/
 .clangd
 
 # ESP-IDF temporary files and local configs
