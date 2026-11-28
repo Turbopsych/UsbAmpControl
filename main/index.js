@@ -727,12 +727,18 @@
 
             const isMasked = AppState.usbConnected && typeof amp.preset !== 'number';
             AppState.isIdentityMasked = isMasked;
+            const nameEl = document.getElementById('deviceName');
+            const codeEl = document.getElementById('productCode');
+            const fwEl = document.getElementById('fwVersion');
             const filterEl = document.getElementById('filterName');
 
             if (!AppState.usbConnected) {
                 AppState.currentPreset = 0;
                 AppState.presetFirLoaded = [false, false, false];
                 AppState.presetFirOn = [false, false, false];
+                nameEl.textContent = '--';
+                codeEl.textContent = '--';
+                fwEl.textContent = '--';
                 filterEl.textContent =
                     usbOpen || AppState.power.relayOn ? 'Waiting for DSP…' : 'NOT CONNECTED';
                 [1, 2, 3].forEach((preset) => {
@@ -742,6 +748,9 @@
                 });
             } else if (isMasked) {
                 AppState.currentPreset = 0;
+                nameEl.textContent = amp.device_name || '--';
+                codeEl.textContent = amp.product_code || '--';
+                fwEl.textContent = amp.fw_version || '--';
                 filterEl.textContent = 'Hidden (Blind Test)';
                 [1, 2, 3].forEach((preset) => {
                     setPressedState(document.getElementById(`preset${preset}`), false);
@@ -750,6 +759,9 @@
                 });
             } else {
                 AppState.currentPreset = Number(amp.preset) || 0;
+                nameEl.textContent = amp.device_name || '--';
+                codeEl.textContent = amp.product_code || '--';
+                fwEl.textContent = amp.fw_version || '--';
                 filterEl.textContent = amp.filter_name ? amp.filter_name : 'Connected';
 
                 for (let i = 0; i < 3; i++) {
@@ -1432,6 +1444,10 @@
 
             PowerControls.stopCountdownTimer();
             PowerControls.renderStatusBadge();
+            document.getElementById('deviceName').textContent = '--';
+            document.getElementById('productCode').textContent = '--';
+            document.getElementById('fwVersion').textContent = '--';
+            document.getElementById('filterName').textContent = 'NOT CONNECTED';
             document.getElementById('volumeValue').textContent = '--.- dB';
             document.getElementById('volumeValue').classList.remove('volume-positive');
             Router.syncControlStates();
@@ -1502,6 +1518,9 @@
             fir_capable: true,
             amp_channels: 3,
             supported_sources: 0xF7,
+            device_name: 'DSP3-213 (FusionAmp)',
+            product_code: 'FA253',
+            fw_version: '5.83',
             filter_name: 'FA253 Studio 2-Way',
             is_muted: false,
             preset: 1,
@@ -1563,6 +1582,9 @@
                 fir_capable: this.amp.fir_capable,
                 amp_channels: this.amp.amp_channels,
                 supported_sources: this.amp.supported_sources,
+                device_name: this.amp.device_name,
+                product_code: this.amp.product_code,
+                fw_version: this.amp.fw_version,
                 volume_db: this.amp.volume_db,
                 is_muted: this.amp.is_muted,
             };

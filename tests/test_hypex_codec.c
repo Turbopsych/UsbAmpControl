@@ -76,6 +76,85 @@ static void test_device_info_fa253_fa251_and_legacy_fw(void) {
   TEST_ASSERT(!hypex_parse_device_info(fa253_info, 64U, &info));
 }
 
+static void test_device_identity_and_ext_product_code(void) {
+  char dev_name[HYPEX_DEVICE_NAME_MAX_LEN];
+  char fw_ver[HYPEX_FW_VERSION_MAX_LEN];
+  char prod_code[HYPEX_PRODUCT_CODE_MAX_LEN];
+
+  /* Real FA253 IN 0x06 + IN 0x66 (pkt[11]=0x06) -> DSP3-213 (FusionAmp), FA253, 5.83 */
+  uint8_t fa253_info[64] = {0};
+  fa253_info[0] = HYPEX_REPORT_ID_DEVICE_INFO;
+  fa253_info[1] = 0x12U;
+  fa253_info[2] = 5U;
+  fa253_info[3] = 6U;
+  fa253_info[4] = 0x32U;
+  fa253_info[5] = 3U;
+  fa253_info[13] = 2U;
+  fa253_info[14] = 0x81U;
+  fa253_info[15] = 5U;
+  fa253_info[17] = 83U;
+
+  hypex_device_info_t info;
+  TEST_ASSERT(hypex_parse_device_info(fa253_info, sizeof(fa253_info), &info));
+  hypex_format_device_identity(&info, dev_name, sizeof(dev_name), fw_ver,
+                               sizeof(fw_ver));
+  TEST_ASSERT_STR_EQ(dev_name, "DSP3-213 (FusionAmp)");
+  TEST_ASSERT_STR_EQ(fw_ver, "5.83");
+
+  uint8_t fa253_ext[64] = {0};
+  fa253_ext[0] = HYPEX_REPORT_ID_EXT_DEVICE_INFO;
+  fa253_ext[10] = 2U;
+  fa253_ext[11] = 0x06U;
+  fa253_ext[12] = 0x12U;
+  TEST_ASSERT(hypex_parse_ext_device_info(fa253_ext, sizeof(fa253_ext),
+                                          info.product_id, prod_code,
+                                          sizeof(prod_code)));
+  TEST_ASSERT_STR_EQ(prod_code, "FA253");
+
+  /* Real FA251 IN 0x66 (pkt[11]=0x04) + fallback fw_major.fw_minor when no bundle */
+  fa253_info[1] = 0x11U;
+  fa253_info[15] = 0U;
+  fa253_info[17] = 0U;
+  TEST_ASSERT(hypex_parse_device_info(fa253_info, sizeof(fa253_info), &info));
+  hypex_format_device_identity(&info, dev_name, sizeof(dev_name), fw_ver,
+                               sizeof(fw_ver));
+  TEST_ASSERT_STR_EQ(dev_name, "DSP3-213 (FusionAmp)");
+  TEST_ASSERT_STR_EQ(fw_ver, "5.6");
+
+  fa253_ext[11] = 0x04U;
+  fa253_ext[12] = 0x11U;
+  TEST_ASSERT(hypex_parse_ext_device_info(fa253_ext, sizeof(fa253_ext), 0U,
+                                          prod_code, sizeof(prod_code)));
+  TEST_ASSERT_STR_EQ(prod_code, "FA251");
+
+  /* Verify full FA122..FA503 table and 0xFF/0x1F unprogrammed flash handling */
+  const char *expected_fa[] = {"FA122", "FA123", "FA251", "FA252",
+                               "FA253", "FA501", "FA502", "FA503"};
+  for (uint8_t idx = 2U; idx <= 9U; idx++) {
+    fa253_ext[11] = idx;
+    TEST_ASSERT(hypex_parse_ext_device_info(fa253_ext, sizeof(fa253_ext), 0x12U,
+                                            prod_code, sizeof(prod_code)));
+    TEST_ASSERT_STR_EQ(prod_code, expected_fa[idx - 2U]);
+  }
+  fa253_ext[11] = 0xFFU;
+  TEST_ASSERT(hypex_parse_ext_device_info(fa253_ext, sizeof(fa253_ext), 0x12U,
+                                          prod_code, sizeof(prod_code)));
+  TEST_ASSERT_STR_EQ(prod_code, "Unknown");
+
+  /* Bootloader mode (fw_major == 0x63) */
+  fa253_info[2] = 0x63U;
+  fa253_info[4] = 0x32U;
+  TEST_ASSERT(hypex_parse_device_info(fa253_info, sizeof(fa253_info), &info));
+  hypex_format_device_identity(&info, dev_name, sizeof(dev_name), fw_ver,
+                               sizeof(fw_ver));
+  TEST_ASSERT_STR_EQ(dev_name, "Bootloader");
+  TEST_ASSERT_STR_EQ(fw_ver, "FABoot v3.2");
+
+  /* Truncated IN 0x66 rejected */
+  TEST_ASSERT(!hypex_parse_ext_device_info(fa253_ext, 12U, 0x12U, prod_code,
+                                           sizeof(prod_code)));
+}
+
 static void test_settings_packet_sanitization_and_preservation(void) {
   uint8_t raw_in05[64];
   for (size_t i = 0; i < 64U; i++) {
@@ -353,6 +432,7 @@ static void test_blind_test_side_channel_diff_suppression(void) {
 
 int main(void) {
   RUN_TEST(test_device_info_fa253_fa251_and_legacy_fw);
+  RUN_TEST(test_device_identity_and_ext_product_code);
   RUN_TEST(test_settings_packet_sanitization_and_preservation);
   RUN_TEST(test_fir_codec_and_toggle_commands);
   RUN_TEST(test_filter_name_0xff_flash_termination_and_30char_cap);

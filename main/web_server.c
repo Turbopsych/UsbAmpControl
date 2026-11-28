@@ -308,6 +308,17 @@ static cJSON *build_amp_state_json(const usb_amp_state_t *amp,
   cJSON_AddNumberToObject(amp_json, "volume_db", amp->volume_db);
   cJSON_AddBoolToObject(amp_json, "is_muted", amp->is_muted);
 
+  char safe_dev_name[HYPEX_DEVICE_NAME_MAX_LEN];
+  char safe_prod_code[HYPEX_PRODUCT_CODE_MAX_LEN];
+  char safe_fw_ver[HYPEX_FW_VERSION_MAX_LEN];
+  sanitize_utf8_string(amp->device_name, safe_dev_name, sizeof(safe_dev_name));
+  sanitize_utf8_string(amp->product_code, safe_prod_code,
+                       sizeof(safe_prod_code));
+  sanitize_utf8_string(amp->fw_version, safe_fw_ver, sizeof(safe_fw_ver));
+  cJSON_AddStringToObject(amp_json, "device_name", safe_dev_name);
+  cJSON_AddStringToObject(amp_json, "product_code", safe_prod_code);
+  cJSON_AddStringToObject(amp_json, "fw_version", safe_fw_ver);
+
   if (!mask_identity) {
     cJSON_AddNumberToObject(amp_json, "current_source", amp->current_source);
     cJSON_AddNumberToObject(amp_json, "preset", amp->preset);

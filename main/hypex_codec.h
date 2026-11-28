@@ -102,6 +102,22 @@ bool hypex_parse_device_info(const uint8_t *pkt, size_t actual_bytes,
                              hypex_device_info_t *out_info);
 
 /**
+ * @brief Format HFD-equivalent Device Info strings ("Name" and "FW Version")
+ *        from a parsed IN 0x06 @p info struct.
+ */
+void hypex_format_device_identity(const hypex_device_info_t *info,
+                                  char *out_name, size_t name_size,
+                                  char *out_fw, size_t fw_size);
+
+/**
+ * @brief Decode an IN 0x66 extended device-info report (from OUT 0x06 0x03)
+ *        into the HFD "Productcode" string (e.g. "FA253", "FA251").
+ */
+bool hypex_parse_ext_device_info(const uint8_t *pkt, size_t actual_bytes,
+                                 uint8_t product_id, char *out_product_code,
+                                 size_t out_size);
+
+/**
  * @brief Validate and normalize a control command against @p supported_sources_mask.
  */
 hypex_cmd_validation_t hypex_validate_command(control_action_t *inout_cmd,

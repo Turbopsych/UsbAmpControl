@@ -168,8 +168,57 @@ label > span:first-child {
     margin-bottom: 0;
 }
 
-.filter-row {
+.device-info-box {
+    background-color: #191919;
+    border: 1px solid #343434;
+    border-radius: 6px;
+    padding: 8px 11px;
     margin-bottom: 12px;
+}
+
+.device-info-heading {
+    margin-bottom: 5px;
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #a8a8a8;
+}
+
+.device-info-grid {
+    margin: 0;
+    display: grid;
+    gap: 4px;
+}
+
+.device-info-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    font-size: 0.9rem;
+    line-height: 1.35;
+}
+
+.device-info-row dt {
+    color: #b5b5b5;
+    font-weight: 500;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.device-info-row dd {
+    margin: 0;
+    color: #eaeaea;
+    font-weight: 600;
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+body.connected #productCode {
+    color: #03dac6;
 }
 
 .sub-metric {

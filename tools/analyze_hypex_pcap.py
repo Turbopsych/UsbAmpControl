@@ -66,8 +66,20 @@ EXPECTED_ZEROED_OUT_INDICES: Tuple[int, ...] = (
 )
 SETTINGS_PAYLOAD_LEN = 44
 DSP3_213_SETTINGS_END = 37
-KNOWN_REPORT_IDS: Set[int] = {0x03, 0x05, 0x06}
-HFD_DIAGNOSTIC_REPORT_IDS: Set[int] = {0x65, 0x66, 0x67, 0x6A}
+KNOWN_REPORT_IDS: Set[int] = {0x03, 0x05, 0x06, 0x66}
+HFD_DIAGNOSTIC_REPORT_IDS: Set[int] = {0x65, 0x67, 0x6A}
+DSP3_213_PRODUCT_CODES: Tuple[str, ...] = (
+    "Unknown",
+    "OEM DSP3-213",
+    "FA122",
+    "FA123",
+    "FA251",
+    "FA252",
+    "FA253",
+    "FA501",
+    "FA502",
+    "FA503",
+)
 
 
 def sanitize_shadow_settings(sim: bytearray) -> None:
@@ -789,6 +801,19 @@ def audit_hypex_traffic(
             device_capabilities = decode_device_info_0x06(buf)
             ev["capabilities"] = device_capabilities
 
+        elif is_in and rpt_id == 0x66 and len(buf) >= 13:
+            code_idx = buf[11] & 0x1F
+            if code_idx == 0x1F:
+                code_idx = 0
+            pcode = (
+                DSP3_213_PRODUCT_CODES[code_idx]
+                if code_idx < len(DSP3_213_PRODUCT_CODES)
+                else "Unknown"
+            )
+            ev["product_code"] = pcode
+            if device_capabilities is not None:
+                device_capabilities["product_code"] = pcode
+
         elif is_out and rpt_id == 0x65 and len(buf) >= 4:
             last_out_0x65_addr = (buf[3] << 8) | buf[2]
 
@@ -808,10 +833,10 @@ def audit_hypex_traffic(
                 divergences.append(
                     f"Frame #{pkt.frame_no} (OUT 0x01): unknown report 0x06 subcmd 0x{buf[1]:02X}."
                 )
-            elif len(buf) >= 2 and buf[1] not in (0x01, 0x02):
+            elif len(buf) >= 2 and buf[1] not in (0x01, 0x02, 0x03):
                 notes.append(
                     f"Frame #{pkt.frame_no} (OUT 0x01): HFD metadata query 0x06 0x{buf[1]:02X} "
-                    f"(usb_driver.c uses 0x06 0x01 for capabilities and 0x06 0x02 for runtime state)."
+                    f"(usb_driver.c uses 0x06 0x01..0x03 for capabilities/state/productcode)."
                 )
             if any(b != 0 for b in buf[2:]):
                 notes.append(
@@ -1097,8 +1122,9 @@ def print_report(path: str, total_pkts: int, report: Dict[str, Any], verbose: bo
     cap = report.get("device_capabilities")
     if cap:
         bundle_s = f" (bundle {cap['bundle_version']})" if cap.get("bundle_version") else ""
+        pcode_s = f", productcode={cap['product_code']}" if cap.get("product_code") else ""
         print(
-            f"  Capabilities 0x06 : product={cap['product_id']}, {cap['channels']}-ch, "
+            f"  Capabilities 0x06 : product={cap['product_id']}{pcode_s}, {cap['channels']}-ch, "
             f"fw {cap['fw_version']}{bundle_s}, fir_capable={cap['fir_capable']}, "
             f"mask={cap['supported_sources_mask']} ({', '.join(cap['supported_sources'])})"
         )

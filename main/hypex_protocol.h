@@ -8,6 +8,9 @@
 #define HYPEX_PACKET_SIZE 64
 #define HYPEX_FILTER_NAME_MAX_CHARS 30U
 #define HYPEX_FILTER_NAME_MAX_LEN 64
+#define HYPEX_DEVICE_NAME_MAX_LEN 24
+#define HYPEX_PRODUCT_CODE_MAX_LEN 16
+#define HYPEX_FW_VERSION_MAX_LEN 16
 #define HYPEX_SETTINGS_PAYLOAD_LEN 44U
 #define HYPEX_DSP3_213_SETTINGS_END 37U
 
@@ -26,11 +29,14 @@
 #define HYPEX_REPORT_ID_FILTER_NAME 0x03U
 #define HYPEX_REPORT_ID_STATE 0x05U
 #define HYPEX_REPORT_ID_DEVICE_INFO 0x06U
+#define HYPEX_REPORT_ID_EXT_DEVICE_INFO 0x66U
 
 #define HYPEX_CMD_GET_INFO_0 0x06U
 #define HYPEX_CMD_GET_INFO_1 0x01U
 #define HYPEX_CMD_GET_STATE_0 0x06U
 #define HYPEX_CMD_GET_STATE_1 0x02U
+#define HYPEX_CMD_GET_EXT_INFO_0 0x06U
+#define HYPEX_CMD_GET_EXT_INFO_1 0x03U
 #define HYPEX_CMD_GET_FILTER_0 0x03U
 #define HYPEX_CMD_GET_FILTER_1 0x08U
 
@@ -113,6 +119,9 @@ typedef struct {
   uint8_t fir_enabled_mask[3];
   bool is_fir_loaded[3];
   bool is_fir_on[3];
+  char device_name[HYPEX_DEVICE_NAME_MAX_LEN];
+  char product_code[HYPEX_PRODUCT_CODE_MAX_LEN];
+  char fw_version[HYPEX_FW_VERSION_MAX_LEN];
   char filter_name[HYPEX_FILTER_NAME_MAX_LEN];
 } usb_amp_state_t;
 

@@ -1,8 +1,17 @@
 #include "hypex_codec.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "utf8_sanitize.h"
+
+static bool is_dsp3_213_product(uint8_t product_id) {
+  return (product_id >= 0x10U && product_id <= 0x1AU) || (product_id == 0x90U);
+}
+
+static bool is_dsp3_224_product(uint8_t product_id) {
+  return (product_id >= 0x20U && product_id <= 0x22U);
+}
 
 static uint8_t fir_channel_limit_mask(uint8_t amp_channels) {
   if (amp_channels >= 1U && amp_channels <= 3U) {
@@ -322,6 +331,141 @@ bool hypex_parse_device_info(const uint8_t *pkt, size_t actual_bytes,
     }
   }
 
+  return true;
+}
+
+void hypex_format_device_identity(const hypex_device_info_t *info,
+                                  char *out_name, size_t name_size,
+                                  char *out_fw, size_t fw_size) {
+  if (out_name != NULL && name_size > 0U) {
+    out_name[0] = '\0';
+  }
+  if (out_fw != NULL && fw_size > 0U) {
+    out_fw[0] = '\0';
+  }
+  if (info == NULL) {
+    return;
+  }
+
+  bool dsp213 = is_dsp3_213_product(info->product_id);
+  bool dsp224 = is_dsp3_224_product(info->product_id);
+
+  /* Bootloader mode (fw_major == 0x63 == 99, verified at HFD.exe 0x00cfe820) */
+  if (info->fw_major == 0x63U) {
+    if (out_name != NULL && name_size > 0U) {
+      (void)snprintf(out_name, name_size, "Bootloader");
+    }
+    if (out_fw != NULL && fw_size > 0U) {
+      unsigned bl_maj = (unsigned)((info->fw_build >> 4) & 0x0FU);
+      unsigned bl_min = (unsigned)(info->fw_build & 0x0FU);
+      (void)snprintf(out_fw, fw_size,
+                     dsp213 ? "FABoot v%u.%u" : "DSP3-Boot v%u.%u", bl_maj,
+                     bl_min);
+    }
+    return;
+  }
+
+  if (out_name != NULL && name_size > 0U) {
+    const char *name = "Unknown";
+    switch (info->product_id) {
+      case 0x01U:
+        name = "AS2";
+        break;
+      case 0x02U:
+        name = "PSC2.400";
+        break;
+      case 0x03U:
+        name = "DLCP";
+        break;
+      case 0x04U:
+        name = "SC1";
+        break;
+      case 0x05U:
+        name = "DSP2W";
+        break;
+      case 0x07U:
+        name = "PSC2.700";
+        break;
+      case 0x63U:
+        name = "Bootloader";
+        break;
+      case 0x90U:
+        name = "ASUBDSP";
+        break;
+      default:
+        if (info->product_id >= 0x10U && info->product_id <= 0x1AU) {
+          name = "DSP3-213 (FusionAmp)";
+        } else if (dsp224) {
+          name = "DSP3-224";
+        }
+        break;
+    }
+    (void)snprintf(out_name, name_size, "%s", name);
+  }
+
+  if (out_fw != NULL && fw_size > 0U) {
+    if ((dsp213 || dsp224) && info->has_bundle_version) {
+      (void)snprintf(out_fw, fw_size, "%u.%u", (unsigned)info->bundle_major,
+                     (unsigned)info->bundle_minor);
+    } else {
+      (void)snprintf(out_fw, fw_size, "%u.%u", (unsigned)info->fw_major,
+                     (unsigned)info->fw_minor);
+    }
+  }
+}
+
+bool hypex_parse_ext_device_info(const uint8_t *pkt, size_t actual_bytes,
+                                 uint8_t product_id, char *out_product_code,
+                                 size_t out_size) {
+  if (out_product_code == NULL || out_size == 0U) {
+    return false;
+  }
+  out_product_code[0] = '\0';
+
+  if (pkt == NULL || actual_bytes < 13U || actual_bytes > HYPEX_PACKET_SIZE ||
+      pkt[0] != HYPEX_REPORT_ID_EXT_DEVICE_INFO) {
+    return false;
+  }
+
+  uint8_t eff_product_id = (product_id != 0U) ? product_id : pkt[12];
+  uint8_t code_idx = pkt[11] & 0x1FU;
+  if (code_idx == 0x1FU) {
+    code_idx = 0U;
+  }
+
+  static const char *const k_dsp3_213_codes[] = {
+      "Unknown",      /* 0 */
+      "OEM DSP3-213", /* 1 */
+      "FA122",        /* 2 */
+      "FA123",        /* 3 */
+      "FA251",        /* 4 */
+      "FA252",        /* 5 */
+      "FA253",        /* 6 */
+      "FA501",        /* 7 */
+      "FA502",        /* 8 */
+      "FA503",        /* 9 */
+  };
+  static const char *const k_dsp3_224_codes[] = {
+      "Unknown",        /* 0 */
+      "OEM_DSP3_224",   /* 1 */
+      "DSP3_224_Bare",  /* 2 */
+      "DSP3_224_Digin", /* 3 */
+  };
+
+  const char *resolved = "Unknown";
+  if (is_dsp3_224_product(eff_product_id)) {
+    if (code_idx <
+        (sizeof(k_dsp3_224_codes) / sizeof(k_dsp3_224_codes[0]))) {
+      resolved = k_dsp3_224_codes[code_idx];
+    }
+  } else {
+    if (code_idx <
+        (sizeof(k_dsp3_213_codes) / sizeof(k_dsp3_213_codes[0]))) {
+      resolved = k_dsp3_213_codes[code_idx];
+    }
+  }
+
+  (void)snprintf(out_product_code, out_size, "%s", resolved);
   return true;
 }
 

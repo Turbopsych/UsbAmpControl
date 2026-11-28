@@ -46,6 +46,7 @@
 #define INIT_REQ_RETRY_INTERVAL_MS 250U
 #define USB_REOPEN_BACKOFF_MS 2000U
 #define MAX_INFO_REQ_RETRIES 3U
+#define MAX_EXT_INFO_REQ_RETRIES 3U
 #define MAX_STATE_REQ_RETRIES 20U
 #define MAX_FILTER_REQ_RETRIES 5U
 #define MAX_EP_RECOVERY_RETRIES 5U
@@ -59,6 +60,7 @@
 #define ACTION_GET_STATE (1U << 4)
 #define ACTION_GET_FILTER_NAME (1U << 5)
 #define ACTION_GET_DEVICE_INFO (1U << 6)
+#define ACTION_GET_EXT_INFO (1U << 7)
 
 typedef struct {
   uint32_t actions;
@@ -84,6 +86,7 @@ typedef struct {
   int64_t reopen_due_ms;
   bool init_req_sent_once;
   uint8_t info_req_retries;
+  uint8_t ext_info_req_retries;
   uint8_t state_req_retries;
   uint8_t filter_req_retries;
   uint8_t ep_out_recovery_count;
@@ -105,7 +108,11 @@ static StaticSemaphore_t s_state_mutex_buf;
 static SemaphoreHandle_t s_state_mutex = NULL;
 static uint8_t s_state_cache[HYPEX_PACKET_SIZE] = {0};
 static uint8_t s_shadow_settings[HYPEX_SETTINGS_PAYLOAD_LEN] = {0};
+static char s_device_name[HYPEX_DEVICE_NAME_MAX_LEN] = {0};
+static char s_product_code[HYPEX_PRODUCT_CODE_MAX_LEN] = {0};
+static char s_fw_version[HYPEX_FW_VERSION_MAX_LEN] = {0};
 static char s_filter_name[HYPEX_FILTER_NAME_MAX_LEN] = {0};
+static uint8_t s_product_id = 0U;
 static uint8_t s_amp_channels = 0U;
 static uint8_t s_supported_sources_mask = HYPEX_SOURCE_MASK_ALL;
 static bool s_fir_capable = true;
@@ -323,15 +330,25 @@ static void cache_device_info(const uint8_t *data, size_t actual_bytes) {
     return;
   }
 
+  char dev_name[HYPEX_DEVICE_NAME_MAX_LEN];
+  char fw_ver[HYPEX_FW_VERSION_MAX_LEN];
+  hypex_format_device_identity(&info, dev_name, sizeof(dev_name), fw_ver,
+                               sizeof(fw_ver));
+
   bool changed = false;
   bool can_notify = false;
   if (xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
-    if (s_amp_channels != info.channels ||
+    if (s_product_id != info.product_id || s_amp_channels != info.channels ||
         s_supported_sources_mask != info.supported_sources_mask ||
-        s_fir_capable != info.fir_capable) {
+        s_fir_capable != info.fir_capable ||
+        strcmp(dev_name, s_device_name) != 0 ||
+        strcmp(fw_ver, s_fw_version) != 0) {
+      s_product_id = info.product_id;
       s_amp_channels = info.channels;
       s_supported_sources_mask = info.supported_sources_mask;
       s_fir_capable = info.fir_capable;
+      memcpy(s_device_name, dev_name, sizeof(s_device_name));
+      memcpy(s_fw_version, fw_ver, sizeof(s_fw_version));
       changed = true;
     }
     can_notify = s_has_valid_state;
@@ -340,10 +357,10 @@ static void cache_device_info(const uint8_t *data, size_t actual_bytes) {
 
   if (info.has_bundle_version) {
     ESP_LOGI(TAG_CLASS,
-             "Hypex DSP capabilities: product=0x%02X, %u-ch, fw %u.%u "
+             "Hypex DSP capabilities: \"%s\" (product=0x%02X), %u-ch, fw %u.%u "
              "(bundle %u.%u), analog=%u, digital=%u, fir=%u "
              "(source_mask=0x%02X)",
-             (unsigned)info.product_id, (unsigned)info.channels,
+             dev_name, (unsigned)info.product_id, (unsigned)info.channels,
              (unsigned)info.fw_major, (unsigned)info.fw_minor,
              (unsigned)info.bundle_major, (unsigned)info.bundle_minor,
              (unsigned)info.analog_inputs,
@@ -352,9 +369,9 @@ static void cache_device_info(const uint8_t *data, size_t actual_bytes) {
              (unsigned)info.supported_sources_mask);
   } else {
     ESP_LOGI(TAG_CLASS,
-             "Hypex DSP capabilities: product=0x%02X, %u-ch, fw %u.%u, "
+             "Hypex DSP capabilities: \"%s\" (product=0x%02X), %u-ch, fw %u.%u, "
              "analog=%u, digital=%u, fir=%u (source_mask=0x%02X)",
-             (unsigned)info.product_id, (unsigned)info.channels,
+             dev_name, (unsigned)info.product_id, (unsigned)info.channels,
              (unsigned)info.fw_major, (unsigned)info.fw_minor,
              (unsigned)info.analog_inputs,
              (unsigned)(info.has_digital_inputs ? 1U : 0U),
@@ -367,11 +384,48 @@ static void cache_device_info(const uint8_t *data, size_t actual_bytes) {
   }
 }
 
+static void cache_ext_device_info(const uint8_t *data, size_t actual_bytes) {
+  uint8_t prod_id = 0U;
+  if (xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
+    prod_id = s_product_id;
+    xSemaphoreGive(s_state_mutex);
+  }
+
+  char prod_code[HYPEX_PRODUCT_CODE_MAX_LEN];
+  if (!hypex_parse_ext_device_info(data, actual_bytes, prod_id, prod_code,
+                                   sizeof(prod_code))) {
+    return;
+  }
+
+  bool changed = false;
+  bool can_notify = false;
+  if (xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
+    if (strcmp(prod_code, s_product_code) != 0) {
+      memcpy(s_product_code, prod_code, sizeof(s_product_code));
+      changed = true;
+    }
+    can_notify = s_has_valid_state;
+    xSemaphoreGive(s_state_mutex);
+  }
+
+  if (changed) {
+    ESP_LOGI(TAG_CLASS, "Hypex Productcode: \"%s\" (raw=0x%02X)", prod_code,
+             (unsigned)data[11]);
+    if (can_notify) {
+      notify_state_updated();
+    }
+  }
+}
+
 static void clear_caches(void) {
   if (xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
     memset(s_state_cache, 0x00, sizeof(s_state_cache));
     memset(s_shadow_settings, 0x00, sizeof(s_shadow_settings));
+    memset(s_device_name, 0x00, sizeof(s_device_name));
+    memset(s_product_code, 0x00, sizeof(s_product_code));
+    memset(s_fw_version, 0x00, sizeof(s_fw_version));
     memset(s_filter_name, 0x00, sizeof(s_filter_name));
+    s_product_id = 0U;
     s_amp_channels = 0U;
     s_supported_sources_mask = HYPEX_SOURCE_MASK_ALL;
     s_fir_capable = true;
@@ -428,6 +482,11 @@ void usb_driver_get_state(usb_amp_state_t *out_state) {
         memset(out_state->is_fir_on, 0, sizeof(out_state->is_fir_on));
       }
     }
+    memcpy(out_state->device_name, s_device_name,
+           sizeof(out_state->device_name));
+    memcpy(out_state->product_code, s_product_code,
+           sizeof(out_state->product_code));
+    memcpy(out_state->fw_version, s_fw_version, sizeof(out_state->fw_version));
     memcpy(out_state->filter_name, s_filter_name,
            sizeof(out_state->filter_name));
     xSemaphoreGive(s_state_mutex);
@@ -519,6 +578,7 @@ static void in_transfer_callback(usb_transfer_t *transfer) {
             (size_t)transfer->actual_num_bytes <= HYPEX_PACKET_SIZE) {
           if (driver_obj != NULL) {
             driver_obj->actions &= ~ACTION_GET_FILTER_NAME;
+            driver_obj->init_req_sent_once = false;
           }
           cache_filter_name(transfer->data_buffer,
                             (size_t)transfer->actual_num_bytes);
@@ -539,6 +599,20 @@ static void in_transfer_callback(usb_transfer_t *transfer) {
         } else {
           ESP_LOGW(TAG_DRIVER,
                    "Ignoring truncated device info packet (%d bytes).",
+                   transfer->actual_num_bytes);
+        }
+      } else if (report_id == HYPEX_REPORT_ID_EXT_DEVICE_INFO) {
+        if (transfer->actual_num_bytes >= 13 &&
+            (size_t)transfer->actual_num_bytes <= HYPEX_PACKET_SIZE) {
+          if (driver_obj != NULL) {
+            driver_obj->actions &= ~ACTION_GET_EXT_INFO;
+            driver_obj->init_req_sent_once = false;
+          }
+          cache_ext_device_info(transfer->data_buffer,
+                                (size_t)transfer->actual_num_bytes);
+        } else {
+          ESP_LOGW(TAG_DRIVER,
+                   "Ignoring truncated extended device info packet (%d bytes).",
                    transfer->actual_num_bytes);
         }
       } else {
@@ -781,6 +855,15 @@ static esp_err_t action_request_initial_state(class_driver_t *driver_obj) {
   return submit_out_packet(driver_obj);
 }
 
+static esp_err_t action_request_ext_device_info(class_driver_t *driver_obj) {
+  ESP_LOGI(TAG_CLASS, "Requesting Hypex extended device info (attempt %u)",
+           (unsigned)(driver_obj->ext_info_req_retries + 1U));
+  memset(driver_obj->out_transfer->data_buffer, 0x00, HYPEX_PACKET_SIZE);
+  driver_obj->out_transfer->data_buffer[0] = HYPEX_CMD_GET_EXT_INFO_0;
+  driver_obj->out_transfer->data_buffer[1] = HYPEX_CMD_GET_EXT_INFO_1;
+  return submit_out_packet(driver_obj);
+}
+
 static esp_err_t action_request_filter_name(class_driver_t *driver_obj) {
   ESP_LOGD(TAG_CLASS, "Requesting active DSP filter name (attempt %u)",
            (unsigned)(driver_obj->filter_req_retries + 1U));
@@ -927,6 +1010,7 @@ static bool action_open_dev(class_driver_t *driver_obj) {
   driver_obj->last_init_req_ms = 0;
   driver_obj->init_req_sent_once = false;
   driver_obj->info_req_retries = 0U;
+  driver_obj->ext_info_req_retries = 0U;
   driver_obj->state_req_retries = 0U;
   driver_obj->filter_req_retries = 0U;
   driver_obj->ep_out_recovery_count = 0U;
@@ -1077,13 +1161,19 @@ static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
         (driver_obj->actions & ACTION_GET_DEVICE_INFO) != 0U;
     bool get_state_pending =
         !get_info_pending && ((driver_obj->actions & ACTION_GET_STATE) != 0U);
-    bool get_filter_pending =
+    bool get_ext_pending =
         !get_info_pending && !get_state_pending &&
+        ((driver_obj->actions & ACTION_GET_EXT_INFO) != 0U) &&
+        s_has_valid_state && !driver_obj->awaiting_state_ack &&
+        (uxQueueMessagesWaiting(s_command_queue) == 0U);
+    bool get_filter_pending =
+        !get_info_pending && !get_state_pending && !get_ext_pending &&
         ((driver_obj->actions & ACTION_GET_FILTER_NAME) != 0U) &&
         s_has_valid_state && !driver_obj->awaiting_state_ack &&
         (uxQueueMessagesWaiting(s_command_queue) == 0U);
 
-    if (get_info_pending || get_state_pending || get_filter_pending) {
+    if (get_info_pending || get_state_pending || get_ext_pending ||
+        get_filter_pending) {
       if (!driver_obj->init_req_sent_once) {
         return 0;
       }
@@ -1387,7 +1477,7 @@ static void usb_driver_task(void *arg) {
       if (action_open_dev(&driver_obj)) {
         driver_obj.actions |=
             (ACTION_POLL | ACTION_GET_DEVICE_INFO | ACTION_GET_STATE |
-             ACTION_GET_FILTER_NAME | ACTION_TRANSFER);
+             ACTION_GET_EXT_INFO | ACTION_GET_FILTER_NAME | ACTION_TRANSFER);
       }
     }
 
@@ -1494,6 +1584,19 @@ static void usb_driver_task(void *arg) {
                  s_has_valid_state && !driver_obj.awaiting_state_ack &&
                  settings_write_due && queued_cmds > 0U) {
         action_execute_command(&driver_obj);
+      } else if ((driver_obj.actions & ACTION_GET_EXT_INFO) != 0U &&
+                 s_has_valid_state && !driver_obj.awaiting_state_ack &&
+                 queued_cmds == 0U && init_due) {
+        if (driver_obj.ext_info_req_retries >= MAX_EXT_INFO_REQ_RETRIES) {
+          ESP_LOGW(TAG_CLASS,
+                   "Hypex extended device info query timed out; continuing.");
+          driver_obj.actions &= ~ACTION_GET_EXT_INFO;
+          driver_obj.init_req_sent_once = false;
+        } else if (action_request_ext_device_info(&driver_obj) == ESP_OK) {
+          driver_obj.ext_info_req_retries++;
+          driver_obj.init_req_sent_once = true;
+          driver_obj.last_init_req_ms = now_ms;
+        }
       } else if ((driver_obj.actions & ACTION_GET_FILTER_NAME) != 0U &&
                  s_has_valid_state && !driver_obj.awaiting_state_ack &&
                  queued_cmds == 0U && init_due) {

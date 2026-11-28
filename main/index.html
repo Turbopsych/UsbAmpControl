@@ -28,9 +28,26 @@
                 </span>
             </div>
 
-            <div class="status-item filter-row">
-                <span class="status-label">DSP Filter:</span>
-                <span id="filterName" class="status-value" aria-live="polite">NOT CONNECTED</span>
+            <div class="device-info-box" aria-label="Device info">
+                <span class="field-caption device-info-heading">Device info</span>
+                <dl class="device-info-grid">
+                    <div class="device-info-row">
+                        <dt>Name</dt>
+                        <dd id="deviceName">--</dd>
+                    </div>
+                    <div class="device-info-row">
+                        <dt>Productcode</dt>
+                        <dd id="productCode">--</dd>
+                    </div>
+                    <div class="device-info-row">
+                        <dt>FW Version</dt>
+                        <dd id="fwVersion">--</dd>
+                    </div>
+                    <div class="device-info-row">
+                        <dt>DSP filename</dt>
+                        <dd id="filterName" aria-live="polite">NOT CONNECTED</dd>
+                    </div>
+                </dl>
             </div>
 
             <div class="power-mode-section">
