@@ -70,16 +70,12 @@ bool web_is_allowed_host_authority(const char *authority,
     return false;
   }
 
-  /* Allow bracketed IPv6 literal addresses (cannot be forged via DNS rebinding) */
+  /* Reject bracketed IPv6 literals: the firmware never assigns or advertises an
+   * IPv6 address, and accepting arbitrary literals let any page served from an
+   * IPv6 host (Origin: http://[2001:db8::x]) pass the cross-origin check and
+   * take over /ws. */
   if (authority[0] == '[') {
-    const char *close_bracket = strchr(authority, ']');
-    if (close_bracket == NULL || close_bracket == authority + 1) {
-      return false;
-    }
-    if (close_bracket[1] == '\0') {
-      return true;
-    }
-    return is_valid_port_suffix(&close_bracket[1]);
+    return false;
   }
 
   const char *colon = strchr(authority, ':');

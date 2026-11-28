@@ -8,6 +8,7 @@
 #include "cJSON.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "sdkconfig.h"
@@ -23,6 +24,8 @@
 #define WS_MAX_RX_FRAME_LEN 256
 #define WS_MAX_CONTROL_FRAME_LEN 125
 #define WIFI_API_MAX_BODY_LEN 512
+#define RECV_BODY_MAX_TIMEOUTS 2U
+#define RECV_BODY_DEADLINE_US (10LL * 1000000LL)
 
 #define CAPTIVE_PORTAL_SETUP_URL "http://" WIFI_SETUP_AP_IP_STR "/setup"
 
@@ -425,8 +428,9 @@ static cJSON *build_blind_test_json(const blind_test_status_t *bt) {
     cJSON_AddNumberToObject(bt_json, "exposure_a_ms", bt->exposure_a_ms);
     cJSON_AddNumberToObject(bt_json, "exposure_b_ms", bt->exposure_b_ms);
     cJSON_AddNumberToObject(bt_json, "correct_guesses", bt->correct_guesses);
-    cJSON_AddNumberToObject(bt_json, "p_value",
-                            isfinite(bt->p_value) ? bt->p_value : 1.0);
+    if (bt->has_p_value && isfinite(bt->p_value)) {
+      cJSON_AddNumberToObject(bt_json, "p_value", bt->p_value);
+    }
   }
   return bt_json;
 }
@@ -981,16 +985,42 @@ static esp_err_t send_json_error(httpd_req_t *req, const char *http_status,
   return send_json_response(req, http_status, root);
 }
 
+static esp_err_t send_json_error_closing(httpd_req_t *req,
+                                         const char *http_status,
+                                         const char *message) {
+  (void)httpd_resp_set_hdr(req, "Connection", "close");
+  (void)send_json_error(req, http_status, message);
+  return ESP_FAIL;
+}
+
+static void wipe_cjson_string(const cJSON *item) {
+  if (item != NULL && cJSON_IsString(item) && item->valuestring != NULL) {
+    secure_zero_memory(item->valuestring, strlen(item->valuestring));
+  }
+}
+
 static esp_err_t recv_bounded_body(httpd_req_t *req, char *buf,
                                    size_t max_len) {
   if (req->content_len > max_len) {
     return ESP_ERR_INVALID_SIZE;
   }
   size_t received = 0;
+  /* Bound both socket-timeout retries AND total wall-clock duration (10 s) so
+   * neither zero-byte stalls nor 1-byte/4s slowloris drips can pin the single
+   * httpd thread and freeze HTTP/WebSocket traffic. */
+  unsigned timeouts = 0U;
+  int64_t start_us = esp_timer_get_time();
   while (received < req->content_len) {
+    if ((esp_timer_get_time() - start_us) >= RECV_BODY_DEADLINE_US) {
+      return ESP_ERR_TIMEOUT;
+    }
     int ret =
         httpd_req_recv(req, buf + received, req->content_len - received);
     if (ret == HTTPD_SOCK_ERR_TIMEOUT) {
+      if (++timeouts >= RECV_BODY_MAX_TIMEOUTS ||
+          (esp_timer_get_time() - start_us) >= RECV_BODY_DEADLINE_US) {
+        return ESP_ERR_TIMEOUT;
+      }
       continue;
     }
     if (ret <= 0) {
@@ -1111,6 +1141,11 @@ static esp_err_t wifi_scan_get_handler(httpd_req_t *req) {
   if (validate_http_api_request(req, false) != ESP_OK) {
     return ESP_OK;
   }
+  if (!wifi_manager_is_ap_active()) {
+    return send_json_error(
+        req, "403 Forbidden",
+        "Wi-Fi setup is locked on LAN. Hold BOOT for 5 s to activate Setup AP.");
+  }
   wifi_manager_notify_portal_activity();
 
   wifi_scan_item_t raw_items[WIFI_MAX_SCAN_RESULTS];
@@ -1164,21 +1199,29 @@ static esp_err_t wifi_scan_get_handler(httpd_req_t *req) {
 
 static esp_err_t wifi_connect_post_handler(httpd_req_t *req) {
   if (validate_http_api_request(req, true) != ESP_OK) {
-    return ESP_OK;
+    return ESP_FAIL;
+  }
+  if (!wifi_manager_is_ap_active()) {
+    return send_json_error_closing(
+        req, "403 Forbidden",
+        "Wi-Fi setup is locked on LAN. Hold BOOT for 5 s to activate Setup AP.");
   }
   wifi_manager_notify_portal_activity();
 
   if (req->content_len == 0 || req->content_len > WIFI_API_MAX_BODY_LEN) {
-    return send_json_error(req, "400 Bad Request",
-                           "Invalid Wi-Fi configuration request size.");
+    return send_json_error_closing(
+        req, "400 Bad Request", "Invalid Wi-Fi configuration request size.");
   }
 
   char body[WIFI_API_MAX_BODY_LEN + 1];
   esp_err_t recv_err = recv_bounded_body(req, body, WIFI_API_MAX_BODY_LEN);
   if (recv_err != ESP_OK) {
     secure_zero_memory(body, sizeof(body));
-    return send_json_error(req, "400 Bad Request",
-                           "Failed to read request body.");
+    return send_json_error_closing(
+        req,
+        (recv_err == ESP_ERR_TIMEOUT) ? "408 Request Timeout"
+                                      : "400 Bad Request",
+        "Failed to read request body.");
   }
 
   cJSON *root = cJSON_Parse(body);
@@ -1192,6 +1235,7 @@ static esp_err_t wifi_connect_post_handler(httpd_req_t *req) {
   const cJSON *pass_item = cJSON_GetObjectItem(root, "password");
 
   if (!cJSON_IsString(ssid_item) || ssid_item->valuestring == NULL) {
+    wipe_cjson_string(pass_item);
     cJSON_Delete(root);
     return send_json_error(req, "400 Bad Request", "Missing Wi-Fi SSID.");
   }
@@ -1199,6 +1243,7 @@ static esp_err_t wifi_connect_post_handler(httpd_req_t *req) {
   const char *ssid_str = ssid_item->valuestring;
   size_t ssid_len = strlen(ssid_str);
   if (ssid_len < 1U || ssid_len > 32U) {
+    wipe_cjson_string(pass_item);
     cJSON_Delete(root);
     return send_json_error(req, "400 Bad Request",
                            "SSID must be 1 to 32 characters.");
@@ -1216,7 +1261,7 @@ static esp_err_t wifi_connect_post_handler(httpd_req_t *req) {
 
   size_t pass_len = strlen(pass_str);
   if (pass_len > 0U && (pass_len < 8U || pass_len > 63U)) {
-    secure_zero_memory(pass_item->valuestring, pass_len);
+    wipe_cjson_string(pass_item);
     cJSON_Delete(root);
     return send_json_error(
         req, "400 Bad Request",
@@ -1224,15 +1269,12 @@ static esp_err_t wifi_connect_post_handler(httpd_req_t *req) {
   }
 
   esp_err_t save_err = wifi_manager_save_and_connect(ssid_str, pass_str);
-  if (pass_item != NULL && cJSON_IsString(pass_item) &&
-      pass_item->valuestring != NULL) {
-    secure_zero_memory(pass_item->valuestring, pass_len);
-  }
+  wipe_cjson_string(pass_item);
   cJSON_Delete(root);
 
   if (save_err != ESP_OK) {
     return send_json_error(req, "400 Bad Request",
-                           "Failed to save and initiate Wi-Fi connection.");
+                           "Failed to initiate Wi-Fi connection.");
   }
 
   cJSON *resp = cJSON_CreateObject();
@@ -1246,11 +1288,17 @@ static esp_err_t wifi_connect_post_handler(httpd_req_t *req) {
 
 static esp_err_t wifi_reset_post_handler(httpd_req_t *req) {
   if (validate_http_api_request(req, true) != ESP_OK) {
-    return ESP_OK;
+    return ESP_FAIL;
+  }
+  if (!wifi_manager_is_ap_active()) {
+    return send_json_error_closing(
+        req, "403 Forbidden",
+        "Wi-Fi setup is locked on LAN. Hold BOOT for 5 s to activate Setup AP.");
   }
 
   if (req->content_len > 64U) {
-    return send_json_error(req, "400 Bad Request", "Unexpected request body.");
+    return send_json_error_closing(req, "400 Bad Request",
+                                   "Unexpected request body.");
   }
   if (req->content_len > 0U) {
     char discard[65];

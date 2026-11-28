@@ -70,6 +70,7 @@ static bool s_pm_locks_held = false;
 static power_state_change_cb_t s_on_change_cb = NULL;
 static void *s_on_change_ctx = NULL;
 static int64_t s_last_activity_ms = 0;
+static uint32_t s_activity_seq = 0U;
 
 static power_status_t s_status = {
     .mode = POWER_MODE_AUTO,
@@ -268,6 +269,16 @@ static int64_t get_last_activity_ms(void) {
   return ts;
 }
 
+static uint32_t get_activity_seq(void) {
+  uint32_t seq = 0U;
+  if (s_power_mutex != NULL &&
+      xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    seq = s_activity_seq;
+    xSemaphoreGive(s_power_mutex);
+  }
+  return seq;
+}
+
 static void energize_relay(int64_t now, bool *relay_on, bool *usb_wait_active,
                            int64_t *usb_wait_end_ms, bool *usb_timeout_logged) {
   set_active_pm_locks(true);
@@ -320,11 +331,15 @@ static void trigger_monitor_task(void *arg) {
   int64_t last_sample_ms = start_ms;
   int64_t last_standby_entry_ms = start_ms;
   int64_t eco_entered_at_ms = 0;
+  uint32_t eco_activity_seq = 0U;
 
   bool multi_active = false;
-  uint8_t debounced_trigger = sample_raw_trigger_preset(&multi_active);
-  uint8_t candidate_trigger = debounced_trigger;
-  uint8_t stable_samples = TRIGGER_DEBOUNCE_SAMPLES;
+  uint8_t raw_boot = sample_raw_trigger_preset(&multi_active);
+  /* Require full 3-sample debounce before acting on an active trigger at boot
+   * so an optocoupler power-up glitch cannot energize the mains relay. */
+  uint8_t debounced_trigger = 0U;
+  uint8_t candidate_trigger = raw_boot;
+  uint8_t stable_samples = (raw_boot == 0U) ? TRIGGER_DEBOUNCE_SAMPLES : 1U;
   bool multi_trigger_logged = false;
 
   bool relay_on = power_control_is_powered_on();
@@ -578,7 +593,8 @@ static void trigger_monitor_task(void *arg) {
       last_standby_entry_ms = now;
     } else if (eco_sleep_active) {
       int64_t act_ms = get_last_activity_ms();
-      if (!eco_cfg || mode != POWER_MODE_AUTO || act_ms > eco_entered_at_ms) {
+      if (!eco_cfg || mode != POWER_MODE_AUTO || act_ms > eco_entered_at_ms ||
+          get_activity_seq() != eco_activity_seq) {
         eco_sleep_active = false;
         last_standby_entry_ms = now;
         wifi_manager_exit_eco_sleep();
@@ -618,6 +634,7 @@ static void trigger_monitor_task(void *arg) {
         (mode != POWER_MODE_AUTO || debounced_trigger == 0U);
 
     if (can_park_standby) {
+      uint32_t pre_eco_seq = get_activity_seq();
       int64_t act_ms = get_last_activity_ms();
       int64_t idle_since_ms =
           (act_ms > last_standby_entry_ms) ? act_ms : last_standby_entry_ms;
@@ -626,15 +643,19 @@ static void trigger_monitor_task(void *arg) {
       /* Enter radio-off Eco Trigger Sleep once 60 s idle grace elapses */
       if (eco_cfg && !eco_sleep_active && mode == POWER_MODE_AUTO &&
           idle_elapsed_ms >= (int64_t)ECO_SLEEP_IDLE_GRACE_MS) {
-        if (wifi_manager_can_eco_sleep()) {
+        if (wifi_manager_can_eco_sleep() &&
+            get_activity_seq() == pre_eco_seq) {
           eco_sleep_active = true;
           eco_entered_at_ms = now;
+          eco_activity_seq = pre_eco_seq;
           prev_notified_eco_act = true;
           update_cached_status(current_state, relay_on, true, debounced_trigger,
                                0U, 0U);
           notify_power_changed();
           web_server_prepare_for_eco_sleep();
-          if (wifi_manager_enter_eco_sleep() != ESP_OK) {
+          if (get_activity_seq() != eco_activity_seq ||
+              wifi_manager_enter_eco_sleep() != ESP_OK) {
+            wifi_manager_exit_eco_sleep();
             eco_sleep_active = false;
             prev_notified_eco_act = false;
             last_standby_entry_ms = now_ms();
@@ -666,7 +687,9 @@ static void trigger_monitor_task(void *arg) {
 
       if (arm_trigger_standby_wakeups(expected_levels)) {
         TickType_t sleep_ticks = portMAX_DELAY;
-        if (eco_cfg && !eco_sleep_active && mode == POWER_MODE_AUTO) {
+        if (eco_sleep_active && get_activity_seq() != eco_activity_seq) {
+          sleep_ticks = 0;
+        } else if (eco_cfg && !eco_sleep_active && mode == POWER_MODE_AUTO) {
           int64_t rem_ms =
               (int64_t)ECO_SLEEP_IDLE_GRACE_MS - (now_ms() - idle_since_ms);
           if (rem_ms <= 0) {
@@ -697,9 +720,9 @@ static void trigger_monitor_task(void *arg) {
 }
 
 void power_control_early_gpio_init(void) {
-  /* Pre-set output register low BEFORE enabling GPIO 14 output driver and
-   * latch pad hold so Light Sleep transitions never glitch the mains relay. */
-  (void)gpio_hold_dis(POWER_RELAY_PIN);
+  /* Pre-set output register low and enable GPIO 14 output driver BEFORE
+   * releasing any warm-reset pad hold so GPIO 14 transitions directly from
+   * held-low to actively driven-low without ever floating. */
   gpio_set_level(POWER_RELAY_PIN, 0);
   gpio_config_t relay_io_conf = {
       .pin_bit_mask = (1ULL << POWER_RELAY_PIN),
@@ -709,6 +732,8 @@ void power_control_early_gpio_init(void) {
       .intr_type = GPIO_INTR_DISABLE,
   };
   ESP_ERROR_CHECK(gpio_config(&relay_io_conf));
+  gpio_set_level(POWER_RELAY_PIN, 0);
+  (void)gpio_hold_dis(POWER_RELAY_PIN);
   gpio_set_level(POWER_RELAY_PIN, 0);
   (void)gpio_sleep_sel_dis(POWER_RELAY_PIN);
   (void)gpio_hold_en(POWER_RELAY_PIN);
@@ -774,6 +799,7 @@ esp_err_t power_control_set_mode(power_mode_t mode) {
       xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
     s_status.mode = mode;
     s_last_activity_ms = now_ms();
+    s_activity_seq++;
     xSemaphoreGive(s_power_mutex);
   }
   if (s_trigger_task_hdl != NULL) {
@@ -811,6 +837,7 @@ esp_err_t power_control_set_eco_sleep(bool enable) {
       xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
     s_status.eco_sleep_enabled = enable;
     s_last_activity_ms = now_ms();
+    s_activity_seq++;
     xSemaphoreGive(s_power_mutex);
   }
 
@@ -838,15 +865,21 @@ bool power_control_get_eco_sleep(void) {
 
 void power_control_notify_activity(void) {
   bool was_eco = false;
+  bool wake_standby_timer = false;
   if (s_power_mutex != NULL &&
       xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
     s_last_activity_ms = now_ms();
+    s_activity_seq++;
     was_eco = s_status.eco_sleep_active;
+    wake_standby_timer =
+        (s_status.state == POWER_STATE_OFF && s_status.eco_sleep_enabled);
     xSemaphoreGive(s_power_mutex);
   }
 
   if (was_eco || wifi_manager_is_eco_suspended()) {
     wifi_manager_exit_eco_sleep();
+  }
+  if (was_eco || wake_standby_timer || wifi_manager_is_eco_suspended()) {
     if (s_trigger_task_hdl != NULL) {
       xTaskNotifyGive(s_trigger_task_hdl);
     }

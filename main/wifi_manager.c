@@ -65,6 +65,8 @@
 #define WIFI_EVT_BOOT_BTN (1UL << 6)
 #define WIFI_EVT_SYNC_POWER (1UL << 7)
 #define WIFI_EVT_EXPIRE_SAVED_AP (1UL << 8)
+#define WIFI_EVT_COMMIT_NVS (1UL << 9)
+#define WIFI_EVT_RESTORE_SAVED_STA (1UL << 10)
 
 static const char *TAG = "WIFI_MGR";
 
@@ -102,6 +104,8 @@ static bool s_ap_active = false;
 static bool s_sta_connected = false;
 static bool s_has_saved_creds = false;
 static bool s_active_provision_attempt = false;
+static bool s_pending_nvs_commit = false;
+static bool s_ignoring_intentional_disc = false;
 static bool s_scan_in_progress = false;
 static bool s_amp_standby = false;
 static bool s_client_recently_active = false;
@@ -115,6 +119,9 @@ static wifi_onboard_state_t s_state = WIFI_ONBOARD_STATE_IDLE;
 static char s_ap_ssid[33] = {0};
 static char s_configured_ssid[33] = {0};
 static char s_configured_pass[64] = {0};
+static char s_pending_ssid[33] = {0};
+static char s_pending_pass[64] = {0};
+static char s_last_attempt_ssid[33] = {0};
 static char s_sta_ip[16] = {0};
 static char s_fail_reason[48] = {0};
 
@@ -355,16 +362,14 @@ static void captive_dns_task(void *arg) {
   bind_addr.sin_addr.s_addr = inet_addr(WIFI_SETUP_AP_IP_STR);
 
   if (bind(sock, (struct sockaddr *)&bind_addr, sizeof(bind_addr)) < 0) {
-    bind_addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (bind(sock, (struct sockaddr *)&bind_addr, sizeof(bind_addr)) < 0) {
-      ESP_LOGE(TAG, "Captive DNS bind(:53) failed.");
-      close(sock);
-      s_dns_running = false;
-      s_dns_task_hdl = NULL;
-      xSemaphoreGive(s_dns_done_sem);
-      vTaskDelete(NULL);
-      return;
-    }
+    ESP_LOGE(TAG, "Captive DNS bind(%s:%u) failed.", WIFI_SETUP_AP_IP_STR,
+             (unsigned)CAPTIVE_DNS_PORT);
+    close(sock);
+    s_dns_running = false;
+    s_dns_task_hdl = NULL;
+    xSemaphoreGive(s_dns_done_sem);
+    vTaskDelete(NULL);
+    return;
   }
 
   const uint32_t ap_ip_net = inet_addr(WIFI_SETUP_AP_IP_STR);
@@ -685,14 +690,19 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
 
     bool schedule_retry = false;
     bool open_ap_now = false;
+    bool restore_saved_sta = false;
     uint32_t delay_ms = 0U;
 
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
     s_sta_connected = false;
     s_sta_ip[0] = '\0';
 
-    if (s_scan_in_progress || s_eco_suspended) {
-      /* Intentional disconnect prior to scan or Eco Sleep; suppress retries */
+    if (s_scan_in_progress || s_eco_suspended || s_ignoring_intentional_disc ||
+        (s_active_provision_attempt && reason == WIFI_REASON_ASSOC_LEAVE)) {
+      /* Intentional disconnect prior to scan, Eco Sleep, or new provision.
+       * ASSOC_LEAVE during provisioning is our own esp_wifi_disconnect() of
+       * the previous link (possibly delivered late) and must not consume the
+       * provisioning retry or arm a competing reconnect. */
       xSemaphoreGive(s_wifi_mutex);
       return;
     }
@@ -706,10 +716,14 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
         delay_ms = 500U;
       } else {
         s_active_provision_attempt = false;
+        s_pending_nvs_commit = false;
+        s_pending_ssid[0] = '\0';
+        memset(s_pending_pass, 0, sizeof(s_pending_pass));
         s_state = WIFI_ONBOARD_STATE_FAILED;
         if (s_provision_timer != NULL) {
           (void)esp_timer_stop(s_provision_timer);
         }
+        restore_saved_sta = s_has_saved_creds;
         if (!s_ap_active) {
           open_ap_now = true;
         } else if (s_ap_sta_count == 0U && s_has_saved_creds) {
@@ -744,6 +758,9 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
     if (s_ap_shutdown_timer != NULL) {
       (void)esp_timer_stop(s_ap_shutdown_timer);
     }
+    if (restore_saved_sta) {
+      notify_worker(WIFI_EVT_RESTORE_SAVED_STA);
+    }
     if (open_ap_now) {
       notify_worker(WIFI_EVT_ENABLE_AP);
     }
@@ -773,8 +790,16 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
     }
 
     bool keep_ap_grace = false;
+    bool commit_nvs = false;
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
     snprintf(s_sta_ip, sizeof(s_sta_ip), IPSTR, IP2STR(&event->ip_info.ip));
+    if (s_pending_nvs_commit && s_pending_ssid[0] != '\0') {
+      strlcpy(s_configured_ssid, s_pending_ssid, sizeof(s_configured_ssid));
+      strlcpy(s_configured_pass, s_pending_pass, sizeof(s_configured_pass));
+      s_has_saved_creds = true;
+      commit_nvs = true;
+    }
+    s_last_attempt_ssid[0] = '\0';
     s_sta_connected = true;
     s_active_provision_attempt = false;
     s_provision_retries_left = 0;
@@ -783,6 +808,10 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
     s_state = WIFI_ONBOARD_STATE_CONNECTED;
     keep_ap_grace = s_ap_active;
     xSemaphoreGive(s_wifi_mutex);
+
+    if (commit_nvs) {
+      notify_worker(WIFI_EVT_COMMIT_NVS);
+    }
 
     ESP_LOGI(TAG, "STA connected — IPv4: %s (http://%s.local)", s_sta_ip,
              WIFI_MDNS_HOSTNAME);
@@ -934,6 +963,9 @@ static void handle_eco_power_transition(void) {
         ESP_LOGI(TAG, "Wi-Fi & mDNS suspended for Eco Trigger Sleep.");
       }
       xSemaphoreGive(s_scan_mutex);
+    } else {
+      vTaskDelay(pdMS_TO_TICKS(250));
+      notify_worker(WIFI_EVT_SYNC_POWER);
     }
     sync_wifi_pm_and_ps();
     memset(pass_copy, 0, sizeof(pass_copy));
@@ -1027,7 +1059,6 @@ static void wifi_worker_task(void *arg) {
           ESP_LOGW(TAG, "BOOT button (GPIO 0) held for 5 s — resetting Wi-Fi "
                         "credentials!");
           (void)wifi_manager_reset_credentials();
-          bits |= WIFI_EVT_DO_RESET;
         }
       }
     } else {
@@ -1055,12 +1086,74 @@ static void wifi_worker_task(void *arg) {
       execute_credential_reset_hw();
     }
 
+    if ((bits & WIFI_EVT_COMMIT_NVS) != 0U) {
+      char commit_ssid[33] = {0};
+      char commit_pass[64] = {0};
+      bool do_save = false;
+      xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+      if (s_pending_nvs_commit && s_pending_ssid[0] != '\0') {
+        strlcpy(commit_ssid, s_pending_ssid, sizeof(commit_ssid));
+        strlcpy(commit_pass, s_pending_pass, sizeof(commit_pass));
+        s_pending_nvs_commit = false;
+        s_pending_ssid[0] = '\0';
+        memset(s_pending_pass, 0, sizeof(s_pending_pass));
+        do_save = true;
+      }
+      xSemaphoreGive(s_wifi_mutex);
+
+      if (do_save) {
+        esp_err_t save_err = save_credentials_to_nvs(commit_ssid, commit_pass);
+        memset(commit_pass, 0, sizeof(commit_pass));
+        if (save_err == ESP_OK) {
+          ESP_LOGI(TAG, "Verified Wi-Fi SSID \"%s\" persisted to NVS.",
+                   commit_ssid);
+        } else {
+          ESP_LOGE(TAG, "Failed to persist verified Wi-Fi credentials: %s",
+                   esp_err_to_name(save_err));
+        }
+      }
+    }
+
+    if ((bits & WIFI_EVT_RESTORE_SAVED_STA) != 0U) {
+      char saved_ssid[33] = {0};
+      char saved_pass[64] = {0};
+      bool should_restore = false;
+      bool rearm_ap_idle = false;
+      xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+      if (s_has_saved_creds && !s_active_provision_attempt &&
+          !s_sta_connected && s_configured_ssid[0] != '\0') {
+        strlcpy(saved_ssid, s_configured_ssid, sizeof(saved_ssid));
+        strlcpy(saved_pass, s_configured_pass, sizeof(saved_pass));
+        should_restore = true;
+        rearm_ap_idle = s_ap_active;
+      }
+      xSemaphoreGive(s_wifi_mutex);
+
+      if (should_restore &&
+          xSemaphoreTake(s_scan_mutex, pdMS_TO_TICKS(2000)) == pdTRUE) {
+        (void)apply_sta_config(saved_ssid, saved_pass);
+        xSemaphoreGive(s_scan_mutex);
+        if (rearm_ap_idle && s_ap_idle_timer != NULL) {
+          (void)esp_timer_stop(s_ap_idle_timer);
+          (void)esp_timer_start_once(
+              s_ap_idle_timer,
+              (uint64_t)WIFI_AP_SAVED_CREDS_EXPIRE_MS * 1000ULL);
+        }
+      }
+      memset(saved_pass, 0, sizeof(saved_pass));
+    }
+
     if ((bits & WIFI_EVT_PROVISION_START) != 0U) {
       char ssid_copy[33] = {0};
       char pass_copy[64] = {0};
       xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-      strlcpy(ssid_copy, s_configured_ssid, sizeof(ssid_copy));
-      strlcpy(pass_copy, s_configured_pass, sizeof(pass_copy));
+      if (s_pending_nvs_commit && s_pending_ssid[0] != '\0') {
+        strlcpy(ssid_copy, s_pending_ssid, sizeof(ssid_copy));
+        strlcpy(pass_copy, s_pending_pass, sizeof(pass_copy));
+      } else {
+        strlcpy(ssid_copy, s_configured_ssid, sizeof(ssid_copy));
+        strlcpy(pass_copy, s_configured_pass, sizeof(pass_copy));
+      }
       xSemaphoreGive(s_wifi_mutex);
 
       if (s_reconnect_timer != NULL) {
@@ -1085,12 +1178,17 @@ static void wifi_worker_task(void *arg) {
         was_eco = s_eco_suspended;
         s_eco_desired = false;
         s_eco_suspended = false;
+        s_ignoring_intentional_disc = true;
         xSemaphoreGive(s_wifi_mutex);
         if (was_eco) {
           (void)esp_wifi_start();
           (void)start_mdns_service();
         }
         (void)esp_wifi_disconnect();
+        xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+        s_ignoring_intentional_disc = false;
+        xSemaphoreGive(s_wifi_mutex);
+
         esp_err_t cfg_err = apply_sta_config(ssid_copy, pass_copy);
         memset(pass_copy, 0, sizeof(pass_copy));
         if (cfg_err == ESP_OK) {
@@ -1100,12 +1198,20 @@ static void wifi_worker_task(void *arg) {
                      esp_err_to_name(conn_err));
           }
         } else {
+          bool restore_saved = false;
           xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
           s_active_provision_attempt = false;
+          s_pending_nvs_commit = false;
+          s_pending_ssid[0] = '\0';
+          memset(s_pending_pass, 0, sizeof(s_pending_pass));
           s_state = WIFI_ONBOARD_STATE_FAILED;
+          restore_saved = s_has_saved_creds;
           strlcpy(s_fail_reason, "Invalid Wi-Fi station parameters",
                   sizeof(s_fail_reason));
           xSemaphoreGive(s_wifi_mutex);
+          if (restore_saved) {
+            notify_worker(WIFI_EVT_RESTORE_SAVED_STA);
+          }
         }
         xSemaphoreGive(s_scan_mutex);
       } else {
@@ -1116,16 +1222,21 @@ static void wifi_worker_task(void *arg) {
     if ((bits & WIFI_EVT_PROVISION_TIMEOUT) != 0U) {
       bool timed_out = false;
       bool need_ap = false;
+      bool restore_saved = false;
       xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
       if (s_active_provision_attempt && !s_sta_connected) {
         s_active_provision_attempt = false;
         s_provision_retries_left = 0;
+        s_pending_nvs_commit = false;
+        s_pending_ssid[0] = '\0';
+        memset(s_pending_pass, 0, sizeof(s_pending_pass));
         s_state = WIFI_ONBOARD_STATE_FAILED;
         if (s_fail_reason[0] == '\0') {
           strlcpy(s_fail_reason, "Timed out waiting for Wi-Fi / DHCP",
                   sizeof(s_fail_reason));
         }
         need_ap = !s_ap_active;
+        restore_saved = s_has_saved_creds;
         timed_out = true;
       }
       xSemaphoreGive(s_wifi_mutex);
@@ -1133,6 +1244,9 @@ static void wifi_worker_task(void *arg) {
       if (timed_out) {
         ESP_LOGW(TAG, "Provisioning attempt timed out.");
         (void)esp_wifi_disconnect();
+        if (restore_saved) {
+          notify_worker(WIFI_EVT_RESTORE_SAVED_STA);
+        }
         if (need_ap) {
           enable_setup_ap();
         }
@@ -1574,7 +1688,12 @@ void wifi_manager_get_status(wifi_manager_status_t *out_status) {
     out_status->has_saved_creds = s_has_saved_creds;
     out_status->state = s_state;
     strlcpy(out_status->ap_ssid, s_ap_ssid, sizeof(out_status->ap_ssid));
-    strlcpy(out_status->configured_ssid, s_configured_ssid,
+    const char *display_ssid =
+        ((s_active_provision_attempt || s_state == WIFI_ONBOARD_STATE_FAILED) &&
+         s_last_attempt_ssid[0] != '\0')
+            ? s_last_attempt_ssid
+            : s_configured_ssid;
+    strlcpy(out_status->configured_ssid, display_ssid,
             sizeof(out_status->configured_ssid));
     strlcpy(out_status->sta_ip, s_sta_ip, sizeof(out_status->sta_ip));
     strlcpy(out_status->fail_reason, s_fail_reason,
@@ -1605,7 +1724,7 @@ esp_err_t wifi_manager_scan_networks(wifi_scan_item_t *out_items,
     return ESP_ERR_INVALID_STATE;
   }
 
-  if (xSemaphoreTake(s_scan_mutex, pdMS_TO_TICKS(10000)) != pdTRUE) {
+  if (xSemaphoreTake(s_scan_mutex, pdMS_TO_TICKS(500)) != pdTRUE) {
     return ESP_ERR_TIMEOUT;
   }
 
@@ -1762,18 +1881,15 @@ esp_err_t wifi_manager_save_and_connect(const char *ssid,
     return ESP_ERR_INVALID_STATE;
   }
 
-  esp_err_t err = save_credentials_to_nvs(ssid, safe_pass);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to save Wi-Fi credentials to NVS: %s",
-             esp_err_to_name(err));
-    return err;
-  }
-
+  /* Stage candidate credentials in RAM; persist to NVS only after STA obtains
+   * an IPv4 lease (IP_EVENT_STA_GOT_IP) so a password typo never overwrites
+   * previously working credentials or locks the controller out after AP idle. */
   xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-  strlcpy(s_configured_ssid, ssid, sizeof(s_configured_ssid));
-  strlcpy(s_configured_pass, safe_pass, sizeof(s_configured_pass));
+  strlcpy(s_pending_ssid, ssid, sizeof(s_pending_ssid));
+  strlcpy(s_pending_pass, safe_pass, sizeof(s_pending_pass));
+  strlcpy(s_last_attempt_ssid, ssid, sizeof(s_last_attempt_ssid));
+  s_pending_nvs_commit = true;
   s_eco_desired = false;
-  s_has_saved_creds = true;
   s_sta_connected = false;
   s_sta_ip[0] = '\0';
   s_fail_reason[0] = '\0';
@@ -1783,7 +1899,7 @@ esp_err_t wifi_manager_save_and_connect(const char *ssid,
   s_retry_delay_ms = WIFI_RECONNECT_INITIAL_MS;
   xSemaphoreGive(s_wifi_mutex);
 
-  ESP_LOGI(TAG, "Saved Wi-Fi SSID \"%s\" to NVS; initiating connection...",
+  ESP_LOGI(TAG, "Testing Wi-Fi SSID \"%s\" (NVS commit deferred until DHCP)...",
            ssid);
   notify_worker(WIFI_EVT_PROVISION_START);
   return ESP_OK;
@@ -1807,9 +1923,14 @@ esp_err_t wifi_manager_reset_credentials(void) {
   s_eco_desired = false;
   s_has_saved_creds = false;
   s_active_provision_attempt = false;
+  s_pending_nvs_commit = false;
+  s_ignoring_intentional_disc = false;
   s_provision_retries_left = 0U;
   s_configured_ssid[0] = '\0';
   memset(s_configured_pass, 0, sizeof(s_configured_pass));
+  s_pending_ssid[0] = '\0';
+  memset(s_pending_pass, 0, sizeof(s_pending_pass));
+  s_last_attempt_ssid[0] = '\0';
   s_fail_reason[0] = '\0';
   s_state = WIFI_ONBOARD_STATE_AP_ACTIVE;
   xSemaphoreGive(s_wifi_mutex);

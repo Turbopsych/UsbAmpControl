@@ -57,6 +57,9 @@
     const WS_RECONNECT_MIN_MS = 1000;
     const WS_RECONNECT_MAX_MS = 15000;
     const WS_HEARTBEAT_INTERVAL_MS = 25000;
+    const WS_LIVENESS_TIMEOUT_MS = 55000;
+    const WS_WAKE_CHECK_MS = 4000;
+    const OPTIMISTIC_REVERT_MS = 1200;
 
     const SCAN_SOURCE_LABELS = {
         1: 'Scan (XLR)',
@@ -102,6 +105,7 @@
         activeView: 'mainControlView',
         currentPreset: 0,
         presetSources: [0, 0, 0],
+        sourceRevertTimers: [null, null, null],
         presetFirLoaded: [false, false, false],
         presetFirOn: [false, false, false],
         serverTestMode: BLIND_MODE.NONE,
@@ -120,15 +124,19 @@
             cooldownRemainingMs: 0,
             receivedAtMs: 0,
             countdownInterval: null,
+            ecoRevertTimer: null,
         },
 
         volume: {
             currentDb: -40.0,
+            lastServerDb: null,
             boostUnlocked: false,
             isDragging: false,
             pointerJustStarted: false,
+            justFinishedDragAtMs: 0,
             ignoreEchoUntilMs: 0,
             throttleTimer: null,
+            echoSyncTimer: null,
             pendingSendDb: null,
             clampHintTimer: null,
         },
@@ -279,9 +287,18 @@
             if (ecoToggle) {
                 ecoToggle.addEventListener('change', (event) => {
                     const enabled = Boolean(event.currentTarget.checked);
+                    if (AppState.power.ecoRevertTimer !== null) {
+                        clearTimeout(AppState.power.ecoRevertTimer);
+                        AppState.power.ecoRevertTimer = null;
+                    }
                     if (!WsClient.sendCommand('set_eco_sleep', enabled)) {
                         event.currentTarget.checked = AppState.power.ecoSleep;
+                        return;
                     }
+                    AppState.power.ecoRevertTimer = setTimeout(() => {
+                        AppState.power.ecoRevertTimer = null;
+                        ecoToggle.checked = AppState.power.ecoSleep;
+                    }, OPTIMISTIC_REVERT_MS);
                 });
             }
         },
@@ -292,6 +309,10 @@
             AppState.power.relayOn = Boolean(power.relay_on);
             if (typeof power.eco_sleep === 'boolean') {
                 AppState.power.ecoSleep = power.eco_sleep;
+            }
+            if (AppState.power.ecoRevertTimer !== null) {
+                clearTimeout(AppState.power.ecoRevertTimer);
+                AppState.power.ecoRevertTimer = null;
             }
             AppState.power.ecoSleeping = Boolean(power.eco_sleeping);
             AppState.power.activeTriggerPreset = Number(power.active_trigger_preset) || 0;
@@ -342,9 +363,25 @@
             }
         },
 
+        setBadgeLabel(badgeEl, statusClass, mainText, timerText) {
+            badgeEl.className = `status-badge ${statusClass}`;
+            const textEl = document.getElementById('systemStatusText');
+            const timerEl = document.getElementById('systemStatusTimer');
+            if (textEl && timerEl) {
+                if (textEl.textContent !== mainText) {
+                    textEl.textContent = mainText;
+                }
+                const nextTimer = timerText || '';
+                if (timerEl.textContent !== nextTimer) {
+                    timerEl.textContent = nextTimer;
+                }
+            } else {
+                badgeEl.textContent = timerText ? `${mainText}${timerText}` : mainText;
+            }
+        },
+
         renderStatusBadge() {
             const badgeEl = document.getElementById('systemStatusBadge');
-            badgeEl.className = 'status-badge';
 
             if (!AppState.wsConnected) {
                 if (
@@ -353,11 +390,14 @@
                         AppState.power.state === POWER_STATE.OFF &&
                         AppState.power.mode === POWER_MODE.AUTO)
                 ) {
-                    badgeEl.classList.add('status-standby');
-                    badgeEl.textContent = 'Eco Sleep — Waiting for 12V Trigger…';
+                    this.setBadgeLabel(
+                        badgeEl,
+                        'status-standby',
+                        'Eco Sleep — Waiting for 12V Trigger…',
+                        ''
+                    );
                 } else {
-                    badgeEl.classList.add('status-offline');
-                    badgeEl.textContent = 'Offline — Reconnecting…';
+                    this.setBadgeLabel(badgeEl, 'status-offline', 'Offline — Reconnecting…', '');
                 }
                 return;
             }
@@ -370,47 +410,71 @@
                         0,
                         Math.ceil((AppState.power.cooldownRemainingMs - elapsedSinceRx) / 1000)
                     );
-                    badgeEl.classList.add('status-pending');
-                    badgeEl.textContent =
-                        remSec > 0 ? `SMPS Cooldown (${remSec}s)` : 'Standby (Relay OFF)';
+                    if (remSec > 0) {
+                        this.setBadgeLabel(
+                            badgeEl,
+                            'status-pending',
+                            'SMPS Cooldown',
+                            ` (${remSec}s)`
+                        );
+                    } else {
+                        this.setBadgeLabel(badgeEl, 'status-standby', 'Standby (Relay OFF)', '');
+                    }
                     break;
                 }
                 case POWER_STATE.POWERING_ON:
-                    badgeEl.classList.add('status-pending');
-                    badgeEl.textContent = 'Powering On — Waiting for USB…';
+                    this.setBadgeLabel(
+                        badgeEl,
+                        'status-pending',
+                        'Powering On — Waiting for USB…',
+                        ''
+                    );
                     break;
                 case POWER_STATE.SHUTTING_DOWN: {
                     const remSec = Math.max(
                         0,
                         Math.ceil((AppState.power.offDelayRemainingMs - elapsedSinceRx) / 1000)
                     );
-                    badgeEl.classList.add('status-pending');
-                    badgeEl.textContent = `Auto-Off Delay (${remSec}s)`;
+                    this.setBadgeLabel(
+                        badgeEl,
+                        'status-pending',
+                        'Auto-Off Delay',
+                        ` (${remSec}s)`
+                    );
                     break;
                 }
                 case POWER_STATE.ON:
                     if (AppState.usbConnected) {
-                        badgeEl.classList.add('status-online');
-                        badgeEl.textContent =
+                        this.setBadgeLabel(
+                            badgeEl,
+                            'status-online',
                             AppState.ampChannels > 0
                                 ? `Amp Online (${AppState.ampChannels}-Ch)`
-                                : 'Amp Online';
+                                : 'Amp Online',
+                            ''
+                        );
                     } else {
-                        badgeEl.classList.add('status-pending');
-                        badgeEl.textContent = 'Relay ON — Waiting for USB…';
+                        this.setBadgeLabel(
+                            badgeEl,
+                            'status-pending',
+                            'Relay ON — Waiting for USB…',
+                            ''
+                        );
                     }
                     break;
                 case POWER_STATE.OFF:
                 default:
                     if (AppState.usbConnected) {
-                        badgeEl.classList.add('status-online');
-                        badgeEl.textContent =
+                        this.setBadgeLabel(
+                            badgeEl,
+                            'status-online',
                             AppState.ampChannels > 0
                                 ? `Amp Online (${AppState.ampChannels}-Ch USB)`
-                                : 'Amp Online (USB)';
+                                : 'Amp Online (USB)',
+                            ''
+                        );
                     } else {
-                        badgeEl.classList.add('status-standby');
-                        badgeEl.textContent = 'Standby (Relay OFF)';
+                        this.setBadgeLabel(badgeEl, 'status-standby', 'Standby (Relay OFF)', '');
                     }
                     break;
             }
@@ -439,10 +503,21 @@
                     WsClient.sendCommand(`set_fir_p${preset}`, !currentlyActive);
                 });
                 document.getElementById(`source${preset}`).addEventListener('change', (event) => {
-                    const source = parseInt(event.currentTarget.value, 10);
-                    if (!WsClient.sendCommand(`set_source_p${preset}`, source)) {
-                        event.currentTarget.value = String(AppState.presetSources[preset - 1] || 0);
+                    const idx = preset - 1;
+                    const selectEl = event.currentTarget;
+                    const source = parseInt(selectEl.value, 10);
+                    if (AppState.sourceRevertTimers[idx] !== null) {
+                        clearTimeout(AppState.sourceRevertTimers[idx]);
+                        AppState.sourceRevertTimers[idx] = null;
                     }
+                    if (!WsClient.sendCommand(`set_source_p${preset}`, source)) {
+                        selectEl.value = String(AppState.presetSources[idx] || 0);
+                        return;
+                    }
+                    AppState.sourceRevertTimers[idx] = setTimeout(() => {
+                        AppState.sourceRevertTimers[idx] = null;
+                        selectEl.value = String(AppState.presetSources[idx] || 0);
+                    }, OPTIMISTIC_REVERT_MS);
                 });
             });
 
@@ -459,7 +534,8 @@
                 }
                 AppState.volume.isDragging = false;
                 AppState.volume.pointerJustStarted = false;
-                AppState.volume.ignoreEchoUntilMs = Date.now() + VOLUME_ECHO_SETTLE_MS;
+                AppState.volume.justFinishedDragAtMs = Date.now();
+                this.armVolumeEchoWindow();
                 this.flushVolumeSend(parseFloat(slider.value));
             };
 
@@ -473,7 +549,10 @@
 
             slider.addEventListener('change', () => {
                 AppState.volume.pointerJustStarted = false;
-                AppState.volume.ignoreEchoUntilMs = Date.now() + VOLUME_ECHO_SETTLE_MS;
+                if (Date.now() - AppState.volume.justFinishedDragAtMs < 80) {
+                    return;
+                }
+                this.armVolumeEchoWindow();
                 this.flushVolumeSend(parseFloat(slider.value));
             });
 
@@ -522,11 +601,29 @@
                 : 'Unlock +18 dB Boost (0 dB Cap Active)';
         },
 
+        armVolumeEchoWindow() {
+            AppState.volume.ignoreEchoUntilMs = Date.now() + VOLUME_ECHO_SETTLE_MS;
+            if (AppState.volume.echoSyncTimer !== null) {
+                clearTimeout(AppState.volume.echoSyncTimer);
+            }
+            AppState.volume.echoSyncTimer = setTimeout(() => {
+                AppState.volume.echoSyncTimer = null;
+                if (
+                    !AppState.volume.isDragging &&
+                    AppState.usbConnected &&
+                    typeof AppState.volume.lastServerDb === 'number' &&
+                    Date.now() >= AppState.volume.ignoreEchoUntilMs
+                ) {
+                    this.renderVolumeValue(AppState.volume.lastServerDb);
+                }
+            }, VOLUME_ECHO_SETTLE_MS + 25);
+        },
+
         toggleBoostUnlock() {
             AppState.volume.boostUnlocked = !AppState.volume.boostUnlocked;
             if (!AppState.volume.boostUnlocked && AppState.volume.currentDb > VOLUME_SOFT_MAX_DB) {
                 AppState.volume.currentDb = VOLUME_SOFT_MAX_DB;
-                AppState.volume.ignoreEchoUntilMs = Date.now() + VOLUME_ECHO_SETTLE_MS;
+                this.armVolumeEchoWindow();
                 WsClient.sendCommand('set_volume', VOLUME_SOFT_MAX_DB);
             }
             this.syncBoostUi();
@@ -582,13 +679,13 @@
             }
             const nextDb = clampVolume(rawTarget, AppState.volume.boostUnlocked);
             this.renderVolumeValue(nextDb);
-            AppState.volume.ignoreEchoUntilMs = Date.now() + VOLUME_ECHO_SETTLE_MS;
+            this.armVolumeEchoWindow();
             this.flushVolumeSend(nextDb);
         },
 
         scheduleThrottledVolumeSend(db) {
             AppState.volume.pendingSendDb = db;
-            AppState.volume.ignoreEchoUntilMs = Date.now() + VOLUME_ECHO_SETTLE_MS;
+            this.armVolumeEchoWindow();
             if (AppState.volume.throttleTimer !== null) {
                 return;
             }
@@ -599,7 +696,7 @@
                 if (AppState.volume.pendingSendDb !== null) {
                     const trailingDb = AppState.volume.pendingSendDb;
                     AppState.volume.pendingSendDb = null;
-                    AppState.volume.ignoreEchoUntilMs = Date.now() + VOLUME_ECHO_SETTLE_MS;
+                    this.armVolumeEchoWindow();
                     WsClient.sendCommand('set_volume', trailingDb);
                 }
             }, VOLUME_THROTTLE_MS);
@@ -816,6 +913,10 @@
 
                     const sourceSelect = document.getElementById(`source${presetNum}`);
                     if (Array.isArray(amp.preset_source)) {
+                        if (AppState.sourceRevertTimers[i] !== null) {
+                            clearTimeout(AppState.sourceRevertTimers[i]);
+                            AppState.sourceRevertTimers[i] = null;
+                        }
                         AppState.presetSources[i] = Number(amp.preset_source[i]) || 0;
                         this.syncSourceSelectOptions(
                             sourceSelect,
@@ -841,6 +942,7 @@
 
             if (AppState.usbConnected && typeof amp.volume_db === 'number') {
                 AppState.hasSyncedVolume = true;
+                AppState.volume.lastServerDb = amp.volume_db;
                 if (amp.volume_db > VOLUME_SOFT_MAX_DB && !AppState.volume.boostUnlocked) {
                     AppState.volume.boostUnlocked = true;
                     this.syncBoostUi();
@@ -852,6 +954,7 @@
                 }
             } else if (!AppState.usbConnected) {
                 AppState.hasSyncedVolume = false;
+                AppState.volume.lastServerDb = null;
                 document.getElementById('volumeValue').textContent = '--.- dB';
                 document.getElementById('volumeValue').classList.remove('volume-positive');
             }
@@ -1094,7 +1197,6 @@
             const presetA = parseInt(document.getElementById('abxPresetA').value, 10);
             const presetB = parseInt(document.getElementById('abxPresetB').value, 10);
             const trials = Number(document.getElementById('abxTrials').value);
-            const muteOnSwitch = document.getElementById('abx_mute').checked;
 
             if (!Number.isInteger(trials) || trials < 5 || trials > 100) {
                 this.showValidation(
@@ -1113,7 +1215,7 @@
                 preset_a: presetA,
                 preset_b: presetB,
                 trials,
-                mute_on_switch: muteOnSwitch,
+                mute_on_switch: true,
             });
         },
 
@@ -1280,7 +1382,10 @@
             if (bt.is_finished) {
                 document.getElementById('abxResultPresetA').textContent = String(bt.preset_a || 1);
                 document.getElementById('abxResultPresetB').textContent = String(bt.preset_b || 2);
-                document.getElementById('abxResultTrials').textContent = String(completedTrials);
+                document.getElementById('abxResultTrials').textContent =
+                    totalTrials > 0 && completedTrials < totalTrials
+                        ? `${completedTrials} / ${totalTrials}`
+                        : String(completedTrials);
                 document.getElementById('abxResultCorrect').textContent = String(
                     Number(bt.correct_guesses) || 0
                 );
@@ -1290,16 +1395,18 @@
                 const pVal = typeof bt.p_value === 'number' ? bt.p_value : NaN;
                 const alpha = 0.05;
 
-                if (completedTrials <= 0 || !Number.isFinite(pVal)) {
+                if (completedTrials <= 0) {
                     pValueEl.textContent = 'N/A';
                     pValueEl.classList.remove('abx-success', 'abx-fail');
-                    interpretationEl.textContent = 'No trials were completed.';
-                } else if (completedTrials < 5) {
-                    pValueEl.textContent = pVal.toFixed(4);
-                    const pct = (pVal * 100).toFixed(2);
+                    interpretationEl.textContent = 'Test ended before any trials were completed.';
+                } else if (
+                    (totalTrials > 0 && completedTrials < totalTrials) ||
+                    !Number.isFinite(pVal)
+                ) {
+                    pValueEl.textContent = 'Omitted (Ended Early)';
                     pValueEl.classList.remove('abx-success', 'abx-fail');
                     interpretationEl.textContent =
-                        `Stopped early after ${completedTrials} trial(s) (p = ${pct}%) — at least 5 completed trials are required to reach the <= 5% significance threshold.`;
+                        `Test stopped early (${completedTrials} of ${totalTrials} trials completed) — p-value omitted to prevent optional-stopping bias.`;
                 } else {
                     pValueEl.textContent = pVal.toFixed(4);
                     const pct = (pVal * 100).toFixed(2);
@@ -1331,6 +1438,8 @@
         socket: null,
         reconnectTimer: null,
         heartbeatTimer: null,
+        wakeCheckTimer: null,
+        lastRxMs: 0,
         backoffMs: WS_RECONNECT_MIN_MS,
 
         getGatewayUrl() {
@@ -1355,15 +1464,44 @@
             this.connect();
         },
 
+        clearWakeCheck() {
+            if (this.wakeCheckTimer !== null) {
+                clearTimeout(this.wakeCheckTimer);
+                this.wakeCheckTimer = null;
+            }
+        },
+
+        forceReconnect() {
+            this.clearWakeCheck();
+            const stale = this.socket;
+            this.socket = null;
+            if (stale) {
+                try {
+                    stale.close();
+                } catch (_) {
+                    /* ignore */
+                }
+            }
+            this.handleDisconnectedState();
+        },
+
         syncHeartbeat() {
             const shouldBeat =
                 Boolean(this.socket && this.socket.readyState === WebSocket.OPEN) &&
                 document.visibilityState !== 'hidden';
             if (shouldBeat && this.heartbeatTimer === null) {
                 this.heartbeatTimer = setInterval(() => {
-                    if (document.visibilityState !== 'hidden') {
-                        this.sendCommand('ping', 0);
+                    if (document.visibilityState === 'hidden') {
+                        return;
                     }
+                    if (
+                        this.lastRxMs > 0 &&
+                        Date.now() - this.lastRxMs > WS_LIVENESS_TIMEOUT_MS
+                    ) {
+                        this.forceReconnect();
+                        return;
+                    }
+                    this.sendCommand('ping', 0);
                 }, WS_HEARTBEAT_INTERVAL_MS);
             } else if (!shouldBeat && this.heartbeatTimer !== null) {
                 clearInterval(this.heartbeatTimer);
@@ -1373,7 +1511,16 @@
 
         handleWakeOrOnline() {
             if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+                const ws = this.socket;
+                const probeAtMs = Date.now();
+                this.clearWakeCheck();
                 this.sendCommand('get_state', 0);
+                this.wakeCheckTimer = setTimeout(() => {
+                    this.wakeCheckTimer = null;
+                    if (this.socket === ws && this.lastRxMs < probeAtMs) {
+                        this.forceReconnect();
+                    }
+                }, WS_WAKE_CHECK_MS);
                 return;
             }
             this.backoffMs = WS_RECONNECT_MIN_MS;
@@ -1386,12 +1533,15 @@
                 this.reconnectTimer = null;
             }
 
-            if (
-                this.socket &&
-                (this.socket.readyState === WebSocket.OPEN ||
-                    this.socket.readyState === WebSocket.CONNECTING)
-            ) {
-                return;
+            if (this.socket) {
+                if (
+                    this.socket.readyState === WebSocket.OPEN ||
+                    this.socket.readyState === WebSocket.CONNECTING
+                ) {
+                    return;
+                }
+                /* Detach CLOSING/CLOSED socket reference before opening a replacement */
+                this.socket = null;
             }
 
             if (window.location.hostname === '127.0.0.1') {
@@ -1402,23 +1552,33 @@
             try {
                 const ws = new WebSocket(this.getGatewayUrl());
                 this.socket = ws;
-                ws.addEventListener('open', () => this.onOpen());
-                ws.addEventListener('close', () => this.onClose());
+                ws.addEventListener('open', () => {
+                    if (this.socket !== ws) return;
+                    this.onOpen();
+                });
+                ws.addEventListener('close', () => {
+                    if (this.socket !== ws) return;
+                    this.onClose();
+                });
                 ws.addEventListener('error', () => {
+                    if (this.socket !== ws) return;
                     try {
                         ws.close();
                     } catch (_) {
                         /* ignore */
                     }
                 });
-                ws.addEventListener('message', (event) => this.onMessage(event));
+                ws.addEventListener('message', (event) => {
+                    if (this.socket !== ws) return;
+                    this.onMessage(event);
+                });
             } catch (_) {
                 this.scheduleReconnect();
             }
         },
 
         onOpen() {
-            this.backoffMs = WS_RECONNECT_MIN_MS;
+            this.lastRxMs = Date.now();
             AppState.wsConnected = true;
             this.syncHeartbeat();
             PowerControls.renderStatusBadge();
@@ -1428,19 +1588,34 @@
 
         onClose() {
             this.socket = null;
+            this.handleDisconnectedState();
+        },
+
+        handleDisconnectedState() {
+            this.clearWakeCheck();
             this.syncHeartbeat();
             AppState.wsConnected = false;
             AppState.usbConnected = false;
             AppState.hasSyncedVolume = false;
+            AppState.volume.lastServerDb = null;
             AppState.firCapable = true;
             AppState.isIdentityMasked = false;
             AppState.ampChannels = 0;
             AppState.supportedSourcesMask = SOURCE_MASK_ALL;
             AppState.presetFirLoaded = [false, false, false];
             AppState.presetFirOn = [false, false, false];
+            AppState.serverTestMode = BLIND_MODE.NONE;
             AppState.isTestSwitching = false;
             AppState.isSegmentLiked = false;
             AppState.isUnmutedAbRunning = false;
+
+            BlindTestController.stopTimer();
+            if (
+                AppState.activeView === 'abActiveView' ||
+                AppState.activeView === 'abxActiveView'
+            ) {
+                Router.switchView('mainControlView');
+            }
 
             PowerControls.stopCountdownTimer();
             PowerControls.renderStatusBadge();
@@ -1475,7 +1650,12 @@
             } catch (_) {
                 return;
             }
-            if (!payload || typeof payload !== 'object' || payload.pong) {
+            if (!payload || typeof payload !== 'object') {
+                return;
+            }
+            this.lastRxMs = Date.now();
+            this.backoffMs = WS_RECONNECT_MIN_MS;
+            if (payload.pong) {
                 return;
             }
 

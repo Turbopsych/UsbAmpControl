@@ -5,8 +5,8 @@
 
 /**
  * @brief Validate an HTTP Host / Origin authority against mDNS hostname,
- *        optional active SoftAP IP, current STA IPv4, or bracketed IPv6 literal
- *        to block DNS-rebinding attacks.
+ *        optional active SoftAP IP, or current STA IPv4 to block DNS-rebinding
+ *        and cross-origin attacks (bracketed IPv6 literals are rejected).
  */
 bool web_is_allowed_host_authority(const char *authority,
                                    const char *mdns_hostname,

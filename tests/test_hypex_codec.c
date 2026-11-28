@@ -436,8 +436,106 @@ static void test_blind_test_side_channel_diff_suppression(void) {
   TEST_ASSERT(!hypex_exported_fields_differ(a, c, true));
 
   /* Volume and mute changes MUST still broadcast even while masked */
+  uint8_t muted[64] = {0};
+  memcpy(muted, a, sizeof(muted));
+  muted[6] = 0x80U;
+  TEST_ASSERT(hypex_exported_fields_differ(a, muted, false));
+  TEST_ASSERT(hypex_exported_fields_differ(a, muted, true));
+
   hypex_encode_volume(b, -300);
   TEST_ASSERT(hypex_exported_fields_differ(a, b, true));
+}
+
+static void test_command_edge_cases_and_dsp3_224_tables(void) {
+  /* Out-of-range preset, volume, and unknown action validation */
+  control_action_t bad = {.action = ACTION_SET_PRESET, .value = 0};
+  TEST_ASSERT_EQ_INT(hypex_validate_command(&bad, HYPEX_SOURCE_MASK_ALL),
+                     HYPEX_CMD_ERR_PRESET);
+  bad.value = 4;
+  TEST_ASSERT_EQ_INT(hypex_validate_command(&bad, HYPEX_SOURCE_MASK_ALL),
+                     HYPEX_CMD_ERR_PRESET);
+
+  bad.action = ACTION_SET_VOLUME;
+  bad.value = -9901;
+  TEST_ASSERT_EQ_INT(hypex_validate_command(&bad, HYPEX_SOURCE_MASK_ALL),
+                     HYPEX_CMD_ERR_VOLUME);
+  bad.value = 1801;
+  TEST_ASSERT_EQ_INT(hypex_validate_command(&bad, HYPEX_SOURCE_MASK_ALL),
+                     HYPEX_CMD_ERR_VOLUME);
+
+  bad.action = (control_action_type_t)99;
+  bad.value = 0;
+  TEST_ASSERT_EQ_INT(hypex_validate_command(&bad, HYPEX_SOURCE_MASK_ALL),
+                     HYPEX_CMD_ERR_UNKNOWN_ACTION);
+
+  /* ACTION_SET_SOURCE_Px preserves EQ bit (0x10) and supports SOURCE_EXT (7),
+   * and ACTION_SET_VOLUME zeroes trailing bytes 44..63. */
+  uint8_t pkt[64];
+  memset(pkt, 0xAA, sizeof(pkt));
+  pkt[0] = HYPEX_REPORT_ID_STATE;
+  pkt[12] = 0x11U; /* EQ on + XLR */
+  control_action_t src_cmd = {.action = ACTION_SET_SOURCE_P1,
+                              .value = SOURCE_EXT};
+  hypex_apply_command_to_packet(pkt, src_cmd);
+  TEST_ASSERT_EQ_INT(pkt[12], 0x17U); /* EQ on preserved + EXT (7) */
+
+  control_action_t vol_cmd = {.action = ACTION_SET_VOLUME, .value = -2550};
+  hypex_apply_command_to_packet(pkt, vol_cmd);
+  TEST_ASSERT_EQ_INT(hypex_decode_volume(pkt), -2550);
+  for (size_t i = HYPEX_SETTINGS_PAYLOAD_LEN; i < 64U; i++) {
+    TEST_ASSERT_EQ_INT(pkt[i], 0x00U);
+  }
+
+  /* DSP3-224 identity & extended product code table + out-of-range index */
+  uint8_t info224[64] = {0};
+  info224[0] = HYPEX_REPORT_ID_DEVICE_INFO;
+  info224[1] = 0x20U; /* DSP3-224 (0x20..0x22) */
+  info224[2] = 5U;
+  info224[3] = 83U;
+  info224[5] = 2U; /* analog_inputs == 0 -> falls back to channels == 2 */
+  hypex_device_info_t parsed = {0};
+  TEST_ASSERT(hypex_parse_device_info(info224, sizeof(info224), &parsed));
+  TEST_ASSERT_EQ_INT(parsed.supported_sources_mask, HYPEX_SOURCE_MASK_MULTIWAY);
+
+  char name[HYPEX_DEVICE_NAME_MAX_LEN];
+  char fw[HYPEX_FW_VERSION_MAX_LEN];
+  hypex_format_device_identity(&parsed, name, sizeof(name), fw, sizeof(fw));
+  TEST_ASSERT_STR_EQ(name, "DSP3-224");
+  TEST_ASSERT_STR_EQ(fw, "5.83");
+
+  uint8_t ext224[64] = {0};
+  ext224[0] = HYPEX_REPORT_ID_EXT_DEVICE_INFO;
+  ext224[11] = 1U;
+  char prod[HYPEX_PRODUCT_CODE_MAX_LEN];
+  TEST_ASSERT(hypex_parse_ext_device_info(ext224, sizeof(ext224), 0x20U, prod,
+                                          sizeof(prod)));
+  TEST_ASSERT_STR_EQ(prod, "OEM_DSP3_224");
+  ext224[11] = 15U; /* Out-of-table index falls back to "Unknown" */
+  TEST_ASSERT(hypex_parse_ext_device_info(ext224, sizeof(ext224), 0x20U, prod,
+                                          sizeof(prod)));
+  TEST_ASSERT_STR_EQ(prod, "Unknown");
+
+  /* Filter name minimum 3-byte packet, embedded 0x00, invalid UTF-8, tiny buf */
+  const uint8_t min_flt[3] = {HYPEX_REPORT_ID_FILTER_NAME, 0x00U, 'Z'};
+  char flt[HYPEX_FILTER_NAME_MAX_LEN];
+  TEST_ASSERT(hypex_decode_filter_name(min_flt, sizeof(min_flt), flt, sizeof(flt)));
+  TEST_ASSERT_STR_EQ(flt, "Z");
+
+  uint8_t bad_utf8_flt[8] = {HYPEX_REPORT_ID_FILTER_NAME, 0x00U, 'A', 0xFFU,
+                             'B', 0x00U, 'C', 0x00U};
+  /* 0xFF terminates flash string -> "A" */
+  TEST_ASSERT(hypex_decode_filter_name(bad_utf8_flt, sizeof(bad_utf8_flt), flt,
+                                       sizeof(flt)));
+  TEST_ASSERT_STR_EQ(flt, "A");
+  bad_utf8_flt[3] = 0xC0U; /* Invalid UTF-8 byte before 0x00 -> "A?B" */
+  TEST_ASSERT(hypex_decode_filter_name(bad_utf8_flt, sizeof(bad_utf8_flt), flt,
+                                       sizeof(flt)));
+  TEST_ASSERT_STR_EQ(flt, "A?B");
+
+  char tiny_flt[3];
+  TEST_ASSERT(hypex_decode_filter_name(bad_utf8_flt, sizeof(bad_utf8_flt),
+                                       tiny_flt, sizeof(tiny_flt)));
+  TEST_ASSERT_STR_EQ(tiny_flt, "A?");
 }
 
 int main(void) {
@@ -449,5 +547,6 @@ int main(void) {
   RUN_TEST(test_volume_centi_db_bounds_and_signed_codec);
   RUN_TEST(test_state_decode_and_command_validation);
   RUN_TEST(test_blind_test_side_channel_diff_suppression);
+  RUN_TEST(test_command_edge_cases_and_dsp3_224_tables);
   TEST_MAIN_END("test_hypex_codec");
 }

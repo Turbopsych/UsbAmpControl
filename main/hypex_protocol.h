@@ -5,6 +5,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define HYPEX_USB_VID 0x345EU
+#define HYPEX_USB_PID 0x03E8U
+
 #define HYPEX_PACKET_SIZE 64
 #define HYPEX_FILTER_NAME_MAX_CHARS 30U
 #define HYPEX_FILTER_NAME_MAX_LEN 64

@@ -487,7 +487,15 @@
             </div>
         </section>
 
-        <section class="panel">
+        <section id="lanLockedCard" class="panel hidden" aria-live="polite">
+            <h2 style="margin-bottom: 6px;">Setup Locked on LAN</h2>
+            <p class="meta-line">
+                For security, changing or erasing Wi-Fi credentials is only enabled while the local Setup Hotspot is active.
+                Hold the physical <strong>BOOT</strong> button on the controller for <strong>5 seconds</strong> to enter setup mode.
+            </p>
+        </section>
+
+        <section id="scanPanel" class="panel">
             <div class="section-header">
                 <h2>Available Networks</h2>
                 <button type="button" id="rescanBtn" class="rescan-btn">Rescan</button>
@@ -510,7 +518,7 @@
                 <label for="passwordInput">Password</label>
                 <div class="password-row">
                     <input type="password" id="passwordInput" name="password" maxlength="63"
-                        autocomplete="current-password" autocapitalize="none" spellcheck="false"
+                        autocomplete="new-password" autocapitalize="none" spellcheck="false"
                         placeholder="8–63 characters (leave blank if open)">
                     <button type="button" id="togglePwBtn" class="toggle-pw-btn" aria-pressed="false"
                         aria-label="Show Wi-Fi password">Show</button>
@@ -549,6 +557,7 @@
             let isSubmitting = false;
             let pollTimer = null;
             let pollStartedMs = 0;
+            let pollGen = 0;
 
             const statusBadge = document.getElementById('statusBadge');
             const statusSummary = document.getElementById('statusSummary');
@@ -560,6 +569,8 @@
             const apShutdownHint = document.getElementById('apShutdownHint');
             const openMdnsBtn = document.getElementById('openMdnsBtn');
             const openIpBtn = document.getElementById('openIpBtn');
+            const lanLockedCard = document.getElementById('lanLockedCard');
+            const scanPanel = document.getElementById('scanPanel');
             const rescanBtn = document.getElementById('rescanBtn');
             const networkList = document.getElementById('networkList');
             const wifiForm = document.getElementById('wifiForm');
@@ -618,8 +629,12 @@
                 }
 
                 const onLanHost = window.location.hostname !== '192.168.4.1';
+                const apActive = Boolean(st.ap_active);
                 backToControlLink.classList.toggle('hidden', !(st.sta_connected && onLanHost));
-                resetPanel.classList.toggle('hidden', !st.has_saved_creds);
+                lanLockedCard.classList.toggle('hidden', apActive);
+                scanPanel.classList.toggle('hidden', !apActive);
+                wifiForm.classList.toggle('hidden', !apActive);
+                resetPanel.classList.toggle('hidden', !(apActive && st.has_saved_creds));
 
                 if (st.sta_connected && st.sta_ip) {
                     statusBadge.className = 'badge badge-connected';
@@ -672,8 +687,18 @@
                 }
             }
 
+            async function fetchWithTimeout(url, options, timeoutMs) {
+                const ctrl = new AbortController();
+                const tid = setTimeout(() => ctrl.abort(), timeoutMs);
+                try {
+                    return await fetch(url, Object.assign({}, options, { signal: ctrl.signal }));
+                } finally {
+                    clearTimeout(tid);
+                }
+            }
+
             async function fetchStatus() {
-                const resp = await fetch('/api/wifi/status', { cache: 'no-store' });
+                const resp = await fetchWithTimeout('/api/wifi/status', { cache: 'no-store' }, 5000);
                 if (!resp.ok) {
                     throw new Error('Status HTTP ' + resp.status);
                 }
@@ -749,8 +774,8 @@
                 rescanBtn.disabled = true;
                 rescanBtn.textContent = 'Scanning…';
                 try {
-                    const resp = await fetch('/api/wifi/scan', { cache: 'no-store' });
-                    const data = await resp.json();
+                    const resp = await fetchWithTimeout('/api/wifi/scan', { cache: 'no-store' }, 10000);
+                    const data = await resp.json().catch(() => ({}));
                     if (!resp.ok || data.ok === false) {
                         throw new Error(data.error || 'Wi-Fi scan unavailable right now.');
                     }
@@ -759,7 +784,10 @@
                     networkList.textContent = '';
                     const empty = document.createElement('div');
                     empty.className = 'empty-state';
-                    empty.textContent = err.message || 'Scan failed. You can still type your SSID manually.';
+                    empty.textContent =
+                        err && err.name === 'AbortError'
+                            ? 'Scan timed out. Tap Rescan or type your SSID manually.'
+                            : (err && err.message) || 'Scan failed. You can still type your SSID manually.';
                     networkList.appendChild(empty);
                 } finally {
                     rescanBtn.disabled = false;
@@ -768,8 +796,9 @@
             }
 
             function stopPolling() {
+                pollGen++;
                 if (pollTimer !== null) {
-                    clearInterval(pollTimer);
+                    clearTimeout(pollTimer);
                     pollTimer = null;
                 }
             }
@@ -785,8 +814,11 @@
 
             function startConnectPolling() {
                 stopPolling();
+                const myGen = pollGen;
                 pollStartedMs = Date.now();
-                pollTimer = setInterval(async () => {
+
+                const runPoll = async () => {
+                    if (myGen !== pollGen) return;
                     if (Date.now() - pollStartedMs > 26000) {
                         stopPolling();
                         setFormBusy(false, 'Save & Connect');
@@ -797,19 +829,28 @@
                     }
                     try {
                         const st = await fetchStatus();
+                        if (myGen !== pollGen) return;
                         if (st.sta_connected || st.state === STATE_CONNECTED) {
                             stopPolling();
                             setFormBusy(false, 'Save & Connect');
                             showError('');
-                        } else if (st.state === STATE_FAILED) {
+                            return;
+                        }
+                        if (st.state === STATE_FAILED) {
                             stopPolling();
                             setFormBusy(false, 'Save & Connect');
                             showError(st.fail_reason || 'Failed to connect. Check your Wi-Fi password and try again.');
+                            return;
                         }
                     } catch (_e) {
                         /* Transient radio blip while ESP32 associates on STA; keep polling */
                     }
-                }, 1000);
+                    if (myGen === pollGen) {
+                        pollTimer = setTimeout(runPoll, 1000);
+                    }
+                };
+
+                pollTimer = setTimeout(runPoll, 1000);
             }
 
             togglePwBtn.addEventListener('click', () => {
@@ -840,10 +881,10 @@
                 ev.preventDefault();
                 if (isSubmitting) return;
 
-                const ssid = ssidInput.value.trim();
+                const ssid = ssidInput.value;
                 const password = passwordInput.value;
 
-                if (ssid.length < 1 || ssid.length > 32) {
+                if (ssid.length < 1 || ssid.length > 32 || ssid.trim().length === 0) {
                     showError('Please enter a valid Wi-Fi SSID (1 to 32 characters).');
                     ssidInput.focus();
                     return;
@@ -862,11 +903,15 @@
                 statusSummary.textContent = 'Connecting to "' + ssid + '"…';
 
                 try {
-                    const resp = await fetch('/api/wifi/connect', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ ssid: ssid, password: password }),
-                    });
+                    const resp = await fetchWithTimeout(
+                        '/api/wifi/connect',
+                        {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ ssid: ssid, password: password }),
+                        },
+                        8000
+                    );
                     const data = await resp.json().catch(() => ({}));
                     if (!resp.ok || data.ok === false) {
                         setFormBusy(false, 'Save & Connect');
@@ -893,21 +938,26 @@
             confirmResetBtn.addEventListener('click', async () => {
                 confirmResetBtn.disabled = true;
                 try {
-                    const resp = await fetch('/api/wifi/reset', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: '{}',
-                    });
-                    if (!resp.ok) {
-                        throw new Error('Reset failed');
+                    const resp = await fetchWithTimeout(
+                        '/api/wifi/reset',
+                        {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: '{}',
+                        },
+                        8000
+                    );
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok || data.ok === false) {
+                        throw new Error(data.error || 'Could not clear saved Wi-Fi credentials.');
                     }
                     passwordInput.value = '';
                     ssidInput.value = '';
                     connectedCard.classList.add('hidden');
                     showError('');
                     await fetchStatus().catch(() => {});
-                } catch (_e) {
-                    showError('Could not clear saved Wi-Fi credentials.');
+                } catch (err) {
+                    showError((err && err.message) || 'Could not clear saved Wi-Fi credentials.');
                 } finally {
                     confirmResetBtn.disabled = false;
                     confirmResetRow.classList.add('hidden');
@@ -916,8 +966,10 @@
             });
 
             document.addEventListener('DOMContentLoaded', async () => {
+                let apActive = true;
                 try {
                     const st = await fetchStatus();
+                    apActive = Boolean(st && st.ap_active);
                     if (st && st.state === STATE_CONNECTING) {
                         setFormBusy(true, 'Connecting…');
                         startConnectPolling();
@@ -927,7 +979,9 @@
                     statusBadge.textContent = 'Offline';
                     statusSummary.textContent = 'Unable to reach controller API.';
                 }
-                scanNetworks();
+                if (apActive) {
+                    scanNetworks();
+                }
             });
         })();
     </script>

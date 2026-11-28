@@ -151,8 +151,18 @@ static bool cancel_active_session_locked(int64_t now_ms, bool mark_finished) {
   }
 
   if (mark_finished && s_status.mode == BLIND_TEST_MODE_ABX) {
-    s_status.p_value =
-        compute_abx_p_value(s_status.completed_trials, s_status.correct_guesses);
+    /* Only compute and publish a binomial p-value when all planned trials are
+     * completed; omitting p_value on early termination prevents optional-stopping
+     * inflation of statistical significance. */
+    if (s_status.total_trials >= BLIND_TEST_MIN_ABX_TRIALS &&
+        s_status.completed_trials >= s_status.total_trials) {
+      s_status.p_value = compute_abx_p_value(s_status.completed_trials,
+                                             s_status.correct_guesses);
+      s_status.has_p_value = true;
+    } else {
+      s_status.p_value = NAN;
+      s_status.has_p_value = false;
+    }
   }
 
   s_session_gen++;
@@ -615,11 +625,14 @@ esp_err_t blind_test_start_abx(const blind_abx_config_t *cfg) {
   need_unmute = cancel_active_session_locked(now_ms, false);
 
   s_abx_config = *cfg;
+  /* Enforce mute-on-switch for all ABX sessions so DSP filter reload transients
+   * (present only when switching to a different preset) can never reveal X. */
+  s_abx_config.mute_on_switch = true;
   memset(&s_status, 0, sizeof(s_status));
   s_status.mode = BLIND_TEST_MODE_ABX;
   s_status.is_running = true;
   s_status.is_finished = false;
-  s_status.mute_on_switch = cfg->mute_on_switch;
+  s_status.mute_on_switch = true;
   s_status.preset_a = cfg->preset_a;
   s_status.preset_b = cfg->preset_b;
   s_status.active_slot = BLIND_ABX_SLOT_A;
@@ -627,22 +640,23 @@ esp_err_t blind_test_start_abx(const blind_abx_config_t *cfg) {
   s_status.completed_trials = 0U;
   s_status.total_trials = cfg->total_trials;
   s_status.correct_guesses = 0U;
-  s_status.p_value = 1.0;
+  s_status.has_p_value = false;
+  s_status.p_value = NAN;
 
   s_test_start_ms = now_ms;
   s_current_playing_preset = PRESET_NONE;
   s_secret_abx_preset_x = pick_random_preset(cfg->preset_a, cfg->preset_b);
 
-  schedule_switch_locked(cfg->preset_a, cfg->mute_on_switch);
+  schedule_switch_locked(cfg->preset_a, true);
   xSemaphoreGive(s_mutex);
 
-  if (need_unmute || (!cfg->mute_on_switch && amp_was_muted)) {
+  if (need_unmute) {
     enqueue_mute_command(false);
   }
 
-  ESP_LOGI(TAG, "Started blind ABX test (presets %u vs %u, %u trials, mute=%d).",
+  ESP_LOGI(TAG, "Started blind ABX test (presets %u vs %u, %u trials, mute=1).",
            (unsigned)cfg->preset_a, (unsigned)cfg->preset_b,
-           (unsigned)cfg->total_trials, (int)cfg->mute_on_switch);
+           (unsigned)cfg->total_trials);
   wake_worker_task();
   notify_blind_test_changed();
   return ESP_OK;
@@ -671,7 +685,7 @@ esp_err_t blind_test_abx_select_slot(blind_abx_slot_t slot) {
   }
 
   s_status.active_slot = slot;
-  schedule_switch_locked(target_preset, s_abx_config.mute_on_switch);
+  schedule_switch_locked(target_preset, true);
   xSemaphoreGive(s_mutex);
 
   wake_worker_task();
@@ -713,7 +727,7 @@ esp_err_t blind_test_abx_submit_guess(bool guess_is_a) {
     s_secret_abx_preset_x =
         pick_random_preset(s_status.preset_a, s_status.preset_b);
     s_status.active_slot = BLIND_ABX_SLOT_A;
-    schedule_switch_locked(s_status.preset_a, s_abx_config.mute_on_switch);
+    schedule_switch_locked(s_status.preset_a, true);
   }
   xSemaphoreGive(s_mutex);
 
@@ -765,7 +779,8 @@ esp_err_t blind_test_reset(void) {
   blind_test_mode_t preserved_mode = s_status.mode;
   memset(&s_status, 0, sizeof(s_status));
   s_status.mode = preserved_mode;
-  s_status.p_value = 1.0;
+  s_status.has_p_value = false;
+  s_status.p_value = NAN;
   memset(&s_ab_config, 0, sizeof(s_ab_config));
   memset(&s_abx_config, 0, sizeof(s_abx_config));
   s_current_playing_preset = PRESET_NONE;
@@ -796,7 +811,8 @@ esp_err_t blind_test_disable_mode(void) {
   need_unmute = cancel_active_session_locked(bt_now_ms(), false);
   memset(&s_status, 0, sizeof(s_status));
   s_status.mode = BLIND_TEST_MODE_NONE;
-  s_status.p_value = 1.0;
+  s_status.has_p_value = false;
+  s_status.p_value = NAN;
   memset(&s_ab_config, 0, sizeof(s_ab_config));
   memset(&s_abx_config, 0, sizeof(s_abx_config));
   s_current_playing_preset = PRESET_NONE;

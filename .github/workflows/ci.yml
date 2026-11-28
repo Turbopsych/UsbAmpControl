@@ -29,7 +29,6 @@ jobs:
         shell: bash
         run: |
           . /opt/esp/idf/export.sh
-          if [ ! -f sdkconfig ]; then
-            idf.py set-target esp32s3
-          fi
+          rm -f sdkconfig
+          idf.py set-target esp32s3
           idf.py build

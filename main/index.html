@@ -20,8 +20,8 @@
         <!-- Persistent Power & Telemetry Header -->
         <section class="control-group status-panel" aria-label="Amplifier Power and Status">
             <div class="status-header">
-                <span id="systemStatusBadge" class="status-badge status-offline" role="status" aria-live="polite">
-                    Connecting…
+                <span id="systemStatusBadge" class="status-badge status-offline" role="status">
+                    <span id="systemStatusText">Connecting…</span><span id="systemStatusTimer" aria-hidden="true"></span>
                 </span>
                 <span id="triggerStatusBadge" class="trigger-badge" aria-live="polite">
                     12V Trigger: --
@@ -297,10 +297,10 @@
 
                 <div class="control-group">
                     <div class="checkbox-row">
-                        <input type="checkbox" id="abx_mute" name="abx_mute" class="amp-control" checked>
+                        <input type="checkbox" id="abx_mute" name="abx_mute" checked disabled>
                         <label for="abx_mute">
-                            <span>Mute during switching</span>
-                            <span class="label-description">Masks DSP reload transients between FIR and IIR presets</span>
+                            <span>Mute during switching (Required)</span>
+                            <span class="label-description">Always enabled in ABX to mask DSP reload transients between presets</span>
                         </label>
                     </div>
                 </div>

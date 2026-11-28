@@ -76,6 +76,7 @@ typedef struct {
   uint16_t completed_trials;
   uint16_t total_trials;
   uint16_t correct_guesses;
+  bool has_p_value;
   double p_value;
 } blind_test_status_t;
 

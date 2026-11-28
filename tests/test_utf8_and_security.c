@@ -1,3 +1,6 @@
+#include <stdlib.h>
+#include <string.h>
+
 #include "test_harness.h"
 #include "utf8_sanitize.h"
 #include "web_security.h"
@@ -27,6 +30,26 @@ static void test_utf8_valid_and_malformed_sequences(void) {
   const uint8_t trunc_src[] = {'A', 'B', 0xE2, 0x82};
   utf8_sanitize_bytes(trunc_src, sizeof(trunc_src), out, sizeof(out));
   TEST_ASSERT_STR_EQ(out, "AB??");
+
+  /* Exact-size heap allocations for ASan verification: utf8_sanitize_cstr must
+   * never read past the NUL byte when a 3- or 4-byte lead sequence is truncated
+   * at the end of a C-string. */
+  char *exact_4b = (char *)malloc(2U);
+  TEST_ASSERT(exact_4b != NULL);
+  exact_4b[0] = (char)0xF0;
+  exact_4b[1] = '\0';
+  utf8_sanitize_cstr(exact_4b, out, sizeof(out));
+  TEST_ASSERT_STR_EQ(out, "?");
+  free(exact_4b);
+
+  char *exact_3b = (char *)malloc(3U);
+  TEST_ASSERT(exact_3b != NULL);
+  exact_3b[0] = (char)0xE2;
+  exact_3b[1] = (char)0x82;
+  exact_3b[2] = '\0';
+  utf8_sanitize_cstr(exact_3b, out, sizeof(out));
+  TEST_ASSERT_STR_EQ(out, "??");
+  free(exact_3b);
 }
 
 static void test_host_and_origin_validation(void) {
@@ -34,14 +57,17 @@ static void test_host_and_origin_validation(void) {
   const char *sta_ip = "192.0.2.42";
   const char *ap_ip = "192.168.4.1";
 
-  /* Legitimate mDNS, STA IP, and IPv6 literal hosts */
+  /* Legitimate mDNS and STA IP hosts */
   TEST_ASSERT(web_is_allowed_host_authority("amp.local", "amp", ap_ip, false, sta_ip));
   TEST_ASSERT(web_is_allowed_host_authority("AMP.LOCAL:80", "amp", ap_ip, false, sta_ip));
   TEST_ASSERT(web_is_allowed_host_authority("amp.local.", "amp", ap_ip, false, sta_ip));
   TEST_ASSERT(web_is_allowed_host_authority("amp", "amp", ap_ip, false, sta_ip));
   TEST_ASSERT(web_is_allowed_host_authority("192.0.2.42:80", "amp", ap_ip, false, sta_ip));
-  TEST_ASSERT(web_is_allowed_host_authority("[fe80::1]", "amp", ap_ip, false, sta_ip));
-  TEST_ASSERT(web_is_allowed_host_authority("[fe80::1]:80", "amp", ap_ip, false, sta_ip));
+
+  /* Bracketed IPv6 literals are never the device's own address -> rejected */
+  TEST_ASSERT(!web_is_allowed_host_authority("[fe80::1]", "amp", ap_ip, false, sta_ip));
+  TEST_ASSERT(!web_is_allowed_host_authority("[fe80::1]:80", "amp", ap_ip, false, sta_ip));
+  TEST_ASSERT(!web_is_allowed_host_authority("[2001:db8::1]", "amp", ap_ip, true, sta_ip));
 
   /* SoftAP IP allowed ONLY while onboarding SoftAP is active */
   TEST_ASSERT(!web_is_allowed_host_authority("192.168.4.1", "amp", ap_ip, false, sta_ip));
@@ -62,6 +88,12 @@ static void test_host_and_origin_validation(void) {
   TEST_ASSERT(!web_is_allowed_origin_header("http://amp.local@evil.example", "amp", ap_ip, true, sta_ip));
   TEST_ASSERT(!web_is_allowed_origin_header("http://amp.local/evil", "amp", ap_ip, true, sta_ip));
   TEST_ASSERT(!web_is_allowed_origin_header("ws://amp.local", "amp", ap_ip, true, sta_ip));
+  TEST_ASSERT(web_is_allowed_origin_header("http://amp.local:80/", "amp", ap_ip, false, sta_ip));
+  TEST_ASSERT(web_is_allowed_origin_header("HTTP://AMP.LOCAL", "amp", ap_ip, false, sta_ip));
+  TEST_ASSERT(!web_is_allowed_origin_header("null", "amp", ap_ip, true, sta_ip));
+  /* Cross-origin attack from a page hosted on an arbitrary IPv6 literal */
+  TEST_ASSERT(!web_is_allowed_origin_header("http://[2001:db8::bad]", "amp", ap_ip, true, sta_ip));
+  TEST_ASSERT(!web_is_allowed_origin_header("http://[fe80::1]:8080", "amp", ap_ip, true, sta_ip));
 }
 
 static void test_bounded_double_int_parser(void) {
