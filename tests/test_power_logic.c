@@ -1,3 +1,5 @@
+#include <string.h>
+
 #include "power_logic.h"
 #include "test_harness.h"
 
@@ -67,8 +69,50 @@ static void test_debounce_glitch_rejection_and_1_to_3_fallback(void) {
       power_debounce_step(0U, 3U, &debounced, &candidate, &stable), 0);
 }
 
+static void test_rtc_cooldown_guard_integrity_and_en_reset_survival(void) {
+  power_rtc_guard_t g;
+
+  /* Uninitialized cold-boot SRAM patterns (0x00, 0xFF, arbitrary noise) must
+   * never trigger a spurious boot cooldown unless abnormal_reset is true. */
+  memset(&g, 0x00, sizeof(g));
+  TEST_ASSERT(!power_rtc_guard_is_valid(&g));
+  TEST_ASSERT(!power_rtc_should_enforce_boot_cooldown(&g, false));
+  TEST_ASSERT(power_rtc_should_enforce_boot_cooldown(&g, true));
+
+  memset(&g, 0xFF, sizeof(g));
+  TEST_ASSERT(!power_rtc_guard_is_valid(&g));
+  TEST_ASSERT(!power_rtc_should_enforce_boot_cooldown(&g, false));
+
+  g.magic = POWER_RTC_MAGIC;
+  g.flags = POWER_RTC_FLAG_RELAY_ON;
+  g.flags_xor = 0x12345678UL; /* Mismatched XOR check word rejected */
+  TEST_ASSERT(!power_rtc_guard_is_valid(&g));
+  TEST_ASSERT(!power_rtc_should_enforce_boot_cooldown(&g, false));
+
+  g.flags = 0x04UL; /* Out-of-range flag bit rejected even with matching XOR */
+  g.flags_xor = g.flags ^ POWER_RTC_XOR_KEY;
+  TEST_ASSERT(!power_rtc_guard_is_valid(&g));
+  TEST_ASSERT(!power_rtc_should_enforce_boot_cooldown(&g, false));
+
+  /* Idle standby state: valid guard, no cooldown needed on clean reset */
+  power_rtc_guard_store(&g, false, false);
+  TEST_ASSERT(power_rtc_guard_is_valid(&g));
+  TEST_ASSERT(!power_rtc_should_enforce_boot_cooldown(&g, false));
+
+  /* Active relay or mid-cooldown before EN/RTS reset (ESP_RST_POWERON ->
+   * abnormal_reset == false) MUST enforce the 10 s SMPS/Vaux cooldown. */
+  power_rtc_guard_store(&g, true, false);
+  TEST_ASSERT(power_rtc_guard_is_valid(&g));
+  TEST_ASSERT(power_rtc_should_enforce_boot_cooldown(&g, false));
+
+  power_rtc_guard_store(&g, false, true);
+  TEST_ASSERT(power_rtc_guard_is_valid(&g));
+  TEST_ASSERT(power_rtc_should_enforce_boot_cooldown(&g, false));
+}
+
 int main(void) {
   RUN_TEST(test_trigger_priority_truth_table);
   RUN_TEST(test_debounce_glitch_rejection_and_1_to_3_fallback);
+  RUN_TEST(test_rtc_cooldown_guard_integrity_and_en_reset_survival);
   TEST_MAIN_END("test_power_logic");
 }

@@ -285,6 +285,11 @@ bool hypex_parse_device_info(const uint8_t *pkt, size_t actual_bytes,
       pkt[0] != HYPEX_REPORT_ID_DEVICE_INFO) {
     return false;
   }
+  /* In DSP3-213 application mode (fw_major != 0x63), product_id (pkt[1]) is 0
+   * only before the cold-boot peripheral/OLED probe (0x9D006EC8) completes. */
+  if (pkt[1] == 0x00U && pkt[2] != 0x63U) {
+    return false;
+  }
 
   memset(out_info, 0, sizeof(*out_info));
   out_info->product_id = pkt[1];

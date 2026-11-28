@@ -60,4 +60,57 @@ static inline uint8_t power_debounce_step(uint8_t raw_trigger,
   return *inout_debounced;
 }
 
+/* Integrity-checked noinit state to preserve the 10 s SMPS/Vaux cooldown across
+ * software, WDT, panic, USB-JTAG, and external EN/RTS (ESP_RST_POWERON) resets
+ * while rejecting uninitialized cold-boot SRAM with 2^-94 false-positive rate. */
+#define POWER_RTC_MAGIC 0x55414350UL
+#define POWER_RTC_XOR_KEY 0xA55AA55AUL
+#define POWER_RTC_FLAG_RELAY_ON (1UL << 0)
+#define POWER_RTC_FLAG_COOLDOWN (1UL << 1)
+#define POWER_RTC_VALID_FLAGS_MASK \
+  (POWER_RTC_FLAG_RELAY_ON | POWER_RTC_FLAG_COOLDOWN)
+
+typedef struct {
+  uint32_t magic;
+  uint32_t flags;
+  uint32_t flags_xor;
+} power_rtc_guard_t;
+
+static inline void power_rtc_guard_store(power_rtc_guard_t *guard,
+                                         bool relay_on,
+                                         bool cooldown_active) {
+  if (guard == NULL) {
+    return;
+  }
+  uint32_t flags = (relay_on ? POWER_RTC_FLAG_RELAY_ON : 0UL) |
+                   (cooldown_active ? POWER_RTC_FLAG_COOLDOWN : 0UL);
+  guard->magic = POWER_RTC_MAGIC;
+  guard->flags = flags;
+  guard->flags_xor = flags ^ POWER_RTC_XOR_KEY;
+}
+
+static inline bool power_rtc_guard_is_valid(const power_rtc_guard_t *guard) {
+  if (guard == NULL) {
+    return false;
+  }
+  if (guard->magic != POWER_RTC_MAGIC) {
+    return false;
+  }
+  if ((guard->flags & ~POWER_RTC_VALID_FLAGS_MASK) != 0UL) {
+    return false;
+  }
+  return guard->flags_xor == (guard->flags ^ POWER_RTC_XOR_KEY);
+}
+
+static inline bool power_rtc_should_enforce_boot_cooldown(
+    const power_rtc_guard_t *guard, bool abnormal_reset) {
+  if (abnormal_reset) {
+    return true;
+  }
+  if (!power_rtc_guard_is_valid(guard)) {
+    return false;
+  }
+  return (guard->flags & POWER_RTC_VALID_FLAGS_MASK) != 0UL;
+}
+
 #endif  // POWER_LOGIC_H

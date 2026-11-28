@@ -70,6 +70,16 @@ static void test_device_info_fa253_fa251_and_legacy_fw(void) {
   TEST_ASSERT(hypex_parse_device_info(fa253_info, 64U, &info));
   TEST_ASSERT(!info.fir_capable);
 
+  /* Pre-probe application-mode IN 0x06 (product_id == 0 before 0x9D006EC8
+   * completes) must return false so usb_driver retries; bootloader (0x63) with
+   * product_id == 0 must still parse cleanly. */
+  fa253_info[1] = 0x00U;
+  fa253_info[2] = 5U;
+  TEST_ASSERT(!hypex_parse_device_info(fa253_info, 64U, &info));
+  fa253_info[2] = 0x63U;
+  TEST_ASSERT(hypex_parse_device_info(fa253_info, 64U, &info));
+  fa253_info[1] = 0x12U;
+
   /* Truncated or wrong report ID must fail safely */
   TEST_ASSERT(!hypex_parse_device_info(fa253_info, 15U, &info));
   fa253_info[0] = 0x05U;

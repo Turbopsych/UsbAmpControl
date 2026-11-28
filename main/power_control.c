@@ -38,17 +38,16 @@
 #define POWER_NVS_NAMESPACE "power_cfg"
 #define POWER_NVS_KEY_ECO_SLEEP "eco_sleep"
 
-/* Persistent RTC state across warm/WDT/panic resets to protect Hypex SMPS NTC */
-#define POWER_RTC_MAGIC 0x55414350UL
-
-typedef struct {
-  uint32_t magic;
-  bool relay_was_on;
-  bool cooldown_was_active;
-} power_rtc_state_t;
-
-static RTC_NOINIT_ATTR power_rtc_state_t s_rtc_state;
+/* Persistent noinit state across warm/WDT/panic/EN-pin resets to protect the
+ * Hypex SMPS NTC and prevent ~2 s Vaux brown-outs of the PIC18 OLED MCU. */
+static RTC_NOINIT_ATTR power_rtc_guard_t s_rtc_state;
+static __NOINIT_ATTR power_rtc_guard_t s_dram_state;
 static bool s_boot_force_cooldown = false;
+
+static void set_persisted_power_guard(bool relay_on, bool cooldown_active) {
+  power_rtc_guard_store(&s_rtc_state, relay_on, cooldown_active);
+  power_rtc_guard_store(&s_dram_state, relay_on, cooldown_active);
+}
 
 static const char *TAG = "POWER_CTRL";
 
@@ -281,8 +280,7 @@ static void energize_relay(int64_t now, bool *relay_on, bool *usb_wait_active,
   *usb_wait_active = true;
   *usb_wait_end_ms = now + (int64_t)USB_CONNECT_TIMEOUT_MS;
   *usb_timeout_logged = false;
-  s_rtc_state.relay_was_on = true;
-  s_rtc_state.cooldown_was_active = false;
+  set_persisted_power_guard(true, false);
 }
 
 static void deenergize_relay(int64_t now, bool *relay_on,
@@ -297,8 +295,7 @@ static void deenergize_relay(int64_t now, bool *relay_on,
   *cooldown_end_ms = now + (int64_t)POWER_OFF_COOLDOWN_MS;
   *usb_wait_active = false;
   *pending_preset = 0;
-  s_rtc_state.relay_was_on = false;
-  s_rtc_state.cooldown_was_active = true;
+  set_persisted_power_guard(false, true);
 
   if (blind_test_is_active()) {
     (void)blind_test_stop();
@@ -361,8 +358,8 @@ static void trigger_monitor_task(void *arg) {
       cooldown_active ? (POWER_OFF_COOLDOWN_MS / 1000U) : 0U;
 
   if (cooldown_active) {
-    ESP_LOGW(TAG, "Warm reset detected after active power/cooldown; enforcing "
-                  "10 s SMPS NTC cooldown.");
+    ESP_LOGW(TAG, "Reset detected after active power/cooldown; enforcing "
+                  "10 s SMPS/Vaux cooldown.");
   }
 
   while (1) {
@@ -417,7 +414,7 @@ static void trigger_monitor_task(void *arg) {
     if (!relay_on && cooldown_active && now >= cooldown_end_ms) {
       cooldown_active = false;
       cooldown_suppressed_logged = false;
-      s_rtc_state.cooldown_was_active = false;
+      set_persisted_power_guard(false, false);
       last_standby_entry_ms = now;
       ESP_LOGI(TAG, "Power-off cooldown complete; entering low-power standby.");
     }
@@ -722,14 +719,16 @@ void power_control_early_gpio_init(void) {
        reason == ESP_RST_TASK_WDT || reason == ESP_RST_WDT ||
        reason == ESP_RST_BROWNOUT || reason == ESP_RST_PWR_GLITCH ||
        reason == ESP_RST_CPU_LOCKUP);
-  bool warm_active = (reason != ESP_RST_POWERON) &&
-                     (s_rtc_state.magic == POWER_RTC_MAGIC) &&
-                     (s_rtc_state.relay_was_on || s_rtc_state.cooldown_was_active);
+  /* Honor integrity-checked noinit state even when reason == ESP_RST_POWERON so
+   * external EN/RTS resets (e.g. idf.py flash while 3.3V stays powered) still
+   * enforce the 10 s SMPS/Vaux discharge cooldown instead of brown-out cycling
+   * the Hypex front-panel PIC18 OLED controller. */
+  bool persisted_active =
+      power_rtc_should_enforce_boot_cooldown(&s_rtc_state, false) ||
+      power_rtc_should_enforce_boot_cooldown(&s_dram_state, false);
 
-  s_boot_force_cooldown = abnormal_reset || warm_active;
-  s_rtc_state.magic = POWER_RTC_MAGIC;
-  s_rtc_state.relay_was_on = false;
-  s_rtc_state.cooldown_was_active = s_boot_force_cooldown;
+  s_boot_force_cooldown = abnormal_reset || persisted_active;
+  set_persisted_power_guard(false, s_boot_force_cooldown);
 
   s_status.state =
       s_boot_force_cooldown ? POWER_STATE_COOLDOWN : POWER_STATE_OFF;

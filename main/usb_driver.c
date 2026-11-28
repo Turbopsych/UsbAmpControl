@@ -43,9 +43,17 @@
  * OUT 0x05 writes prevents overlapping mid-commit writes from reverting state
  * while coalescing rapid volume bursts inside s_command_queue. */
 #define MIN_SETTINGS_WRITE_INTERVAL_MS 150U
+/* DSP3-213 calls USBDeviceInit() immediately at reset, ~1.4 s before finishing
+ * its front-panel '?' OLED probe (0x9D006EC8), ADAU1452 load, Startup Volume
+ * copy over the -96.0 dB boot mute floor (state 13, 0x9D00B95C), and one-shot
+ * 'E' (0x45) OLED logo unlock (state 14->17, 0x9D00BA76). Waiting 1.6 s after
+ * physical USB enumeration (min 1.8 s after relay ON) lets that boot sequence
+ * complete undisturbed. */
+#define HYPEX_BOOT_SETTLE_MS 1600U
+#define HYPEX_RELAY_BOOT_SETTLE_MS 1800U
 #define INIT_REQ_RETRY_INTERVAL_MS 250U
 #define USB_REOPEN_BACKOFF_MS 2000U
-#define MAX_INFO_REQ_RETRIES 3U
+#define MAX_INFO_REQ_RETRIES 5U
 #define MAX_EXT_INFO_REQ_RETRIES 3U
 #define MAX_STATE_REQ_RETRIES 20U
 #define MAX_FILTER_REQ_RETRIES 5U
@@ -82,6 +90,7 @@ typedef struct {
   int64_t state_ack_start_ms;
   bool has_sent_settings_out;
   int64_t last_settings_out_ms;
+  int64_t boot_settle_until_ms;
   int64_t last_init_req_ms;
   int64_t reopen_due_ms;
   bool init_req_sent_once;
@@ -138,6 +147,7 @@ static volatile bool s_host_installed = false;
 static volatile bool s_host_desired_enabled = false;
 static volatile bool s_host_active = false;
 static volatile bool s_port_cycle_requested = false;
+static volatile int64_t s_host_enabled_since_ms = 0;
 static volatile int64_t s_unopened_line_high_since_ms = 0;
 
 static int64_t usb_now_ms(void) { return esp_timer_get_time() / 1000LL; }
@@ -198,7 +208,11 @@ void usb_driver_set_host_enabled(bool enable) {
     set_usb_pm_lock(true);
   }
 
+  int64_t now_ms = usb_now_ms();
   portENTER_CRITICAL(&s_usb_pm_mux);
+  if (enable && !s_host_desired_enabled) {
+    s_host_enabled_since_ms = now_ms;
+  }
   s_host_desired_enabled = enable;
   portEXIT_CRITICAL(&s_usb_pm_mux);
 
@@ -229,6 +243,15 @@ static uint32_t settings_settle_remaining_ms(const class_driver_t *driver_obj,
     return 0U;
   }
   return (uint32_t)((int64_t)MIN_SETTINGS_WRITE_INTERVAL_MS - elapsed);
+}
+
+static uint32_t boot_settle_remaining_ms(const class_driver_t *driver_obj,
+                                         int64_t now_ms) {
+  if (driver_obj == NULL || driver_obj->boot_settle_until_ms <= 0) {
+    return 0U;
+  }
+  int64_t rem = driver_obj->boot_settle_until_ms - now_ms;
+  return (rem > 0) ? (uint32_t)rem : 0U;
 }
 
 static void notify_state_updated(void) {
@@ -324,10 +347,10 @@ static void cache_filter_name(const uint8_t *data, size_t actual_bytes) {
   }
 }
 
-static void cache_device_info(const uint8_t *data, size_t actual_bytes) {
+static bool cache_device_info(const uint8_t *data, size_t actual_bytes) {
   hypex_device_info_t info;
   if (!hypex_parse_device_info(data, actual_bytes, &info)) {
-    return;
+    return false;
   }
 
   char dev_name[HYPEX_DEVICE_NAME_MAX_LEN];
@@ -382,6 +405,7 @@ static void cache_device_info(const uint8_t *data, size_t actual_bytes) {
   if (changed && can_notify) {
     notify_state_updated();
   }
+  return true;
 }
 
 static void cache_ext_device_info(const uint8_t *data, size_t actual_bytes) {
@@ -590,12 +614,13 @@ static void in_transfer_callback(usb_transfer_t *transfer) {
       } else if (report_id == HYPEX_REPORT_ID_DEVICE_INFO) {
         if (transfer->actual_num_bytes >= 16 &&
             (size_t)transfer->actual_num_bytes <= HYPEX_PACKET_SIZE) {
-          if (driver_obj != NULL) {
-            driver_obj->actions &= ~ACTION_GET_DEVICE_INFO;
-            driver_obj->init_req_sent_once = false;
+          if (cache_device_info(transfer->data_buffer,
+                                (size_t)transfer->actual_num_bytes)) {
+            if (driver_obj != NULL) {
+              driver_obj->actions &= ~ACTION_GET_DEVICE_INFO;
+              driver_obj->init_req_sent_once = false;
+            }
           }
-          cache_device_info(transfer->data_buffer,
-                            (size_t)transfer->actual_num_bytes);
         } else {
           ESP_LOGW(TAG_DRIVER,
                    "Ignoring truncated device info packet (%d bytes).",
@@ -1007,6 +1032,16 @@ static bool action_open_dev(class_driver_t *driver_obj) {
   driver_obj->awaiting_state_ack = false;
   driver_obj->has_sent_settings_out = false;
   driver_obj->last_settings_out_ms = 0;
+  if (driver_obj->reopen_retries == 0U) {
+    int64_t opened_ms = usb_now_ms();
+    int64_t open_due = opened_ms + (int64_t)HYPEX_BOOT_SETTLE_MS;
+    int64_t relay_due =
+        s_host_enabled_since_ms + (int64_t)HYPEX_RELAY_BOOT_SETTLE_MS;
+    driver_obj->boot_settle_until_ms =
+        (relay_due > open_due) ? relay_due : open_due;
+  } else {
+    driver_obj->boot_settle_until_ms = 0;
+  }
   driver_obj->last_init_req_ms = 0;
   driver_obj->init_req_sent_once = false;
   driver_obj->info_req_retries = 0U;
@@ -1071,6 +1106,7 @@ static void action_close_dev(class_driver_t *driver_obj) {
   driver_obj->awaiting_state_ack = false;
   driver_obj->has_sent_settings_out = false;
   driver_obj->last_settings_out_ms = 0;
+  driver_obj->boot_settle_until_ms = 0;
   driver_obj->last_init_req_ms = 0;
   driver_obj->init_req_sent_once = false;
 
@@ -1157,6 +1193,12 @@ static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
 
   if (!driver_obj->out_inflight && !driver_obj->device_gone_seen &&
       driver_obj->dev_hdl != NULL) {
+    uint32_t boot_rem_ms = boot_settle_remaining_ms(driver_obj, now_ms);
+    if (boot_rem_ms > 0U) {
+      TickType_t boot_wait = ms_to_ticks_min1(boot_rem_ms);
+      return (boot_wait < wait_ticks) ? boot_wait : wait_ticks;
+    }
+
     bool get_info_pending =
         (driver_obj->actions & ACTION_GET_DEVICE_INFO) != 0U;
     bool get_state_pending =
@@ -1548,9 +1590,11 @@ static void usb_driver_task(void *arg) {
       driver_obj.awaiting_state_ack = false;
     }
 
-    /* 5. Dispatch at most one OUT transfer when OUT 0x01 is idle */
+    /* 5. Dispatch at most one OUT transfer when OUT 0x01 is idle and the
+     *    cold-boot DSP/OLED settle window has elapsed */
     if (!driver_obj.out_inflight && !driver_obj.device_gone_seen &&
-        driver_obj.dev_hdl != NULL) {
+        driver_obj.dev_hdl != NULL &&
+        boot_settle_remaining_ms(&driver_obj, now_ms) == 0U) {
       bool init_due = !driver_obj.init_req_sent_once ||
                       ((now_ms - driver_obj.last_init_req_ms) >=
                        (int64_t)INIT_REQ_RETRY_INTERVAL_MS);
