@@ -299,6 +299,7 @@ static cJSON *build_amp_state_json(const usb_amp_state_t *amp,
 
   cJSON_AddBoolToObject(amp_json, "usb_connected", amp->usb_connected);
   cJSON_AddBoolToObject(amp_json, "has_valid_state", amp->has_valid_state);
+  cJSON_AddBoolToObject(amp_json, "fir_capable", amp->fir_capable);
   cJSON_AddNumberToObject(amp_json, "amp_channels", amp->amp_channels);
   uint8_t src_mask = (amp->supported_sources_mask != 0U)
                          ? amp->supported_sources_mask
@@ -313,9 +314,21 @@ static cJSON *build_amp_state_json(const usb_amp_state_t *amp,
 
     cJSON *source_array = cJSON_CreateArray();
     cJSON *eq_on_array = cJSON_CreateArray();
-    if (source_array == NULL || eq_on_array == NULL) {
+    cJSON *fir_on_array = cJSON_CreateArray();
+    cJSON *fir_loaded_array = cJSON_CreateArray();
+    cJSON *fir_mode_array = cJSON_CreateArray();
+    cJSON *fir_ld_mask_array = cJSON_CreateArray();
+    cJSON *fir_en_mask_array = cJSON_CreateArray();
+    if (source_array == NULL || eq_on_array == NULL || fir_on_array == NULL ||
+        fir_loaded_array == NULL || fir_mode_array == NULL ||
+        fir_ld_mask_array == NULL || fir_en_mask_array == NULL) {
       cJSON_Delete(source_array);
       cJSON_Delete(eq_on_array);
+      cJSON_Delete(fir_on_array);
+      cJSON_Delete(fir_loaded_array);
+      cJSON_Delete(fir_mode_array);
+      cJSON_Delete(fir_ld_mask_array);
+      cJSON_Delete(fir_en_mask_array);
       cJSON_Delete(amp_json);
       return NULL;
     }
@@ -323,9 +336,23 @@ static cJSON *build_amp_state_json(const usb_amp_state_t *amp,
       cJSON_AddItemToArray(source_array,
                            cJSON_CreateNumber(amp->preset_source[i]));
       cJSON_AddItemToArray(eq_on_array, cJSON_CreateBool(amp->is_eq_on[i]));
+      cJSON_AddItemToArray(fir_on_array, cJSON_CreateBool(amp->is_fir_on[i]));
+      cJSON_AddItemToArray(fir_loaded_array,
+                           cJSON_CreateBool(amp->is_fir_loaded[i]));
+      cJSON_AddItemToArray(fir_mode_array,
+                           cJSON_CreateNumber(amp->fir_mode[i]));
+      cJSON_AddItemToArray(fir_ld_mask_array,
+                           cJSON_CreateNumber(amp->fir_loaded_mask[i]));
+      cJSON_AddItemToArray(fir_en_mask_array,
+                           cJSON_CreateNumber(amp->fir_enabled_mask[i]));
     }
     cJSON_AddItemToObject(amp_json, "preset_source", source_array);
     cJSON_AddItemToObject(amp_json, "eq_on", eq_on_array);
+    cJSON_AddItemToObject(amp_json, "fir_on", fir_on_array);
+    cJSON_AddItemToObject(amp_json, "fir_loaded", fir_loaded_array);
+    cJSON_AddItemToObject(amp_json, "fir_mode", fir_mode_array);
+    cJSON_AddItemToObject(amp_json, "fir_loaded_mask", fir_ld_mask_array);
+    cJSON_AddItemToObject(amp_json, "fir_enabled_mask", fir_en_mask_array);
 
     char safe_filter_name[HYPEX_FILTER_NAME_MAX_LEN];
     sanitize_utf8_string(amp->filter_name, safe_filter_name,
@@ -740,7 +767,7 @@ static void dispatch_ws_command(httpd_req_t *req, const char *action,
     return;
   }
 
-  /* Block direct preset/EQ/source mutations while a blind test is running */
+  /* Block direct preset/EQ/FIR/source mutations while a blind test is running */
   if (blind_test_is_active()) {
     ESP_LOGW(TAG, "Ignoring '%s' while blind test is active.", action);
     return;
@@ -768,6 +795,23 @@ static void dispatch_ws_command(httpd_req_t *req, const char *action,
         cmd.action = ACTION_SET_EQ_P3;
       }
       cmd.value = eq_enable ? 1 : 0;
+      (void)usb_driver_enqueue_command(cmd);
+    } else {
+      ESP_LOGW(TAG, "Rejected invalid %s payload.", action);
+    }
+  } else if (strcmp(action, "set_fir_p1") == 0 ||
+             strcmp(action, "set_fir_p2") == 0 ||
+             strcmp(action, "set_fir_p3") == 0) {
+    bool fir_enable = false;
+    if (json_parse_bool_flag(value_json, &fir_enable)) {
+      if (action[9] == '1') {
+        cmd.action = ACTION_SET_FIR_P1;
+      } else if (action[9] == '2') {
+        cmd.action = ACTION_SET_FIR_P2;
+      } else {
+        cmd.action = ACTION_SET_FIR_P3;
+      }
+      cmd.value = fir_enable ? 1 : 0;
       (void)usb_driver_enqueue_command(cmd);
     } else {
       ESP_LOGW(TAG, "Rejected invalid %s payload.", action);

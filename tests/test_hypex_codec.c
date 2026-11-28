@@ -1,44 +1,79 @@
+#include <string.h>
+
 #include "hypex_codec.h"
 #include "test_harness.h"
 
-static void test_device_info_fa253_and_fa251(void) {
-  /* Verified FA253 (3-way) IN 0x06 report: fw 5.18, 3 ch, 2 analog, digital=1 */
+static void test_device_info_fa253_fa251_and_legacy_fw(void) {
+  /* Hardware-verified FA253 (3-way) IN 0x06 report:
+   * product=0x12 (18), fw 5.6 build 50 (0x32), 3 ch, 2 analog, digital=1,
+   * fir_capable=1, bundle 5.83 (05 00 53 00) */
   uint8_t fa253_info[64] = {0};
   fa253_info[0] = HYPEX_REPORT_ID_DEVICE_INFO;
-  fa253_info[1] = 18U;
+  fa253_info[1] = 0x12U;
   fa253_info[2] = 5U;
+  fa253_info[3] = 6U;
+  fa253_info[4] = 0x32U;
   fa253_info[5] = 3U;
   fa253_info[13] = 2U;
   fa253_info[14] = 0x81U;
+  fa253_info[15] = 5U;
+  fa253_info[16] = 0U;
+  fa253_info[17] = 83U;
+  fa253_info[18] = 0U;
 
-  uint8_t fw_maj = 0, fw_min = 0, ch = 0, mask = 0;
-  TEST_ASSERT(hypex_parse_device_info(fa253_info, 64U, &fw_maj, &fw_min, &ch,
-                                      &mask));
-  TEST_ASSERT_EQ_INT(fw_maj, 5);
-  TEST_ASSERT_EQ_INT(fw_min, 18);
-  TEST_ASSERT_EQ_INT(ch, 3);
-  TEST_ASSERT_EQ_INT(mask, HYPEX_SOURCE_MASK_MULTIWAY); /* 0xF7 */
+  hypex_device_info_t info;
+  TEST_ASSERT(hypex_parse_device_info(fa253_info, 64U, &info));
+  TEST_ASSERT_EQ_INT(info.product_id, 0x12);
+  TEST_ASSERT_EQ_INT(info.fw_major, 5);
+  TEST_ASSERT_EQ_INT(info.fw_minor, 6);
+  TEST_ASSERT_EQ_INT(info.fw_build, 0x32);
+  TEST_ASSERT_EQ_INT(info.channels, 3);
+  TEST_ASSERT(info.has_digital_inputs);
+  TEST_ASSERT(info.fir_capable);
+  TEST_ASSERT_EQ_INT(info.supported_sources_mask, HYPEX_SOURCE_MASK_MULTIWAY);
+  TEST_ASSERT(info.has_bundle_version);
+  TEST_ASSERT_EQ_INT(info.bundle_major, 5);
+  TEST_ASSERT_EQ_INT(info.bundle_minor, 83);
 
-  /* Verified FA251 (1-way sub) IN 0x06 report: fw 5.17, 1 ch, 3 analog, digital=0 */
+  /* Hardware-verified FA251 (1-way sub) IN 0x06 report:
+   * product=0x11 (17), fw 5.6 build 36 (0x24), 1 ch, 3 analog, digital=0,
+   * fir_capable=1 */
   uint8_t fa251_info[64] = {0};
   fa251_info[0] = HYPEX_REPORT_ID_DEVICE_INFO;
-  fa251_info[1] = 17U;
+  fa251_info[1] = 0x11U;
   fa251_info[2] = 5U;
+  fa251_info[3] = 6U;
+  fa251_info[4] = 0x24U;
   fa251_info[5] = 1U;
   fa251_info[13] = 3U;
   fa251_info[14] = 0x80U;
 
-  TEST_ASSERT(hypex_parse_device_info(fa251_info, 64U, &fw_maj, &fw_min, &ch,
-                                      &mask));
-  TEST_ASSERT_EQ_INT(fw_maj, 5);
-  TEST_ASSERT_EQ_INT(fw_min, 17);
-  TEST_ASSERT_EQ_INT(ch, 1);
-  TEST_ASSERT_EQ_INT(mask, HYPEX_SOURCE_MASK_1WAY); /* 0x0F */
+  TEST_ASSERT(hypex_parse_device_info(fa251_info, 64U, &info));
+  TEST_ASSERT_EQ_INT(info.product_id, 0x11);
+  TEST_ASSERT_EQ_INT(info.fw_major, 5);
+  TEST_ASSERT_EQ_INT(info.fw_minor, 6);
+  TEST_ASSERT_EQ_INT(info.channels, 1);
+  TEST_ASSERT(!info.has_digital_inputs);
+  TEST_ASSERT(info.fir_capable);
+  TEST_ASSERT_EQ_INT(info.supported_sources_mask, HYPEX_SOURCE_MASK_1WAY);
+  TEST_ASSERT(!info.has_bundle_version);
+
+  /* Legacy firmware < 5.1 (e.g. v5.0 or v1.51) must report fir_capable=false
+   * even if bit 7 of byte[14] were set */
+  fa253_info[2] = 5U;
+  fa253_info[3] = 0U;
+  TEST_ASSERT(hypex_parse_device_info(fa253_info, 64U, &info));
+  TEST_ASSERT(!info.fir_capable);
+
+  fa253_info[2] = 1U;
+  fa253_info[3] = 51U;
+  TEST_ASSERT(hypex_parse_device_info(fa253_info, 64U, &info));
+  TEST_ASSERT(!info.fir_capable);
 
   /* Truncated or wrong report ID must fail safely */
-  TEST_ASSERT(!hypex_parse_device_info(fa253_info, 15U, NULL, NULL, &ch, &mask));
+  TEST_ASSERT(!hypex_parse_device_info(fa253_info, 15U, &info));
   fa253_info[0] = 0x05U;
-  TEST_ASSERT(!hypex_parse_device_info(fa253_info, 64U, NULL, NULL, &ch, &mask));
+  TEST_ASSERT(!hypex_parse_device_info(fa253_info, 64U, &info));
 }
 
 static void test_settings_packet_sanitization_and_preservation(void) {
@@ -46,16 +81,19 @@ static void test_settings_packet_sanitization_and_preservation(void) {
   for (size_t i = 0; i < 64U; i++) {
     raw_in05[i] = (uint8_t)(0xA0U + (uint8_t)i);
   }
-  /* Display/dim bytes on FA251 (0xF6 0x01) and upper subwoofer flags (0x80) */
+  /* Display/dim bytes on FA251 (0xF6 0x01) + bit 2 noise (0x05 -> 0x01) */
   raw_in05[2] = PRESET_2;
   raw_in05[3] = 0x0CU; /* -500 centi-dB = 0xFE0C */
   raw_in05[4] = 0xFEU;
-  raw_in05[6] = 0x25U; /* Unmuted, lower system bits set */
+  raw_in05[6] = 0x25U;  /* Bit 5 noise (0x20) cleared -> 0x05 preserved */
+  raw_in05[11] = 0xF2U; /* Upper nibble cleared -> 0x02 preserved */
   raw_in05[12] = 0x91U; /* 0x80 sub flag | 0x10 EQ on | SOURCE_XLR (1) */
   raw_in05[13] = 0x83U; /* 0x80 sub flag | EQ off | SOURCE_HIGH_LEVEL (3) */
   raw_in05[14] = 0x92U; /* 0x80 sub flag | 0x10 EQ on | SOURCE_RCA (2) */
+  raw_in05[27] = 0xE3U; /* Upper nibble cleared -> 0x03 preserved */
+  raw_in05[31] = 0xFAU; /* Upper bits cleared -> 0x02 preserved */
   raw_in05[35] = 0xF6U;
-  raw_in05[36] = 0x01U;
+  raw_in05[36] = 0x05U; /* Bit 2 (~0x04) cleared -> 0x01 preserved */
 
   uint8_t out_pkt[64];
   hypex_build_settings_packet(raw_in05, out_pkt);
@@ -66,11 +104,15 @@ static void test_settings_packet_sanitization_and_preservation(void) {
   for (size_t i = 0; i < sizeof(zero_indices) / sizeof(zero_indices[0]); i++) {
     TEST_ASSERT_EQ_INT(out_pkt[zero_indices[i]], 0x00);
   }
-  /* Telemetry tail [44..63] must be zeroed */
-  for (size_t i = HYPEX_SETTINGS_PAYLOAD_LEN; i < HYPEX_PACKET_SIZE; i++) {
+  /* DSP3-213 unused Ch4 bytes [37..43] and telemetry tail [44..63] zeroed */
+  for (size_t i = HYPEX_DSP3_213_SETTINGS_END; i < HYPEX_PACKET_SIZE; i++) {
     TEST_ASSERT_EQ_INT(out_pkt[i], 0x00);
   }
-  /* Display dim config and upper subwoofer flags must stay intact */
+  /* HFD-verified bitmasks and preserved fields */
+  TEST_ASSERT_EQ_INT(out_pkt[6], 0x05);
+  TEST_ASSERT_EQ_INT(out_pkt[11], 0x02);
+  TEST_ASSERT_EQ_INT(out_pkt[27], 0x03);
+  TEST_ASSERT_EQ_INT(out_pkt[31], 0x02);
   TEST_ASSERT_EQ_INT(out_pkt[35], 0xF6);
   TEST_ASSERT_EQ_INT(out_pkt[36], 0x01);
   TEST_ASSERT_EQ_INT(out_pkt[12], 0x91);
@@ -93,13 +135,113 @@ static void test_settings_packet_sanitization_and_preservation(void) {
   hypex_apply_command_to_packet(out_pkt, cmd_eq);
   TEST_ASSERT_EQ_INT(out_pkt[13], 0x91);
 
-  /* Mute toggle MUST preserve lower bits [0..6] of byte[6] */
+  /* Mute toggle MUST preserve DSP3-213 lower bits [0..2] of byte[6] */
   control_action_t cmd_mute = {.action = ACTION_SET_MUTE, .value = 1};
   hypex_apply_command_to_packet(out_pkt, cmd_mute);
-  TEST_ASSERT_EQ_INT(out_pkt[6], 0xA5);
+  TEST_ASSERT_EQ_INT(out_pkt[6], 0x85);
   cmd_mute.value = 0;
   hypex_apply_command_to_packet(out_pkt, cmd_mute);
-  TEST_ASSERT_EQ_INT(out_pkt[6], 0x25);
+  TEST_ASSERT_EQ_INT(out_pkt[6], 0x05);
+}
+
+static void test_fir_codec_and_toggle_commands(void) {
+  uint8_t pkt[64] = {0};
+  pkt[0] = HYPEX_REPORT_ID_STATE;
+  pkt[2] = PRESET_1;
+  /* P1: Input FIR loaded & enabled (0x88)
+   * P2: Output FIR loaded on Ch1+Ch2+Ch3, enabled on Ch1+Ch3 (0x75)
+   * P3: Input FIR not loaded (0x08 stray enable bit must report off!) */
+  pkt[28] = 0x88U;
+  pkt[29] = 0x75U;
+  pkt[30] = 0x08U;
+  pkt[31] = 0x02U; /* Bit 1 = Output FIR on P2; P1 & P3 = Input FIR */
+
+  usb_amp_state_t st = {0};
+  st.amp_channels = 3U;
+  hypex_decode_state_report(pkt, &st);
+
+  /* Preset 1: Input FIR loaded & active */
+  TEST_ASSERT_EQ_INT(st.fir_mode[0], FIR_MODE_INPUT);
+  TEST_ASSERT(st.is_fir_loaded[0]);
+  TEST_ASSERT(st.is_fir_on[0]);
+  TEST_ASSERT_EQ_INT(st.fir_loaded_mask[0], 0x01);
+  TEST_ASSERT_EQ_INT(st.fir_enabled_mask[0], 0x01);
+
+  /* Preset 2 (3-ch amp): Output FIR loaded 0x07 (3 ch), enabled 0x05 (2 ch) */
+  TEST_ASSERT_EQ_INT(st.fir_mode[1], FIR_MODE_OUTPUT);
+  TEST_ASSERT(st.is_fir_loaded[1]);
+  TEST_ASSERT(st.is_fir_on[1]);
+  TEST_ASSERT_EQ_INT(st.fir_loaded_mask[1], 0x07);
+  TEST_ASSERT_EQ_INT(st.fir_enabled_mask[1], 0x05);
+
+  /* Preset 2 on a 2-ch amp: Ch3 bits masked out -> loaded 0x03, enabled 0x01 */
+  st.amp_channels = 2U;
+  hypex_decode_state_report(pkt, &st);
+  TEST_ASSERT_EQ_INT(st.fir_loaded_mask[1], 0x03);
+  TEST_ASSERT_EQ_INT(st.fir_enabled_mask[1], 0x01);
+
+  /* Preset 3: Unloaded Input FIR ignores stray enable bit */
+  TEST_ASSERT_EQ_INT(st.fir_mode[2], FIR_MODE_INPUT);
+  TEST_ASSERT(!st.is_fir_loaded[2]);
+  TEST_ASSERT(!st.is_fir_on[2]);
+  TEST_ASSERT_EQ_INT(st.fir_loaded_mask[2], 0x00);
+  TEST_ASSERT_EQ_INT(st.fir_enabled_mask[2], 0x00);
+
+  TEST_ASSERT(hypex_is_preset_fir_loaded(pkt, PRESET_1, 3U));
+  TEST_ASSERT(hypex_is_preset_fir_loaded(pkt, PRESET_2, 3U));
+  TEST_ASSERT(!hypex_is_preset_fir_loaded(pkt, PRESET_3, 3U));
+
+  /* Toggle P1 Input FIR bypass -> 0x80, then re-enable -> 0x88 */
+  control_action_t cmd = {.action = ACTION_SET_FIR_P1, .value = 0};
+  hypex_apply_command_to_packet(pkt, cmd);
+  TEST_ASSERT_EQ_INT(pkt[28], 0x80);
+  cmd.value = 1;
+  hypex_apply_command_to_packet(pkt, cmd);
+  TEST_ASSERT_EQ_INT(pkt[28], 0x88);
+
+  /* Toggle P2 Output FIR (loaded on Ch1+Ch2 = 0x31): enable -> 0x33, bypass -> 0x30 */
+  pkt[29] = 0x31U;
+  cmd.action = ACTION_SET_FIR_P2;
+  cmd.value = 1;
+  hypex_apply_command_to_packet(pkt, cmd);
+  TEST_ASSERT_EQ_INT(pkt[29], 0x33);
+  cmd.value = 0;
+  hypex_apply_command_to_packet(pkt, cmd);
+  TEST_ASSERT_EQ_INT(pkt[29], 0x30);
+
+  /* Attempting to enable unloaded P3 FIR (0x00) must be a safe no-op */
+  pkt[30] = 0x00U;
+  cmd.action = ACTION_SET_FIR_P3;
+  cmd.value = 1;
+  hypex_apply_command_to_packet(pkt, cmd);
+  TEST_ASSERT_EQ_INT(pkt[30], 0x00);
+}
+
+static void test_filter_name_0xff_flash_termination_and_30char_cap(void) {
+  char out[HYPEX_FILTER_NAME_MAX_LEN];
+
+  /* Unprogrammed flash (0xFF bytes) terminates cleanly as empty string */
+  uint8_t erased[64];
+  memset(erased, 0xFF, sizeof(erased));
+  erased[0] = HYPEX_REPORT_ID_FILTER_NAME;
+  erased[1] = 0x00U;
+  TEST_ASSERT(hypex_decode_filter_name(erased, sizeof(erased), out, sizeof(out)));
+  TEST_ASSERT_STR_EQ(out, "");
+
+  /* Valid name terminated by 0xFF flash padding */
+  const char *name = "LRAI_FIRV2";
+  memcpy(&erased[2], name, strlen(name));
+  TEST_ASSERT(hypex_decode_filter_name(erased, sizeof(erased), out, sizeof(out)));
+  TEST_ASSERT_STR_EQ(out, "LRAI_FIRV2");
+
+  /* Overlong buffer without NUL caps at 30 chars (pkt[2..31]) like HFD.exe */
+  uint8_t long_pkt[64];
+  memset(long_pkt, 'X', sizeof(long_pkt));
+  long_pkt[0] = HYPEX_REPORT_ID_FILTER_NAME;
+  long_pkt[1] = 0x00U;
+  TEST_ASSERT(
+      hypex_decode_filter_name(long_pkt, sizeof(long_pkt), out, sizeof(out)));
+  TEST_ASSERT_EQ_INT((int)strlen(out), (int)HYPEX_FILTER_NAME_MAX_CHARS);
 }
 
 static void test_volume_centi_db_bounds_and_signed_codec(void) {
@@ -143,6 +285,11 @@ static void test_state_decode_and_command_validation(void) {
   TEST_ASSERT(!st.is_eq_on[1]);
   TEST_ASSERT(st.is_eq_on[2]);
 
+  /* Out-of-range preset byte in malformed IN 0x05 normalizes to PRESET_NONE */
+  pkt[2] = 99U;
+  hypex_decode_state_report(pkt, &st);
+  TEST_ASSERT_EQ_INT(st.preset, PRESET_NONE);
+
   /* Source validation differentiates FA251 (1-way) vs FA253 (multi-way) */
   control_action_t cmd = {.action = ACTION_SET_SOURCE_P1,
                           .value = SOURCE_HIGH_LEVEL};
@@ -157,11 +304,20 @@ static void test_state_decode_and_command_validation(void) {
   TEST_ASSERT_EQ_INT(hypex_validate_command(&cmd, HYPEX_SOURCE_MASK_1WAY),
                      HYPEX_CMD_ERR_SOURCE);
 
-  /* Boolean normalization */
+  /* Boolean normalization for EQ and FIR commands */
   control_action_t eq_cmd = {.action = ACTION_SET_EQ_P3, .value = 42};
   TEST_ASSERT_EQ_INT(hypex_validate_command(&eq_cmd, HYPEX_SOURCE_MASK_ALL),
                      HYPEX_CMD_OK);
   TEST_ASSERT_EQ_INT(eq_cmd.value, 1);
+
+  control_action_t fir_cmd = {.action = ACTION_SET_FIR_P2, .value = -5};
+  TEST_ASSERT_EQ_INT(hypex_validate_command(&fir_cmd, HYPEX_SOURCE_MASK_ALL),
+                     HYPEX_CMD_OK);
+  TEST_ASSERT_EQ_INT(fir_cmd.value, 1);
+  fir_cmd.value = 0;
+  TEST_ASSERT_EQ_INT(hypex_validate_command(&fir_cmd, HYPEX_SOURCE_MASK_ALL),
+                     HYPEX_CMD_OK);
+  TEST_ASSERT_EQ_INT(fir_cmd.value, 0);
 }
 
 static void test_blind_test_side_channel_diff_suppression(void) {
@@ -171,13 +327,24 @@ static void test_blind_test_side_channel_diff_suppression(void) {
   b[2] = PRESET_2;
   a[12] = 0x01U;
   b[12] = 0x14U;
+  a[28] = 0x88U;
+  b[28] = 0x80U;
+  a[31] = 0x00U;
+  b[31] = 0x01U;
   a[50] = SOURCE_XLR;
   b[50] = SOURCE_SPDIF;
 
-  /* Unmasked: preset/source/EQ differences trigger state broadcast */
+  /* Unmasked: preset/source/EQ/FIR differences trigger state broadcast */
   TEST_ASSERT(hypex_exported_fields_differ(a, b, false));
-  /* Masked (Blind AB/ABX active): preset/source/EQ differences MUST NOT leak */
+  /* Masked (Blind AB/ABX active): preset/source/EQ/FIR differences MUST NOT leak */
   TEST_ASSERT(!hypex_exported_fields_differ(a, b, true));
+
+  /* FIR-only change triggers broadcast when unmasked, suppressed when masked */
+  uint8_t c[64] = {0};
+  memcpy(c, a, sizeof(c));
+  c[28] = 0x80U;
+  TEST_ASSERT(hypex_exported_fields_differ(a, c, false));
+  TEST_ASSERT(!hypex_exported_fields_differ(a, c, true));
 
   /* Volume and mute changes MUST still broadcast even while masked */
   hypex_encode_volume(b, -300);
@@ -185,8 +352,10 @@ static void test_blind_test_side_channel_diff_suppression(void) {
 }
 
 int main(void) {
-  RUN_TEST(test_device_info_fa253_and_fa251);
+  RUN_TEST(test_device_info_fa253_fa251_and_legacy_fw);
   RUN_TEST(test_settings_packet_sanitization_and_preservation);
+  RUN_TEST(test_fir_codec_and_toggle_commands);
+  RUN_TEST(test_filter_name_0xff_flash_termination_and_30char_cap);
   RUN_TEST(test_volume_centi_db_bounds_and_signed_codec);
   RUN_TEST(test_state_decode_and_command_validation);
   RUN_TEST(test_blind_test_side_channel_diff_suppression);

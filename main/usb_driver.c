@@ -37,7 +37,7 @@
 
 #define CLIENT_IDLE_WAIT_MS 100U
 #define STATE_ACK_TIMEOUT_MS 40U
-/* On Hypex FusionAmps (verified on FA253 fw 5.18), every OUT 0x05 settings
+/* On Hypex FusionAmps (verified on FA253 fw 5.6), every OUT 0x05 settings
  * write triggers an immediate +2.3 ms USB echo followed +135.5 ms later by the
  * DSP-committed IN 0x05 report. Enforcing a 150 ms minimum interval between
  * OUT 0x05 writes prevents overlapping mid-commit writes from reverting state
@@ -108,6 +108,7 @@ static uint8_t s_shadow_settings[HYPEX_SETTINGS_PAYLOAD_LEN] = {0};
 static char s_filter_name[HYPEX_FILTER_NAME_MAX_LEN] = {0};
 static uint8_t s_amp_channels = 0U;
 static uint8_t s_supported_sources_mask = HYPEX_SOURCE_MASK_ALL;
+static bool s_fir_capable = true;
 
 static volatile bool s_dev_opened = false;
 static volatile bool s_device_connected = false;
@@ -291,18 +292,11 @@ static void commit_shadow_settings(const uint8_t *packet) {
 }
 
 static void cache_filter_name(const uint8_t *data, size_t actual_bytes) {
-  if (actual_bytes <= 2U) {
+  char sanitized[HYPEX_FILTER_NAME_MAX_LEN];
+  if (!hypex_decode_filter_name(data, actual_bytes, sanitized,
+                                sizeof(sanitized))) {
     return;
   }
-
-  size_t payload_avail = actual_bytes - 2U;
-  size_t max_copy = HYPEX_FILTER_NAME_MAX_LEN - 1U;
-  if (payload_avail < max_copy) {
-    max_copy = payload_avail;
-  }
-
-  char sanitized[HYPEX_FILTER_NAME_MAX_LEN];
-  utf8_sanitize_bytes(&data[2], max_copy, sanitized, sizeof(sanitized));
 
   bool changed = false;
   bool can_notify = false;
@@ -324,32 +318,49 @@ static void cache_filter_name(const uint8_t *data, size_t actual_bytes) {
 }
 
 static void cache_device_info(const uint8_t *data, size_t actual_bytes) {
-  uint8_t fw_major = 0U;
-  uint8_t fw_minor = 0U;
-  uint8_t channels = 0U;
-  uint8_t mask = HYPEX_SOURCE_MASK_ALL;
-  if (!hypex_parse_device_info(data, actual_bytes, &fw_major, &fw_minor,
-                               &channels, &mask)) {
+  hypex_device_info_t info;
+  if (!hypex_parse_device_info(data, actual_bytes, &info)) {
     return;
   }
 
   bool changed = false;
   bool can_notify = false;
   if (xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
-    if (s_amp_channels != channels || s_supported_sources_mask != mask) {
-      s_amp_channels = channels;
-      s_supported_sources_mask = mask;
+    if (s_amp_channels != info.channels ||
+        s_supported_sources_mask != info.supported_sources_mask ||
+        s_fir_capable != info.fir_capable) {
+      s_amp_channels = info.channels;
+      s_supported_sources_mask = info.supported_sources_mask;
+      s_fir_capable = info.fir_capable;
       changed = true;
     }
     can_notify = s_has_valid_state;
     xSemaphoreGive(s_state_mutex);
   }
 
-  ESP_LOGI(TAG_CLASS,
-           "Hypex DSP capabilities: %u-ch, fw %u.%u, analog=%u, digital=%u "
-           "(source_mask=0x%02X)",
-           (unsigned)channels, (unsigned)fw_major, (unsigned)fw_minor,
-           (unsigned)data[13], (unsigned)(data[14] & 0x01U), (unsigned)mask);
+  if (info.has_bundle_version) {
+    ESP_LOGI(TAG_CLASS,
+             "Hypex DSP capabilities: product=0x%02X, %u-ch, fw %u.%u "
+             "(bundle %u.%u), analog=%u, digital=%u, fir=%u "
+             "(source_mask=0x%02X)",
+             (unsigned)info.product_id, (unsigned)info.channels,
+             (unsigned)info.fw_major, (unsigned)info.fw_minor,
+             (unsigned)info.bundle_major, (unsigned)info.bundle_minor,
+             (unsigned)info.analog_inputs,
+             (unsigned)(info.has_digital_inputs ? 1U : 0U),
+             (unsigned)(info.fir_capable ? 1U : 0U),
+             (unsigned)info.supported_sources_mask);
+  } else {
+    ESP_LOGI(TAG_CLASS,
+             "Hypex DSP capabilities: product=0x%02X, %u-ch, fw %u.%u, "
+             "analog=%u, digital=%u, fir=%u (source_mask=0x%02X)",
+             (unsigned)info.product_id, (unsigned)info.channels,
+             (unsigned)info.fw_major, (unsigned)info.fw_minor,
+             (unsigned)info.analog_inputs,
+             (unsigned)(info.has_digital_inputs ? 1U : 0U),
+             (unsigned)(info.fir_capable ? 1U : 0U),
+             (unsigned)info.supported_sources_mask);
+  }
 
   if (changed && can_notify) {
     notify_state_updated();
@@ -363,6 +374,7 @@ static void clear_caches(void) {
     memset(s_filter_name, 0x00, sizeof(s_filter_name));
     s_amp_channels = 0U;
     s_supported_sources_mask = HYPEX_SOURCE_MASK_ALL;
+    s_fir_capable = true;
     s_has_valid_state = false;
     s_device_connected = false;
     xSemaphoreGive(s_state_mutex);
@@ -392,18 +404,29 @@ void usb_driver_get_state(usb_amp_state_t *out_state) {
     return;
   }
   memset(out_state, 0, sizeof(*out_state));
+  out_state->fir_capable = true;
   out_state->supported_sources_mask = HYPEX_SOURCE_MASK_ALL;
 
   if (s_state_mutex != NULL &&
       xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
     out_state->usb_connected = s_device_connected;
     out_state->has_valid_state = s_has_valid_state;
+    out_state->fir_capable = s_fir_capable;
     out_state->amp_channels = s_amp_channels;
     out_state->supported_sources_mask = (s_supported_sources_mask != 0U)
                                             ? s_supported_sources_mask
                                             : HYPEX_SOURCE_MASK_ALL;
     if (s_has_valid_state) {
       hypex_decode_state_report(s_state_cache, out_state);
+      if (!s_fir_capable) {
+        memset(out_state->fir_mode, 0, sizeof(out_state->fir_mode));
+        memset(out_state->fir_loaded_mask, 0,
+               sizeof(out_state->fir_loaded_mask));
+        memset(out_state->fir_enabled_mask, 0,
+               sizeof(out_state->fir_enabled_mask));
+        memset(out_state->is_fir_loaded, 0, sizeof(out_state->is_fir_loaded));
+        memset(out_state->is_fir_on, 0, sizeof(out_state->is_fir_on));
+      }
     }
     memcpy(out_state->filter_name, s_filter_name,
            sizeof(out_state->filter_name));
@@ -630,6 +653,27 @@ esp_err_t usb_driver_enqueue_command(control_action_t command) {
       ESP_LOGE(TAG_CLASS, "Unknown command action %d.", (int)command.action);
     }
     return ESP_ERR_INVALID_ARG;
+  }
+
+  if (command.action >= ACTION_SET_FIR_P1 &&
+      command.action <= ACTION_SET_FIR_P3) {
+    preset_t target_preset =
+        (preset_t)(PRESET_1 + (command.action - ACTION_SET_FIR_P1));
+    bool can_toggle_fir = false;
+    if (s_state_mutex != NULL &&
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
+      can_toggle_fir = s_has_valid_state && s_fir_capable &&
+                       hypex_is_preset_fir_loaded(s_state_cache, target_preset,
+                                                  s_amp_channels);
+      xSemaphoreGive(s_state_mutex);
+    }
+    if (!can_toggle_fir) {
+      ESP_LOGW(TAG_CLASS,
+               "Rejected FIR toggle on Preset %u: no FIR filter loaded or "
+               "DSP not FIR-capable.",
+               (unsigned)target_preset);
+      return ESP_ERR_INVALID_STATE;
+    }
   }
 
   if (xQueueSend(s_command_queue, &command, 0) != pdPASS) {

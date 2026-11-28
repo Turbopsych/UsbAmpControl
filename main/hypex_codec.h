@@ -16,8 +16,27 @@ typedef enum {
 } hypex_cmd_validation_t;
 
 /**
- * @brief Enforce report ID 0x05 at byte[0] and zero reserved/scratch indices
- *        [1, 5, 23, 26, 32, 33, 34] within a >=44-byte settings buffer.
+ * @brief Parsed fields of an IN 0x06 device-capabilities report (DSP3-213).
+ */
+typedef struct {
+  uint8_t product_id;             /**< Byte 1: productnr (e.g. 0x11 FA251, 0x12 FA253) */
+  uint8_t fw_major;               /**< Byte 2: DSP firmware major version (e.g. 5) */
+  uint8_t fw_minor;               /**< Byte 3: DSP firmware minor version (e.g. 6) */
+  uint8_t fw_build;               /**< Byte 4: DSP firmware build number */
+  uint8_t channels;               /**< Byte 5: Amplifier output channel count (1..3) */
+  uint8_t analog_inputs;          /**< Byte 13: Analog input count (2 or 3) */
+  bool has_digital_inputs;        /**< Byte 14 bit 0 */
+  bool fir_capable;               /**< Byte 14 bit 7 && fw >= 5.1 */
+  uint8_t supported_sources_mask; /**< Derived bitmask of supported input_source_t IDs */
+  bool has_bundle_version;        /**< True when actual_bytes >= 19 and bundle_major > 0 */
+  uint16_t bundle_major;          /**< Bytes 15..16 LE */
+  uint16_t bundle_minor;          /**< Bytes 17..18 LE */
+} hypex_device_info_t;
+
+/**
+ * @brief Enforce report ID 0x05 at byte[0], apply DSP3-213 bitmasks, and zero
+ *        reserved/scratch indices [1, 5, 23, 26, 32..34, 37..43] within a
+ *        >=44-byte settings buffer.
  */
 void hypex_sanitize_shadow_settings(uint8_t *buf);
 
@@ -34,8 +53,9 @@ int16_t hypex_decode_volume(const uint8_t *pkt);
 
 /**
  * @brief Build a clean 64-byte OUT 0x05 settings packet from @p shadow44
- *        (preserving bytes [0..43] such as display dim [35..36] and subwoofer
- *        flags [12..14 & 0xE0], while zeroing scratch bytes and tail [44..63]).
+ *        (preserving DSP3-213 settings in [0..36] such as display dim [35..36],
+ *        subwoofer flags [12..14 & 0xE0], and FIR state [28..31], while zeroing
+ *        scratch bytes and tail [37..63]).
  */
 void hypex_build_settings_packet(const uint8_t *shadow44, uint8_t *out_pkt64);
 
@@ -45,8 +65,15 @@ void hypex_build_settings_packet(const uint8_t *shadow44, uint8_t *out_pkt64);
 void hypex_apply_command_to_packet(uint8_t *pkt64, control_action_t command);
 
 /**
+ * @brief Return true if at least one FIR filter slot is loaded on @p preset
+ *        (1..3) within @p pkt64 (respecting @p amp_channels when 1..3).
+ */
+bool hypex_is_preset_fir_loaded(const uint8_t *pkt64, preset_t preset,
+                                uint8_t amp_channels);
+
+/**
  * @brief Return true if exported WebSocket fields differ between two 64-byte
- *        IN 0x05 state packets, suppressing preset/source/EQ changes when
+ *        IN 0x05 state packets, suppressing preset/source/EQ/FIR changes when
  *        @p mask_identity is true (preventing blind-test side-channel leaks).
  */
 bool hypex_exported_fields_differ(const uint8_t *a64, const uint8_t *b64,
@@ -59,12 +86,20 @@ bool hypex_exported_fields_differ(const uint8_t *a64, const uint8_t *b64,
 void hypex_decode_state_report(const uint8_t *pkt64, usb_amp_state_t *out_state);
 
 /**
- * @brief Parse an IN 0x06 device-capabilities report (>=16 bytes) into firmware
- *        version, channel count, and supported input source bitmask.
+ * @brief Decode an IN 0x03 filter-name report (scanning up to 30 bytes at
+ *        pkt[2..31], stopping at 0x00 or unprogrammed-flash 0xFF, and UTF-8
+ *        sanitizing into @p out_name).
+ */
+bool hypex_decode_filter_name(const uint8_t *pkt, size_t actual_bytes,
+                              char *out_name, size_t out_size);
+
+/**
+ * @brief Parse an IN 0x06 device-capabilities report (>=16 bytes) into
+ *        @p out_info (product ID, firmware/bundle versions, channel count,
+ *        FIR capability, and supported input source bitmask).
  */
 bool hypex_parse_device_info(const uint8_t *pkt, size_t actual_bytes,
-                             uint8_t *out_fw_major, uint8_t *out_fw_minor,
-                             uint8_t *out_channels, uint8_t *out_source_mask);
+                             hypex_device_info_t *out_info);
 
 /**
  * @brief Validate and normalize a control command against @p supported_sources_mask.

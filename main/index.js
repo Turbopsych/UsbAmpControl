@@ -41,6 +41,11 @@
         X: 2,
     };
 
+    const FIR_MODE = {
+        INPUT: 0,
+        OUTPUT: 1,
+    };
+
     const VOLUME_MIN_DB = -99.0;
     const VOLUME_SOFT_MAX_DB = 0.0;
     const VOLUME_BOOST_MAX_DB = 18.0;
@@ -90,11 +95,15 @@
         wsConnected: false,
         usbConnected: false,
         hasSyncedVolume: false,
+        firCapable: true,
+        isIdentityMasked: false,
         ampChannels: 0,
         supportedSourcesMask: SOURCE_MASK_ALL,
         activeView: 'mainControlView',
         currentPreset: 0,
         presetSources: [0, 0, 0],
+        presetFirLoaded: [false, false, false],
+        presetFirOn: [false, false, false],
         serverTestMode: BLIND_MODE.NONE,
         isTestSwitching: false,
         isSegmentLiked: false,
@@ -209,6 +218,20 @@
 
             document.querySelectorAll('.amp-control').forEach((el) => {
                 el.disabled = !ampReady;
+            });
+
+            /* Keep per-preset FIR buttons disabled unless DSP supports FIR and
+             * that preset has a FIR filter uploaded (and identity is unmasked). */
+            [1, 2, 3].forEach((preset) => {
+                const firBtn = document.getElementById(`firBtn${preset}`);
+                if (firBtn) {
+                    const canToggleFir =
+                        ampReady &&
+                        !AppState.isIdentityMasked &&
+                        AppState.firCapable &&
+                        Boolean(AppState.presetFirLoaded[preset - 1]);
+                    firBtn.disabled = !canToggleFir;
+                }
             });
 
             /* During an active blind switch mute window, lock test voting/slot buttons */
@@ -408,6 +431,13 @@
                     const currentlyActive = event.currentTarget.classList.contains('active');
                     WsClient.sendCommand(`set_eq_p${preset}`, !currentlyActive);
                 });
+                document.getElementById(`firBtn${preset}`).addEventListener('click', (event) => {
+                    if (!AppState.firCapable || !AppState.presetFirLoaded[preset - 1]) {
+                        return;
+                    }
+                    const currentlyActive = event.currentTarget.classList.contains('active');
+                    WsClient.sendCommand(`set_fir_p${preset}`, !currentlyActive);
+                });
                 document.getElementById(`source${preset}`).addEventListener('change', (event) => {
                     const source = parseInt(event.currentTarget.value, 10);
                     if (!WsClient.sendCommand(`set_source_p${preset}`, source)) {
@@ -589,6 +619,77 @@
             return SCAN_SOURCE_LABELS[source] || 'Scan';
         },
 
+        countBits3(mask) {
+            const m = Number(mask) & 0x07;
+            return (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1);
+        },
+
+        formatChannelList(mask) {
+            const m = Number(mask) & 0x07;
+            const names = [];
+            for (let ch = 0; ch < 3; ch++) {
+                if ((m & (1 << ch)) !== 0) {
+                    names.push(`Ch${ch + 1}`);
+                }
+            }
+            return names.join(', ');
+        },
+
+        describePresetFir(presetNum, firCapable, loaded, isOn, mode, loadedMask, enabledMask) {
+            if (!firCapable) {
+                return {
+                    text: 'FIR',
+                    empty: true,
+                    detail: `Preset ${presetNum} FIR: Not supported by DSP firmware`,
+                };
+            }
+            if (!loaded) {
+                return {
+                    text: 'FIR',
+                    empty: true,
+                    detail: `Preset ${presetNum} FIR: No FIR filter loaded`,
+                };
+            }
+            if (mode === FIR_MODE.OUTPUT) {
+                const ldCount = this.countBits3(loadedMask);
+                const enCount = this.countBits3(enabledMask);
+                const ldNames = this.formatChannelList(loadedMask);
+                const enNames = this.formatChannelList(enabledMask);
+                const partial = enCount > 0 && enCount < ldCount;
+                const text = partial ? `FIR ${enCount}/${ldCount}` : 'FIR';
+                let statusText;
+                if (enCount === 0) {
+                    statusText = `Output FIR bypassed (loaded on ${ldNames})`;
+                } else if (partial) {
+                    statusText = `Output FIR active on ${enNames} (loaded on ${ldNames})`;
+                } else {
+                    statusText = `Output FIR enabled (${ldNames})`;
+                }
+                return {
+                    text,
+                    empty: false,
+                    detail: `Preset ${presetNum} FIR: ${statusText}`,
+                };
+            }
+            return {
+                text: 'FIR',
+                empty: false,
+                detail: `Preset ${presetNum} FIR: Input FIR ${isOn ? 'enabled' : 'bypassed'}`,
+            };
+        },
+
+        resetFirButton(presetNum, labelText) {
+            const firBtn = document.getElementById(`firBtn${presetNum}`);
+            if (!firBtn) {
+                return;
+            }
+            setPressedState(firBtn, false);
+            firBtn.textContent = 'FIR';
+            firBtn.classList.remove('fir-empty');
+            firBtn.title = labelText;
+            firBtn.setAttribute('aria-label', labelText);
+        },
+
         syncSourceSelectOptions(selectEl, allowedMask, currentPresetSource) {
             let effectiveMask = (Number(allowedMask) & 0xFF) || SOURCE_MASK_ALL;
             if (currentPresetSource >= 0 && currentPresetSource <= 7) {
@@ -617,6 +718,7 @@
                     : Boolean(amp.preset && amp.preset > 0);
             const stateValid = amp.has_valid_state !== false;
             AppState.usbConnected = Boolean(usbOpen && stateValid);
+            AppState.firCapable = amp.fir_capable !== false;
             AppState.ampChannels = AppState.usbConnected ? Number(amp.amp_channels) || 0 : 0;
             AppState.supportedSourcesMask =
                 AppState.usbConnected && Number(amp.supported_sources) > 0
@@ -624,15 +726,19 @@
                     : SOURCE_MASK_ALL;
 
             const isMasked = AppState.usbConnected && typeof amp.preset !== 'number';
+            AppState.isIdentityMasked = isMasked;
             const filterEl = document.getElementById('filterName');
 
             if (!AppState.usbConnected) {
                 AppState.currentPreset = 0;
+                AppState.presetFirLoaded = [false, false, false];
+                AppState.presetFirOn = [false, false, false];
                 filterEl.textContent =
                     usbOpen || AppState.power.relayOn ? 'Waiting for DSP…' : 'NOT CONNECTED';
                 [1, 2, 3].forEach((preset) => {
                     setPressedState(document.getElementById(`preset${preset}`), false);
                     setPressedState(document.getElementById(`eqBtn${preset}`), false);
+                    this.resetFirButton(preset, `Preset ${preset} FIR`);
                 });
             } else if (isMasked) {
                 AppState.currentPreset = 0;
@@ -640,6 +746,7 @@
                 [1, 2, 3].forEach((preset) => {
                     setPressedState(document.getElementById(`preset${preset}`), false);
                     setPressedState(document.getElementById(`eqBtn${preset}`), false);
+                    this.resetFirButton(preset, `Preset ${preset} FIR (hidden during blind test)`);
                 });
             } else {
                 AppState.currentPreset = Number(amp.preset) || 0;
@@ -655,6 +762,45 @@
                         document.getElementById(`eqBtn${presetNum}`),
                         Boolean(amp.eq_on && amp.eq_on[i])
                     );
+
+                    const firLoaded =
+                        AppState.firCapable && Boolean(amp.fir_loaded && amp.fir_loaded[i]);
+                    const firOn = firLoaded && Boolean(amp.fir_on && amp.fir_on[i]);
+                    const firMode =
+                        Array.isArray(amp.fir_mode) ? Number(amp.fir_mode[i]) || 0 : FIR_MODE.INPUT;
+                    const firLdMask =
+                        Array.isArray(amp.fir_loaded_mask)
+                            ? Number(amp.fir_loaded_mask[i]) || 0
+                            : firLoaded
+                              ? 1
+                              : 0;
+                    const firEnMask =
+                        Array.isArray(amp.fir_enabled_mask)
+                            ? Number(amp.fir_enabled_mask[i]) || 0
+                            : firOn
+                              ? firLdMask
+                              : 0;
+
+                    AppState.presetFirLoaded[i] = firLoaded;
+                    AppState.presetFirOn[i] = firOn;
+
+                    const firBtn = document.getElementById(`firBtn${presetNum}`);
+                    if (firBtn) {
+                        const desc = this.describePresetFir(
+                            presetNum,
+                            AppState.firCapable,
+                            firLoaded,
+                            firOn,
+                            firMode,
+                            firLdMask,
+                            firEnMask
+                        );
+                        setPressedState(firBtn, firOn);
+                        firBtn.textContent = desc.text;
+                        firBtn.classList.toggle('fir-empty', desc.empty);
+                        firBtn.title = desc.detail;
+                        firBtn.setAttribute('aria-label', desc.detail);
+                    }
 
                     const sourceSelect = document.getElementById(`source${presetNum}`);
                     if (Array.isArray(amp.preset_source)) {
@@ -726,6 +872,9 @@
                 this.sanitizePresetSelection('abPresetB', 'abPresetA');
                 this.updateSetupSourceHint('abPresetA', 'abPresetB', 'abSetupWarning');
             });
+            document.getElementById('ab_mute').addEventListener('change', () => {
+                this.updateSetupSourceHint('abPresetA', 'abPresetB', 'abSetupWarning');
+            });
             document.getElementById('startAbBtn').addEventListener('click', () => {
                 this.startAbTest();
             });
@@ -765,6 +914,9 @@
             });
             document.getElementById('abxPresetB').addEventListener('change', () => {
                 this.sanitizePresetSelection('abxPresetB', 'abxPresetA');
+                this.updateSetupSourceHint('abxPresetA', 'abxPresetB', 'abxSetupWarning');
+            });
+            document.getElementById('abx_mute').addEventListener('change', () => {
                 this.updateSetupSourceHint('abxPresetA', 'abxPresetB', 'abxSetupWarning');
             });
             document.getElementById('startAbxBtn').addEventListener('click', () => {
@@ -813,10 +965,33 @@
             const pB = parseInt(document.getElementById(presetBId).value, 10);
             const srcA = AppState.presetSources[pA - 1];
             const srcB = AppState.presetSources[pB - 1];
+            const firA = Boolean(AppState.presetFirOn[pA - 1]);
+            const firB = Boolean(AppState.presetFirOn[pB - 1]);
+            const muteEl = document.getElementById(
+                presetAId === 'abPresetA' ? 'ab_mute' : 'abx_mute'
+            );
+            const muteChecked = muteEl ? muteEl.checked : true;
             const warnEl = document.getElementById(warningElId);
 
-            if (AppState.usbConnected && srcA !== undefined && srcB !== undefined && srcA !== srcB) {
-                warnEl.textContent = `Warning: Preset ${pA} (${SOURCE_NAMES[srcA] || srcA}) and Preset ${pB} (${SOURCE_NAMES[srcB] || srcB}) use different input sources.`;
+            if (!AppState.usbConnected) {
+                warnEl.hidden = true;
+                return;
+            }
+
+            const warnings = [];
+            if (srcA !== undefined && srcB !== undefined && srcA !== srcB) {
+                warnings.push(
+                    `Preset ${pA} (${SOURCE_NAMES[srcA] || srcA}) and Preset ${pB} (${SOURCE_NAMES[srcB] || srcB}) use different input sources.`
+                );
+            }
+            if (firA !== firB && !muteChecked) {
+                warnings.push(
+                    `Preset ${pA} (FIR ${firA ? 'on' : 'off'}) and Preset ${pB} (FIR ${firB ? 'on' : 'off'}) differ in FIR state; enable 'Mute during switching' to mask DSP reload cues.`
+                );
+            }
+
+            if (warnings.length > 0) {
+                warnEl.textContent = `Warning: ${warnings.join(' ')}`;
                 warnEl.hidden = false;
             } else {
                 warnEl.hidden = true;
@@ -1245,8 +1420,12 @@
             AppState.wsConnected = false;
             AppState.usbConnected = false;
             AppState.hasSyncedVolume = false;
+            AppState.firCapable = true;
+            AppState.isIdentityMasked = false;
             AppState.ampChannels = 0;
             AppState.supportedSourcesMask = SOURCE_MASK_ALL;
+            AppState.presetFirLoaded = [false, false, false];
+            AppState.presetFirOn = [false, false, false];
             AppState.isTestSwitching = false;
             AppState.isSegmentLiked = false;
             AppState.isUnmutedAbRunning = false;
@@ -1320,12 +1499,18 @@
         amp: {
             usb_connected: true,
             has_valid_state: true,
+            fir_capable: true,
             amp_channels: 3,
             supported_sources: 0xF7,
             filter_name: 'FA253 Studio 2-Way',
             is_muted: false,
             preset: 1,
             eq_on: [false, true, true],
+            fir_on: [true, true, false],
+            fir_loaded: [true, true, false],
+            fir_mode: [0, 1, 0],
+            fir_loaded_mask: [1, 7, 0],
+            fir_enabled_mask: [1, 5, 0],
             preset_source: [4, 1, 0],
             current_source: 4,
             volume_db: -32.5,
@@ -1375,6 +1560,7 @@
             const ampOut = {
                 usb_connected: this.amp.usb_connected,
                 has_valid_state: this.amp.has_valid_state,
+                fir_capable: this.amp.fir_capable,
                 amp_channels: this.amp.amp_channels,
                 supported_sources: this.amp.supported_sources,
                 volume_db: this.amp.volume_db,
@@ -1384,6 +1570,11 @@
                 ampOut.current_source = this.amp.current_source;
                 ampOut.preset = this.amp.preset;
                 ampOut.eq_on = this.amp.eq_on.slice();
+                ampOut.fir_on = this.amp.fir_on.slice();
+                ampOut.fir_loaded = this.amp.fir_loaded.slice();
+                ampOut.fir_mode = this.amp.fir_mode.slice();
+                ampOut.fir_loaded_mask = this.amp.fir_loaded_mask.slice();
+                ampOut.fir_enabled_mask = this.amp.fir_enabled_mask.slice();
                 ampOut.preset_source = this.amp.preset_source.slice();
                 ampOut.filter_name = this.amp.filter_name;
             }
@@ -1427,6 +1618,17 @@
                 case 'set_eq_p3': {
                     const idx = parseInt(action.slice(-1), 10) - 1;
                     this.amp.eq_on[idx] = Boolean(value);
+                    break;
+                }
+                case 'set_fir_p1':
+                case 'set_fir_p2':
+                case 'set_fir_p3': {
+                    const idx = parseInt(action.slice(-1), 10) - 1;
+                    if (this.amp.fir_loaded[idx]) {
+                        const en = Boolean(value);
+                        this.amp.fir_on[idx] = en;
+                        this.amp.fir_enabled_mask[idx] = en ? this.amp.fir_loaded_mask[idx] : 0;
+                    }
                     break;
                 }
                 case 'set_source_p1':

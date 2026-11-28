@@ -61,10 +61,24 @@ HYPEX_SOURCE_NAMES: Dict[int, str] = {
     7: "EXT",
 }
 
-EXPECTED_ZEROED_OUT_INDICES: Tuple[int, ...] = (1, 5, 23, 26, 32, 33, 34)
+EXPECTED_ZEROED_OUT_INDICES: Tuple[int, ...] = (
+    1, 5, 23, 26, 32, 33, 34, 37, 38, 39, 40, 41, 42, 43
+)
 SETTINGS_PAYLOAD_LEN = 44
+DSP3_213_SETTINGS_END = 37
 KNOWN_REPORT_IDS: Set[int] = {0x03, 0x05, 0x06}
 HFD_DIAGNOSTIC_REPORT_IDS: Set[int] = {0x65, 0x66, 0x67, 0x6A}
+
+
+def sanitize_shadow_settings(sim: bytearray) -> None:
+    sim[0] = 0x05
+    for z_idx in EXPECTED_ZEROED_OUT_INDICES:
+        sim[z_idx] = 0x00
+    sim[6] &= 0x87
+    sim[11] &= 0x0F
+    sim[27] &= 0x0F
+    sim[31] &= 0x07
+    sim[36] &= 0xFB
 
 
 @dataclass
@@ -516,8 +530,21 @@ def decode_state_0x05(buf: bytes) -> Dict[str, Any]:
     byte6_other = buf[6] & 0x7F
 
     presets = []
+    mode_bits = buf[31]
     for idx in range(3):
         b = buf[12 + idx]
+        fir_raw = buf[28 + idx]
+        is_out_fir = bool(mode_bits & (1 << idx))
+        if is_out_fir:
+            fir_ld_mask = (fir_raw >> 4) & 0x07
+            fir_en_mask = (fir_raw & 0x07) & fir_ld_mask
+            fir_loaded = fir_ld_mask != 0
+            fir_on = fir_en_mask != 0
+        else:
+            fir_loaded = bool(fir_raw & 0x80)
+            fir_on = fir_loaded and bool(fir_raw & 0x08)
+            fir_ld_mask = 1 if fir_loaded else 0
+            fir_en_mask = 1 if fir_on else 0
         presets.append(
             {
                 "preset": idx + 1,
@@ -526,6 +553,12 @@ def decode_state_0x05(buf: bytes) -> Dict[str, Any]:
                 "source_id": b & 0x0F,
                 "eq_on": bool(b & 0x10),
                 "upper_bits": f"0x{(b & 0xE0):02X}",
+                "fir_raw": f"0x{fir_raw:02X}",
+                "fir_mode": "OUTPUT" if is_out_fir else "INPUT",
+                "fir_loaded": fir_loaded,
+                "fir_on": fir_on,
+                "fir_loaded_mask": fir_ld_mask,
+                "fir_enabled_mask": fir_en_mask,
             }
         )
 
@@ -551,22 +584,33 @@ def decode_state_0x05(buf: bytes) -> Dict[str, Any]:
 def decode_filter_name_0x03(buf: bytes) -> str:
     if len(buf) <= 2:
         return ""
-    raw = buf[2:]
-    nul = raw.find(0)
-    if nul >= 0:
-        raw = raw[:nul]
-    return raw.decode("utf-8", errors="replace")
+    raw = buf[2:32]
+    end = len(raw)
+    for idx, b in enumerate(raw):
+        if b in (0x00, 0xFF):
+            end = idx
+            break
+    return raw[:end].decode("utf-8", errors="replace")
 
 
 def decode_device_info_0x06(buf: bytes) -> Dict[str, Any]:
     if len(buf) < 16:
         return {"truncated_len": len(buf)}
-    fw_minor = buf[1]
+    product_id = buf[1]
     fw_major = buf[2]
+    fw_minor = buf[3]
+    fw_build = buf[4]
     channels = buf[5]
     analog_inputs = buf[13]
     input_flags = buf[14]
     has_digital = bool(input_flags & 0x01)
+    fw_supports_fir = (fw_major > 5) or (fw_major == 5 and fw_minor > 0)
+    fir_capable = fw_supports_fir and bool(input_flags & 0x80)
+    bundle_ver: Optional[str] = None
+    if len(buf) >= 19:
+        b_maj, b_min = struct.unpack_from("<HH", buf, 15)
+        if b_maj > 0:
+            bundle_ver = f"{b_maj}.{b_min}"
 
     mask = 0xFF
     if 1 <= analog_inputs <= 3:
@@ -583,10 +627,14 @@ def decode_device_info_0x06(buf: bytes) -> Dict[str, Any]:
 
     supported = [decode_source(s) for s in range(8) if (mask & (1 << s))]
     return {
+        "product_id": f"0x{product_id:02X}",
         "fw_version": f"{fw_major}.{fw_minor}",
+        "fw_build": fw_build,
+        "bundle_version": bundle_ver,
         "channels": channels,
         "analog_inputs": analog_inputs,
         "has_digital_inputs": has_digital,
+        "fir_capable": fir_capable,
         "supported_sources_mask": f"0x{mask:02X}",
         "supported_sources_mask_int": mask,
         "supported_sources": supported,
@@ -735,9 +783,7 @@ def audit_hypex_traffic(
             last_in_0x05 = buf
             last_in_0x05_frame = pkt.frame_no
             shadow_settings = bytearray(buf[:SETTINGS_PAYLOAD_LEN])
-            shadow_settings[0] = 0x05
-            for z_idx in EXPECTED_ZEROED_OUT_INDICES:
-                shadow_settings[z_idx] = 0x00
+            sanitize_shadow_settings(shadow_settings)
 
         elif is_in and rpt_id == 0x06 and len(buf) >= 16:
             device_capabilities = decode_device_info_0x06(buf)
@@ -842,7 +888,8 @@ def audit_hypex_traffic(
                         )
 
                 known_control_indices = {
-                    0, 1, 2, 3, 4, 5, 6, 12, 13, 14, 23, 26, 32, 33, 34
+                    0, 1, 2, 3, 4, 5, 6, 12, 13, 14, 23, 26, 28, 29, 30, 31,
+                    32, 33, 34, 36, 37, 38, 39, 40, 41, 42, 43,
                 }
                 for idx in range(SETTINGS_PAYLOAD_LEN):
                     in_b = last_in_0x05[idx]
@@ -896,9 +943,7 @@ def audit_hypex_traffic(
                 if shadow_settings is not None:
                     sim = bytearray(64)
                     sim[:SETTINGS_PAYLOAD_LEN] = shadow_settings
-                    for z_idx in EXPECTED_ZEROED_OUT_INDICES:
-                        sim[z_idx] = 0x00
-                    sim[0] = 0x05
+                    sanitize_shadow_settings(sim)
 
                     sim_actions: List[str] = []
                     if buf[2] != sim[2]:
@@ -926,6 +971,28 @@ def audit_hypex_traffic(
                             sim[b_i] = (
                                 (sim[b_i] | 0x10) if eq_v else (sim[b_i] & ~0x10)
                             )
+                        fir_i = 28 + p_idx
+                        is_out_fir = bool(sim[31] & (1 << p_idx))
+                        if is_out_fir:
+                            if (buf[fir_i] & 0x07) != (sim[fir_i] & 0x07):
+                                fir_v = 1 if (buf[fir_i] & 0x07) else 0
+                                sim_actions.append(f"SET_FIR_P{p_idx + 1}({fir_v})")
+                                ld_ch = (sim[fir_i] >> 4) & 0x07
+                                sim[fir_i] = (
+                                    ((sim[fir_i] & ~0x07) | ld_ch)
+                                    if fir_v
+                                    else (sim[fir_i] & ~0x07)
+                                )
+                        else:
+                            if (buf[fir_i] & 0x08) != (sim[fir_i] & 0x08):
+                                fir_v = 1 if (buf[fir_i] & 0x08) else 0
+                                sim_actions.append(f"SET_FIR_P{p_idx + 1}({fir_v})")
+                                sim[fir_i] = (
+                                    (sim[fir_i] | 0x08)
+                                    if (fir_v and (sim[fir_i] & 0x80))
+                                    else (sim[fir_i] & ~0x08)
+                                )
+                    sanitize_shadow_settings(sim)
 
                     replay_ok = bytes(sim) == buf
                     diff_record["replay_actions"] = sim_actions
@@ -946,8 +1013,7 @@ def audit_hypex_traffic(
 
                     # Mirror commit_shadow_settings() in usb_driver.c
                     shadow_settings = bytearray(sim[:SETTINGS_PAYLOAD_LEN])
-                    for z_idx in EXPECTED_ZEROED_OUT_INDICES:
-                        shadow_settings[z_idx] = 0x00
+                    sanitize_shadow_settings(shadow_settings)
 
             out_0x05_diffs.append(diff_record)
 
@@ -1030,8 +1096,10 @@ def print_report(path: str, total_pkts: int, report: Dict[str, Any], verbose: bo
         print(f"  EEPROM Model      : {report['eeprom_model_name']} (via 0x65 @ 0x0120)")
     cap = report.get("device_capabilities")
     if cap:
+        bundle_s = f" (bundle {cap['bundle_version']})" if cap.get("bundle_version") else ""
         print(
-            f"  Capabilities 0x06 : {cap['channels']}-ch, fw {cap['fw_version']}, "
+            f"  Capabilities 0x06 : product={cap['product_id']}, {cap['channels']}-ch, "
+            f"fw {cap['fw_version']}{bundle_s}, fir_capable={cap['fir_capable']}, "
             f"mask={cap['supported_sources_mask']} ({', '.join(cap['supported_sources'])})"
         )
 
@@ -1054,7 +1122,9 @@ def print_report(path: str, total_pkts: int, report: Dict[str, Any], verbose: bo
         if "decoded" in ev:
             d = ev["decoded"]
             p_summary = " ".join(
-                f"P{p['preset']}:{p['source']}{'+EQ' if p['eq_on'] else ''}"
+                f"P{p['preset']}:{p['source']}"
+                f"{'+EQ' if p['eq_on'] else ''}"
+                f"{'+FIR' if p['fir_on'] else ('+FIR(off)' if p['fir_loaded'] else '')}"
                 for p in d["preset_configs"]
             )
             print(

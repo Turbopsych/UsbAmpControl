@@ -437,15 +437,24 @@ input[type="range"].boost-unlocked::-moz-range-thumb {
 
 .presets-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1.45fr) auto minmax(0, 1.45fr);
+    grid-template-columns: minmax(0, 1.35fr) auto auto minmax(0, 1.45fr);
     gap: 8px;
     align-items: center;
 }
 
-.presets-grid button[id^="eqBtn"] {
-    padding-left: 12px;
-    padding-right: 12px;
-    min-width: 52px;
+.presets-grid button[id^="eqBtn"],
+.presets-grid .fir-btn {
+    padding-left: 10px;
+    padding-right: 10px;
+    min-width: 48px;
+    white-space: nowrap;
+}
+
+body.connected .presets-grid .fir-btn.fir-empty:disabled {
+    background-color: #202020;
+    border-style: dashed;
+    border-color: #424242;
+    color: #888888;
 }
 
 .form-grid {
@@ -588,14 +597,16 @@ input[type="range"].boost-unlocked::-moz-range-thumb {
     }
 
     .presets-grid {
-        gap: 6px;
-        grid-template-columns: minmax(0, 1.3fr) auto minmax(0, 1.4fr);
+        gap: 5px;
+        grid-template-columns: minmax(0, 1.25fr) auto auto minmax(0, 1.35fr);
     }
 
-    .presets-grid button[id^="eqBtn"] {
-        padding-left: 9px;
-        padding-right: 9px;
-        min-width: 44px;
+    .presets-grid button[id^="eqBtn"],
+    .presets-grid .fir-btn {
+        padding-left: 7px;
+        padding-right: 7px;
+        min-width: 42px;
+        font-size: 0.88rem;
     }
 
     .power-mode-grid button {

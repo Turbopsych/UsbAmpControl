@@ -6,8 +6,22 @@
 #include <stdint.h>
 
 #define HYPEX_PACKET_SIZE 64
+#define HYPEX_FILTER_NAME_MAX_CHARS 30U
 #define HYPEX_FILTER_NAME_MAX_LEN 64
 #define HYPEX_SETTINGS_PAYLOAD_LEN 44U
+#define HYPEX_DSP3_213_SETTINGS_END 37U
+
+/* IN/OUT 0x05 FIR status & control offsets/masks (verified vs HFD.exe) */
+#define HYPEX_STATE_FIR_P1_OFFSET 28U
+#define HYPEX_STATE_FIR_MODE_OFFSET 31U
+#define HYPEX_FIR_OUT_EN_MASK 0x07U
+#define HYPEX_FIR_IN_EN_BIT 0x08U
+#define HYPEX_FIR_OUT_LD_MASK 0x70U
+#define HYPEX_FIR_IN_LD_BIT 0x80U
+
+/* IN 0x06 device capability flags at Byte 14 */
+#define HYPEX_INFO_DIGITAL_BIT 0x01U
+#define HYPEX_INFO_FIR_CAPABLE_BIT 0x80U
 
 #define HYPEX_REPORT_ID_FILTER_NAME 0x03U
 #define HYPEX_REPORT_ID_STATE 0x05U
@@ -71,11 +85,20 @@ typedef enum {
 } preset_t;
 
 /**
+ * @brief Per-preset FIR filter placement mode (Byte 31 bits 0..2).
+ */
+typedef enum {
+  FIR_MODE_INPUT = 0,  /**< Global Input FIR (bit 7 loaded, bit 3 enabled) */
+  FIR_MODE_OUTPUT = 1, /**< Per-channel Output FIR (bits 4..6 loaded, 0..2 enabled) */
+} fir_mode_t;
+
+/**
  * @brief Complete thread-safe snapshot of the Hypex DSP amplifier state.
  */
 typedef struct {
   bool usb_connected;
   bool has_valid_state;
+  bool fir_capable;               /**< True when DSP hardware/firmware supports FIR */
   uint8_t amp_channels;           /**< 1 (FA251/501), 2, 3 (FA253), or 0 unknown */
   uint8_t supported_sources_mask; /**< Bitmask of supported input_source_t IDs */
   preset_t preset;
@@ -85,6 +108,11 @@ typedef struct {
   input_source_t current_source;
   input_source_t preset_source[3];
   bool is_eq_on[3];
+  fir_mode_t fir_mode[3];
+  uint8_t fir_loaded_mask[3];
+  uint8_t fir_enabled_mask[3];
+  bool is_fir_loaded[3];
+  bool is_fir_on[3];
   char filter_name[HYPEX_FILTER_NAME_MAX_LEN];
 } usb_amp_state_t;
 
@@ -101,6 +129,9 @@ typedef enum {
   ACTION_SET_EQ_P1,      /**< value: 0 (off) or 1 (on) */
   ACTION_SET_EQ_P2,      /**< value: 0 (off) or 1 (on) */
   ACTION_SET_EQ_P3,      /**< value: 0 (off) or 1 (on) */
+  ACTION_SET_FIR_P1,     /**< value: 0 (bypass) or 1 (enable loaded FIR) */
+  ACTION_SET_FIR_P2,     /**< value: 0 (bypass) or 1 (enable loaded FIR) */
+  ACTION_SET_FIR_P3,     /**< value: 0 (bypass) or 1 (enable loaded FIR) */
 } control_action_type_t;
 
 /**
