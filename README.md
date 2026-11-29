@@ -44,6 +44,13 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 4. **(Optional) 12V Optocoupler Trigger Interface** (e.g., PC817 / LTV-817 open-collector channels) converting 12V preamp/AVR trigger outputs to active-low 3.3V logic.
 5. **5V Power Supply** continuously powering the ESP32-S3.
 
+### Required Hypex Amplifier Setting
+
+> [!IMPORTANT]
+> In **Hypex Filter Design (HFD)**, turn **Auto signal detect / Low-power standby OFF** on every amplifier controlled by `UsbAmpControl`. The controller's mains relay and 12V triggers already handle power on/off.
+>
+> With auto sensing enabled, Hypex `DSP3-213` firmware (verified on v5.83) can cold-start with the OLED front panel dark or frozen on the Hypex logo. Preset and volume changes then don't show up until you press `OK` on the IR remote, and the display stays like that until the amplifier is rebooted. This also happens without `UsbAmpControl` connected, and `UsbAmpControl` doesn't try to work around it.
+
 ### GPIO Assignments
 
 | ESP32-S3 Pin | Direction / Mode | Function | Notes |

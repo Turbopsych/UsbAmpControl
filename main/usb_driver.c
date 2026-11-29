@@ -100,6 +100,7 @@ typedef struct {
   uint8_t filter_req_retries;
   uint8_t ep_out_recovery_count;
   uint8_t ep_in_recovery_count;
+  bool ep_recovery_exhausted;
   uint8_t cmd_submit_retries;
   bool has_pending_volume;
   int16_t pending_volume_centi_db;
@@ -1237,6 +1238,7 @@ static void recover_halted_endpoint(class_driver_t *driver_obj,
     ESP_LOGE(TAG_DRIVER,
              "Endpoint 0x%02X recovery exceeded %u attempts; closing device.",
              ep_addr, (unsigned)MAX_EP_RECOVERY_RETRIES);
+    driver_obj->ep_recovery_exhausted = true;
     driver_obj->actions |= ACTION_CLOSE_DEV;
     return;
   }
@@ -1566,8 +1568,15 @@ static void usb_driver_task(void *arg) {
                               !driver_obj.device_gone_seen &&
                               driver_obj.open_dev_addr != 0U &&
                               keep_open == 0U;
+      /* When every endpoint clear fails (USB_TRANSFER_STATUS_ERROR with no
+       * DEV_GONE), DSP3-213 has re-initialized its USB stack during boot and
+       * dropped back to address 0. Reopening the stale address can never
+       * succeed, so escalate straight to a root-port reset (re-enumeration). */
+      bool stale_address = driver_obj.ep_recovery_exhausted;
+      driver_obj.ep_recovery_exhausted = false;
       bool schedule_reopen =
-          non_detach_close && driver_obj.reopen_retries < MAX_DEV_REOPEN_RETRIES;
+          non_detach_close && !stale_address &&
+          driver_obj.reopen_retries < MAX_DEV_REOPEN_RETRIES;
       uint8_t prev_addr = driver_obj.open_dev_addr;
       action_close_dev(&driver_obj);
       /* action_close_dev() drains client events; a NEW_DEV delivered during
@@ -1594,8 +1603,14 @@ static void usb_driver_task(void *arg) {
         driver_obj.reopen_retries = 0U;
         s_port_cycle_requested = true;
         (void)usb_host_lib_unblock();
-        ESP_LOGW(TAG_DRIVER,
-                 "USB reopen retries exhausted; requesting root-port reset.");
+        if (stale_address) {
+          ESP_LOGW(TAG_DRIVER,
+                   "Hypex stopped responding at its USB address; requesting "
+                   "root-port reset to re-enumerate.");
+        } else {
+          ESP_LOGW(TAG_DRIVER,
+                   "USB reopen retries exhausted; requesting root-port reset.");
+        }
       }
       continue;
     }
