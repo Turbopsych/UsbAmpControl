@@ -187,11 +187,24 @@ static void enqueue_mute_command(bool mute) {
   (void)usb_driver_enqueue_command(cmd);
 }
 
-static void capture_pre_test_amp_state(bool *out_currently_muted) {
+static void capture_pre_test_amp_state(uint8_t preset_a, uint8_t preset_b,
+                                       bool *out_currently_muted) {
   usb_amp_state_t amp = {0};
   usb_driver_get_state(&amp);
   if (out_currently_muted != NULL) {
     *out_currently_muted = amp.is_muted;
+  }
+
+  if (amp.has_valid_state && is_valid_preset_pair(preset_a, preset_b)) {
+    int16_t off_a = amp.preset_offset_centi_db[preset_a - 1U];
+    int16_t off_b = amp.preset_offset_centi_db[preset_b - 1U];
+    if (off_a != off_b) {
+      ESP_LOGW(TAG,
+               "Blind test presets %u (%+.2f dB) and %u (%+.2f dB) have "
+               "unequal HFD gain offsets!",
+               (unsigned)preset_a, (double)off_a / 100.0, (unsigned)preset_b,
+               (double)off_b / 100.0);
+    }
   }
 
   xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -346,6 +359,8 @@ static void execute_pending_switch(uint32_t gen, uint32_t seq,
 
   if (do_unmute) {
     enqueue_mute_command(false);
+  } else {
+    usb_driver_unblock_client();
   }
   if (notify_done) {
     notify_blind_test_changed();
@@ -483,6 +498,16 @@ bool blind_test_should_mask_state(void) {
   return blind_test_is_active();
 }
 
+bool blind_test_is_mute_switching(void) {
+  bool switching = false;
+  if (s_mutex != NULL && xSemaphoreTake(s_mutex, portMAX_DELAY) == pdTRUE) {
+    switching =
+        s_status.is_running && (s_status.is_switching || s_muted_by_blind_test);
+    xSemaphoreGive(s_mutex);
+  }
+  return switching;
+}
+
 void blind_test_get_status(blind_test_status_t *out_status) {
   if (out_status == NULL) {
     return;
@@ -514,7 +539,7 @@ esp_err_t blind_test_start_ab(const blind_ab_config_t *cfg) {
   }
 
   bool amp_was_muted = false;
-  capture_pre_test_amp_state(&amp_was_muted);
+  capture_pre_test_amp_state(cfg->preset_a, cfg->preset_b, &amp_was_muted);
 
   bool need_unmute = false;
   int64_t now_ms = bt_now_ms();
@@ -616,7 +641,7 @@ esp_err_t blind_test_start_abx(const blind_abx_config_t *cfg) {
   }
 
   bool amp_was_muted = false;
-  capture_pre_test_amp_state(&amp_was_muted);
+  capture_pre_test_amp_state(cfg->preset_a, cfg->preset_b, &amp_was_muted);
 
   bool need_unmute = false;
   int64_t now_ms = bt_now_ms();
@@ -760,6 +785,8 @@ esp_err_t blind_test_stop(void) {
 
   if (need_unmute) {
     enqueue_mute_command(false);
+  } else {
+    usb_driver_unblock_client();
   }
   ESP_LOGI(TAG, "Stopped active blind test.");
   usb_driver_refresh_filter_name();
@@ -790,6 +817,8 @@ esp_err_t blind_test_reset(void) {
 
   if (need_unmute) {
     enqueue_mute_command(false);
+  } else {
+    usb_driver_unblock_client();
   }
   usb_driver_refresh_filter_name();
   wake_worker_task();
@@ -838,6 +867,8 @@ esp_err_t blind_test_disable_mode(void) {
     enqueue_mute_command(restore_muted);
   } else if (need_unmute) {
     enqueue_mute_command(false);
+  } else {
+    usb_driver_unblock_client();
   }
 
   usb_driver_refresh_filter_name();

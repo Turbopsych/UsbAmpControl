@@ -558,6 +558,13 @@ void usb_driver_refresh_filter_name(void) {
     return;
   }
   s_request_filter_refresh = true;
+  usb_driver_unblock_client();
+}
+
+void usb_driver_unblock_client(void) {
+  if (!s_dev_opened) {
+    return;
+  }
   usb_host_client_handle_t client_hdl = s_client_hdl;
   if (client_hdl != NULL) {
     (void)usb_host_client_unblock(client_hdl);
@@ -833,27 +840,20 @@ static void action_execute_command(class_driver_t *driver_obj) {
     return;
   }
 
-  /* Coalesce consecutive volume slider updates (including any pending retry)
-   * without calling xQueueSendToFront, preserving causal command order while
-   * absorbing newer slider targets that arrived during a retry wait. */
-  control_action_t command;
-  bool is_volume = driver_obj->has_pending_volume;
-  if (!is_volume) {
-    if (xQueuePeek(s_command_queue, &command, 0) != pdPASS) {
-      return;
-    }
-    is_volume = (command.action == ACTION_SET_VOLUME);
+  /* Drain any leading volume slider updates from s_command_queue into
+   * pending_volume_centi_db. While blind_test is inside a muted preset switch,
+   * hold pending_volume_centi_db (since DSP3-213 auto-unmutes hardware on any
+   * volume write) while allowing mute/preset commands behind it to proceed. */
+  control_action_t next_cmd;
+  while (xQueuePeek(s_command_queue, &next_cmd, 0) == pdPASS &&
+         next_cmd.action == ACTION_SET_VOLUME) {
+    (void)xQueueReceive(s_command_queue, &next_cmd, 0);
+    driver_obj->pending_volume_centi_db = next_cmd.value;
+    driver_obj->has_pending_volume = true;
   }
 
-  if (is_volume) {
-    control_action_t next_cmd;
-    while (xQueuePeek(s_command_queue, &next_cmd, 0) == pdPASS &&
-           next_cmd.action == ACTION_SET_VOLUME) {
-      (void)xQueueReceive(s_command_queue, &next_cmd, 0);
-      driver_obj->pending_volume_centi_db = next_cmd.value;
-      driver_obj->has_pending_volume = true;
-    }
-
+  control_action_t command;
+  if (driver_obj->has_pending_volume && !blind_test_is_mute_switching()) {
     command.action = ACTION_SET_VOLUME;
     command.value = driver_obj->pending_volume_centi_db;
     prepare_command_packet(driver_obj->out_transfer->data_buffer, command);
@@ -883,6 +883,10 @@ static void action_execute_command(class_driver_t *driver_obj) {
     } else {
       vTaskDelay(ms_to_ticks_min1(5U));
     }
+    return;
+  }
+
+  if (xQueuePeek(s_command_queue, &command, 0) != pdPASS) {
     return;
   }
 
@@ -1295,8 +1299,10 @@ static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
       return (boot_wait < wait_ticks) ? boot_wait : wait_ticks;
     }
 
-    bool has_cmds = driver_obj->has_pending_volume ||
-                    (uxQueueMessagesWaiting(s_command_queue) > 0U);
+    bool can_send_vol =
+        driver_obj->has_pending_volume && !blind_test_is_mute_switching();
+    bool has_cmds =
+        can_send_vol || (uxQueueMessagesWaiting(s_command_queue) > 0U);
     bool get_info_pending =
         (driver_obj->actions & ACTION_GET_DEVICE_INFO) != 0U;
     bool get_state_pending =

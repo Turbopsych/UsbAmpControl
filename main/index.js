@@ -46,7 +46,7 @@
         OUTPUT: 1,
     };
 
-    const VOLUME_MIN_DB = -99.0;
+    const VOLUME_MIN_DB = -96.0;
     const VOLUME_SOFT_MAX_DB = 0.0;
     const VOLUME_BOOST_MAX_DB = 18.0;
     const VOLUME_STEP_DB = 0.5;
@@ -105,6 +105,7 @@
         activeView: 'mainControlView',
         currentPreset: 0,
         presetSources: [0, 0, 0],
+        presetOffsetsDb: [0, 0, 0],
         sourceRevertTimers: [null, null, null],
         presetFirLoaded: [false, false, false],
         presetFirOn: [false, false, false],
@@ -165,6 +166,13 @@
         const rounded = snapHalfDb(db);
         const prefix = rounded > 0 ? '+' : '';
         return `${prefix}${rounded.toFixed(1)} dB`;
+    }
+
+    function formatSignedDb(db) {
+        const num = Number(db) || 0;
+        const prefix = num > 0.004 ? '+' : '';
+        const decimals = Math.abs(Math.round(num * 10) - num * 10) > 1e-3 ? 2 : 1;
+        return `${prefix}${num.toFixed(decimals)} dB`;
     }
 
     function formatDurationMs(ms) {
@@ -242,9 +250,15 @@
                 }
             });
 
-            /* During an active blind switch mute window, lock test voting/slot buttons */
+            /* During an active blind switch mute window, lock test voting/slot
+             * and volume/mute buttons so DSP reload muting cannot be interrupted. */
             if (ampReady && AppState.isTestSwitching) {
                 [
+                    'volumeSlider',
+                    'volDownBtn',
+                    'volUpBtn',
+                    'muteBtn',
+                    'boostUnlockBtn',
                     'abLikeBtn',
                     'abxPresetABtn',
                     'abxPresetBBtn',
@@ -808,6 +822,84 @@
             selectEl.dataset.sourceMask = maskKey;
         },
 
+        renderTelemetry(amp, isMasked) {
+            const tempsEl = document.getElementById('deviceTemps');
+            const healthEl = document.getElementById('dspHealth');
+            if (!tempsEl || !healthEl) {
+                return;
+            }
+            healthEl.classList.remove('health-ok', 'health-warn', 'health-fault');
+
+            if (!AppState.usbConnected) {
+                tempsEl.textContent = '--';
+                healthEl.textContent = '--';
+                return;
+            }
+
+            const faultActive = Boolean(amp.fault_active);
+            const faultFlags = Number(amp.fault_flags) || 0;
+            let faultLabel = 'FAULT';
+            if ((faultFlags & 0x02) !== 0) {
+                faultLabel = 'FAULT (Thermal Shutdown)';
+            } else if ((faultFlags & 0x18) !== 0) {
+                faultLabel = 'FAULT (Amp Protection)';
+            } else if ((faultFlags & 0x01) !== 0) {
+                faultLabel = 'Overtemp Warning';
+            }
+
+            if (isMasked) {
+                tempsEl.textContent = 'Hidden (Blind Test)';
+                if (faultActive) {
+                    healthEl.textContent = faultLabel;
+                    healthEl.classList.add(
+                        (faultFlags & 0x1A) !== 0 ? 'health-fault' : 'health-warn'
+                    );
+                } else {
+                    healthEl.textContent = 'Hidden (Blind Test)';
+                }
+                return;
+            }
+
+            if (typeof amp.amp_temp_c === 'number') {
+                if (
+                    AppState.ampChannels === 1 &&
+                    (typeof amp.psu_temp_c !== 'number' || amp.amp_temp_c === amp.psu_temp_c)
+                ) {
+                    tempsEl.textContent = `${amp.amp_temp_c} \u00B0C`;
+                } else if (typeof amp.psu_temp_c === 'number') {
+                    tempsEl.textContent = `Amp ${amp.amp_temp_c} \u00B0C \u00B7 PSU ${amp.psu_temp_c} \u00B0C`;
+                } else {
+                    tempsEl.textContent = `${amp.amp_temp_c} \u00B0C`;
+                }
+            } else {
+                tempsEl.textContent = '--';
+            }
+
+            const parts = [];
+            if (faultActive) {
+                parts.push(faultLabel);
+                healthEl.classList.add((faultFlags & 0x1A) !== 0 ? 'health-fault' : 'health-warn');
+            } else if (amp.clip_active && amp.thermal_dim) {
+                parts.push('Clipping!', 'Thermal -6 dB');
+                healthEl.classList.add('health-warn');
+            } else if (amp.clip_active) {
+                parts.push('Clipping!');
+                healthEl.classList.add('health-warn');
+            } else if (amp.thermal_dim) {
+                parts.push('Thermal -6 dB');
+                healthEl.classList.add('health-warn');
+            } else {
+                parts.push('OK');
+                healthEl.classList.add('health-ok');
+            }
+
+            const srKhz = Number(amp.sample_rate_khz) || 0;
+            if (srKhz > 0) {
+                parts.push(`${srKhz.toFixed(1)} kHz`);
+            }
+            healthEl.textContent = parts.join(' \u00B7 ');
+        },
+
         render(amp) {
             const usbOpen =
                 typeof amp.usb_connected === 'boolean'
@@ -831,6 +923,7 @@
 
             if (!AppState.usbConnected) {
                 AppState.currentPreset = 0;
+                AppState.presetOffsetsDb = [0, 0, 0];
                 AppState.presetFirLoaded = [false, false, false];
                 AppState.presetFirOn = [false, false, false];
                 nameEl.textContent = '--';
@@ -839,10 +932,13 @@
                 filterEl.textContent =
                     usbOpen || AppState.power.relayOn ? 'Waiting for DSP…' : 'NOT CONNECTED';
                 [1, 2, 3].forEach((preset) => {
-                    setPressedState(document.getElementById(`preset${preset}`), false);
+                    const pBtn = document.getElementById(`preset${preset}`);
+                    setPressedState(pBtn, false);
+                    pBtn.removeAttribute('title');
                     setPressedState(document.getElementById(`eqBtn${preset}`), false);
                     this.resetFirButton(preset, `Preset ${preset} FIR`);
                 });
+                this.renderTelemetry(amp, false);
             } else if (isMasked) {
                 AppState.currentPreset = 0;
                 nameEl.textContent = amp.device_name || '--';
@@ -850,10 +946,13 @@
                 fwEl.textContent = amp.fw_version || '--';
                 filterEl.textContent = 'Hidden (Blind Test)';
                 [1, 2, 3].forEach((preset) => {
-                    setPressedState(document.getElementById(`preset${preset}`), false);
+                    const pBtn = document.getElementById(`preset${preset}`);
+                    setPressedState(pBtn, false);
+                    pBtn.removeAttribute('title');
                     setPressedState(document.getElementById(`eqBtn${preset}`), false);
                     this.resetFirButton(preset, `Preset ${preset} FIR (hidden during blind test)`);
                 });
+                this.renderTelemetry(amp, true);
             } else {
                 AppState.currentPreset = Number(amp.preset) || 0;
                 nameEl.textContent = amp.device_name || '--';
@@ -863,10 +962,18 @@
 
                 for (let i = 0; i < 3; i++) {
                     const presetNum = i + 1;
-                    setPressedState(
-                        document.getElementById(`preset${presetNum}`),
-                        AppState.currentPreset === presetNum
-                    );
+                    const pBtn = document.getElementById(`preset${presetNum}`);
+                    setPressedState(pBtn, AppState.currentPreset === presetNum);
+                    const offDb = Array.isArray(amp.preset_offset_db)
+                        ? Number(amp.preset_offset_db[i]) || 0
+                        : 0;
+                    AppState.presetOffsetsDb[i] = offDb;
+                    if (Math.abs(offDb) >= 0.01) {
+                        pBtn.title = `Preset ${presetNum} (HFD gain offset: ${formatSignedDb(offDb)})`;
+                    } else {
+                        pBtn.removeAttribute('title');
+                    }
+
                     setPressedState(
                         document.getElementById(`eqBtn${presetNum}`),
                         Boolean(amp.eq_on && amp.eq_on[i])
@@ -935,6 +1042,20 @@
                             scanOpt.textContent = scanLbl;
                         }
                     }
+                }
+                this.renderTelemetry(amp, false);
+                if (AppState.activeView === 'abControlView') {
+                    BlindTestController.updateSetupSourceHint(
+                        'abPresetA',
+                        'abPresetB',
+                        'abSetupWarning'
+                    );
+                } else if (AppState.activeView === 'abxControlView') {
+                    BlindTestController.updateSetupSourceHint(
+                        'abxPresetA',
+                        'abxPresetB',
+                        'abxSetupWarning'
+                    );
                 }
             }
 
@@ -1097,6 +1218,13 @@
             if (srcA !== undefined && srcB !== undefined && srcA !== srcB) {
                 warnings.push(
                     `Preset ${pA} (${SOURCE_NAMES[srcA] || srcA}) and Preset ${pB} (${SOURCE_NAMES[srcB] || srcB}) use different input sources.`
+                );
+            }
+            const offA = Number(AppState.presetOffsetsDb[pA - 1]) || 0;
+            const offB = Number(AppState.presetOffsetsDb[pB - 1]) || 0;
+            if (Math.abs(offA - offB) >= 0.01) {
+                warnings.push(
+                    `Preset ${pA} (${formatSignedDb(offA)}) and Preset ${pB} (${formatSignedDb(offB)}) have unequal HFD gain offsets (${formatSignedDb(offA - offB)} difference).`
                 );
             }
             if (firA !== firB && !muteChecked) {
@@ -1602,6 +1730,7 @@
             AppState.isIdentityMasked = false;
             AppState.ampChannels = 0;
             AppState.supportedSourcesMask = SOURCE_MASK_ALL;
+            AppState.presetOffsetsDb = [0, 0, 0];
             AppState.presetFirLoaded = [false, false, false];
             AppState.presetFirOn = [false, false, false];
             AppState.serverTestMode = BLIND_MODE.NONE;
@@ -1623,6 +1752,10 @@
             document.getElementById('productCode').textContent = '--';
             document.getElementById('fwVersion').textContent = '--';
             document.getElementById('filterName').textContent = 'NOT CONNECTED';
+            document.getElementById('deviceTemps').textContent = '--';
+            const healthEl = document.getElementById('dspHealth');
+            healthEl.textContent = '--';
+            healthEl.classList.remove('health-ok', 'health-warn', 'health-fault');
             document.getElementById('volumeValue').textContent = '--.- dB';
             document.getElementById('volumeValue').classList.remove('volume-positive');
             Router.syncControlStates();
@@ -1711,7 +1844,15 @@
             fir_loaded_mask: [1, 7, 0],
             fir_enabled_mask: [1, 5, 0],
             preset_source: [4, 1, 0],
+            preset_offset_db: [0, 0, -3.0],
             current_source: 4,
+            sample_rate_khz: 44.1,
+            amp_temp_c: 52,
+            psu_temp_c: 54,
+            fault_active: false,
+            fault_flags: 0,
+            clip_active: false,
+            thermal_dim: false,
             volume_db: -32.5,
         },
         power: {
@@ -1767,10 +1908,17 @@
                 fw_version: this.amp.fw_version,
                 volume_db: this.amp.volume_db,
                 is_muted: this.amp.is_muted,
+                fault_active: this.amp.fault_active,
+                fault_flags: this.amp.fault_flags,
             };
             if (!masked) {
                 ampOut.current_source = this.amp.current_source;
                 ampOut.preset = this.amp.preset;
+                ampOut.sample_rate_khz = this.amp.sample_rate_khz;
+                ampOut.amp_temp_c = this.amp.amp_temp_c;
+                ampOut.psu_temp_c = this.amp.psu_temp_c;
+                ampOut.clip_active = this.amp.clip_active;
+                ampOut.thermal_dim = this.amp.thermal_dim;
                 ampOut.eq_on = this.amp.eq_on.slice();
                 ampOut.fir_on = this.amp.fir_on.slice();
                 ampOut.fir_loaded = this.amp.fir_loaded.slice();
@@ -1778,6 +1926,7 @@
                 ampOut.fir_loaded_mask = this.amp.fir_loaded_mask.slice();
                 ampOut.fir_enabled_mask = this.amp.fir_enabled_mask.slice();
                 ampOut.preset_source = this.amp.preset_source.slice();
+                ampOut.preset_offset_db = this.amp.preset_offset_db.slice();
                 ampOut.filter_name = this.amp.filter_name;
             }
             const frame = {
@@ -1810,7 +1959,8 @@
                     this.amp.preset = value;
                     break;
                 case 'set_volume':
-                    this.amp.volume_db = snapHalfDb(value);
+                    this.amp.volume_db = clampVolume(value, true);
+                    this.amp.is_muted = false;
                     break;
                 case 'set_mute':
                     this.amp.is_muted = Boolean(value);

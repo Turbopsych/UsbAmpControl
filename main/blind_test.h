@@ -101,6 +101,13 @@ bool blind_test_is_active(void);
 bool blind_test_should_mask_state(void);
 
 /**
+ * @brief Return true while an active blind test is inside a muted preset switch
+ *        window (used to defer volume updates that would otherwise auto-unmute
+ *        the Hypex DSP mid-reload).
+ */
+bool blind_test_is_mute_switching(void);
+
+/**
  * @brief Copy a thread-safe snapshot of the current blind test status.
  */
 void blind_test_get_status(blind_test_status_t *out_status);

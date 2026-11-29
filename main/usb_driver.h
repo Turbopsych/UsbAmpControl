@@ -62,6 +62,12 @@ void usb_driver_get_filter_name(char *out_name, size_t max_len);
 void usb_driver_refresh_filter_name(void);
 
 /**
+ * @brief Wake the USB class driver loop (e.g. to flush any volume update that
+ *        was deferred during a blind-test switch-mute window).
+ */
+void usb_driver_unblock_client(void);
+
+/**
  * @brief Enable or suspend the USB-OTG Host root port, internal FSLS analog PHY
  *        pads, and USB_WRAP peripheral clock (gated on amplifier relay power).
  */

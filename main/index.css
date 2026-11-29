@@ -221,6 +221,19 @@ body.connected #productCode {
     color: #03dac6;
 }
 
+body.connected #dspHealth.health-ok {
+    color: #5ef2df;
+}
+
+#dspHealth.health-warn {
+    color: #ffd37a;
+}
+
+#dspHealth.health-fault {
+    color: #ff9aa8;
+    font-weight: 700;
+}
+
 .sub-metric {
     font-size: 0.9rem;
     font-weight: 400;

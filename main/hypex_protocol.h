@@ -17,13 +17,33 @@
 #define HYPEX_SETTINGS_PAYLOAD_LEN 44U
 #define HYPEX_DSP3_213_SETTINGS_END 37U
 
-/* IN/OUT 0x05 FIR status & control offsets/masks (verified vs HFD.exe) */
+/* IN/OUT 0x05 preset offset, FIR, & read-only telemetry offsets/masks
+ * (verified vs DSP3-213 v5.83 disassembly and FA253/FA251 USB captures) */
+#define HYPEX_STATE_PRESET_OFFSET_P1 15U
 #define HYPEX_STATE_FIR_P1_OFFSET 28U
 #define HYPEX_STATE_FIR_MODE_OFFSET 31U
+#define HYPEX_STATE_SAMPLE_RATE_OFFSET 44U
+#define HYPEX_STATE_AMP_TEMP_OFFSET 55U
+#define HYPEX_STATE_PSU_TEMP_OFFSET 56U
+#define HYPEX_STATE_FAULT_FLAGS_OFFSET 57U
+#define HYPEX_STATE_CLIP_FLAGS_OFFSET 58U
+#define HYPEX_SAMPLE_RATE_MAX_DHZ 3840U
+
 #define HYPEX_FIR_OUT_EN_MASK 0x07U
 #define HYPEX_FIR_IN_EN_BIT 0x08U
 #define HYPEX_FIR_OUT_LD_MASK 0x70U
 #define HYPEX_FIR_IN_LD_BIT 0x80U
+
+/* IN 0x05 Byte 57 hardware thermal & protection fault flags (-32380($gp)) */
+#define HYPEX_FAULT_OT_WARN_BIT 0x01U
+#define HYPEX_FAULT_OT_SHUTDOWN_BIT 0x02U
+#define HYPEX_FAULT_HW_PROTECT_MASK 0x18U
+#define HYPEX_FAULT_ANY_MASK 0x1BU
+
+/* IN 0x05 Byte 58 audio clip & thermal -6 dB attenuation flags (-32379($gp)) */
+#define HYPEX_CLIP_THERMAL_DIM_BIT 0x01U
+#define HYPEX_CLIP_AUDIO_MASK 0x0EU
+#define HYPEX_CLIP_ANY_MASK 0x0FU
 
 /* IN 0x06 device capability flags at Byte 14 */
 #define HYPEX_INFO_DIGITAL_BIT 0x01U
@@ -43,9 +63,9 @@
 #define HYPEX_CMD_GET_FILTER_0 0x03U
 #define HYPEX_CMD_GET_FILTER_1 0x08U
 
-#define HYPEX_VOLUME_MIN_DB (-99)
+#define HYPEX_VOLUME_MIN_DB (-96)
 #define HYPEX_VOLUME_MAX_DB (18)
-#define HYPEX_VOLUME_MIN_CENTI_DB (-9900)
+#define HYPEX_VOLUME_MIN_CENTI_DB (-9600)
 #define HYPEX_VOLUME_MAX_CENTI_DB (1800)
 
 /**
@@ -122,6 +142,16 @@ typedef struct {
   uint8_t fir_enabled_mask[3];
   bool is_fir_loaded[3];
   bool is_fir_on[3];
+  int16_t preset_offset_centi_db[3];
+  float preset_offset_db[3];
+  uint16_t sample_rate_dhz; /**< Digital input lock rate in 0.1 kHz (e.g. 441 = 44.1 kHz), 0 if analog/unlocked */
+  int8_t amp_temp_c;        /**< Amplifier module NTC temperature in deg C (Byte 55) */
+  int8_t psu_temp_c;        /**< SMPS / PSU NTC temperature in deg C (Byte 56) */
+  uint8_t fault_flags;      /**< Masked thermal/protection fault bits (Byte 57 & 0x1B) */
+  uint8_t clip_flags;       /**< Masked clip/thermal-dim bits (Byte 58 & 0x0F) */
+  bool fault_active;
+  bool clip_active;
+  bool thermal_dim_active;
   char device_name[HYPEX_DEVICE_NAME_MAX_LEN];
   char product_code[HYPEX_PRODUCT_CODE_MAX_LEN];
   char fw_version[HYPEX_FW_VERSION_MAX_LEN];
@@ -133,7 +163,7 @@ typedef struct {
  */
 typedef enum {
   ACTION_SET_PRESET = 0, /**< value: 1..3 */
-  ACTION_SET_VOLUME,     /**< value: centi-dB (dB * 100), [-9900..1800] */
+  ACTION_SET_VOLUME,     /**< value: centi-dB (dB * 100), [-9600..1800] */
   ACTION_SET_SOURCE_P1,  /**< value: input_source_t */
   ACTION_SET_SOURCE_P2,  /**< value: input_source_t */
   ACTION_SET_SOURCE_P3,  /**< value: input_source_t */
@@ -149,7 +179,7 @@ typedef enum {
 /**
  * @brief Queued control command sent to the USB HID driver task.
  *
- * Uses int16_t so centi-dB volume values (-9900..+1800) pass without narrowing.
+ * Uses int16_t so centi-dB volume values (-9600..+1800) pass without narrowing.
  */
 typedef struct {
   control_action_type_t action;

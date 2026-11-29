@@ -335,13 +335,15 @@ static void test_filter_name_0xff_flash_termination_and_30char_cap(void) {
 
 static void test_volume_centi_db_bounds_and_signed_codec(void) {
   uint8_t pkt[64] = {0};
-  const int16_t exact_cases[] = {-9900, -4550, -1, 0, 1, 600, 1800};
+  const int16_t exact_cases[] = {-9600, -4550, -1, 0, 1, 600, 1800};
   for (size_t i = 0; i < sizeof(exact_cases) / sizeof(exact_cases[0]); i++) {
     hypex_encode_volume(pkt, exact_cases[i]);
     TEST_ASSERT_EQ_INT(hypex_decode_volume(pkt), exact_cases[i]);
   }
 
-  /* Out-of-range inputs clamp safely without signed int16 wraparound */
+  /* Out-of-range inputs clamp safely to DSP3-213 [-9600..+1800] bounds */
+  hypex_encode_volume(pkt, -9900);
+  TEST_ASSERT_EQ_INT(hypex_decode_volume(pkt), HYPEX_VOLUME_MIN_CENTI_DB);
   hypex_encode_volume(pkt, -15000);
   TEST_ASSERT_EQ_INT(hypex_decode_volume(pkt), HYPEX_VOLUME_MIN_CENTI_DB);
 
@@ -456,7 +458,7 @@ static void test_command_edge_cases_and_dsp3_224_tables(void) {
                      HYPEX_CMD_ERR_PRESET);
 
   bad.action = ACTION_SET_VOLUME;
-  bad.value = -9901;
+  bad.value = -9601;
   TEST_ASSERT_EQ_INT(hypex_validate_command(&bad, HYPEX_SOURCE_MASK_ALL),
                      HYPEX_CMD_ERR_VOLUME);
   bad.value = 1801;
@@ -538,6 +540,98 @@ static void test_command_edge_cases_and_dsp3_224_tables(void) {
   TEST_ASSERT_STR_EQ(tiny_flt, "A?");
 }
 
+static void test_volume_while_muted_sync_and_telemetry_decode(void) {
+  /* Verify ACTION_SET_VOLUME explicitly clears bit 7 of pkt[6] while preserving
+   * lower DSP3-213 flags (0x85 -> 0x05), preventing the 0x800004DA mute-mirror
+   * desync and Slave FA253 mute desync on DSP3-213 v5.83. */
+  uint8_t pkt[64] = {0};
+  pkt[0] = HYPEX_REPORT_ID_STATE;
+  pkt[6] = 0x85U;
+  control_action_t vol_cmd = {.action = ACTION_SET_VOLUME, .value = -2400};
+  hypex_apply_command_to_packet(pkt, vol_cmd);
+  TEST_ASSERT_EQ_INT(hypex_decode_volume(pkt), -2400);
+  TEST_ASSERT_EQ_INT(pkt[6], 0x05);
+
+  /* Decode hardware-verified FA253/FA251 IN 0x05 preset offsets & telemetry:
+   * - Preset offsets: P1=0, P2=+150 (+1.50 dB), P3=-300 (-3.00 dB = 0xFED4)
+   * - Sample rate: 441 (44.1 kHz = 0x01B9)
+   * - Temperatures: amp=58 C (0x3A), psu=59 C (0x3B)
+   * - Fault/Clip flags: fault=0x00, clip=0x03 (audio clip + thermal -6 dB) */
+  uint8_t in05[64] = {0};
+  in05[0] = HYPEX_REPORT_ID_STATE;
+  in05[2] = PRESET_3;
+  in05[17] = 0x96U; /* +150 LE */
+  in05[18] = 0x00U;
+  in05[19] = 0xD4U; /* -300 LE (0xFED4) */
+  in05[20] = 0xFEU;
+  in05[44] = 0xB9U; /* 441 LE (0x01B9 = 44.1 kHz) */
+  in05[45] = 0x01U;
+  in05[55] = 58U;
+  in05[56] = 59U;
+  in05[57] = 0x00U;
+  in05[58] = 0x03U;
+
+  usb_amp_state_t st = {0};
+  hypex_decode_state_report(in05, &st);
+  TEST_ASSERT_EQ_INT(st.preset_offset_centi_db[0], 0);
+  TEST_ASSERT_EQ_INT(st.preset_offset_centi_db[1], 150);
+  TEST_ASSERT_EQ_INT(st.preset_offset_centi_db[2], -300);
+  TEST_ASSERT_NEAR(st.preset_offset_db[1], 1.50, 1e-5);
+  TEST_ASSERT_NEAR(st.preset_offset_db[2], -3.00, 1e-5);
+  TEST_ASSERT_EQ_INT(st.sample_rate_dhz, 441);
+  TEST_ASSERT_EQ_INT(st.amp_temp_c, 58);
+  TEST_ASSERT_EQ_INT(st.psu_temp_c, 59);
+  TEST_ASSERT(!st.fault_active);
+  TEST_ASSERT(st.clip_active);
+  TEST_ASSERT(st.thermal_dim_active);
+
+  /* Bogus sample rate > 3840 (384.0 kHz) clamps safely to 0 */
+  in05[44] = 0xFFU;
+  in05[45] = 0x7FU;
+  hypex_decode_state_report(in05, &st);
+  TEST_ASSERT_EQ_INT(st.sample_rate_dhz, 0);
+
+  /* Side-channel & VU-meter churn checks on hypex_exported_fields_differ(): */
+  uint8_t base[64] = {0};
+  uint8_t other[64] = {0};
+  /* Live VU meter bytes (46..49) and dynamic status bytes (59..60) MUST NOT
+   * trigger broadcasts in either mode. */
+  other[46] = 18U;
+  other[48] = 10U;
+  other[59] = 0x62U;
+  other[60] = 0x40U;
+  TEST_ASSERT(!hypex_exported_fields_differ(base, other, false));
+  TEST_ASSERT(!hypex_exported_fields_differ(base, other, true));
+
+  /* Offset, sample rate, temp, and clip changes broadcast ONLY when unmasked */
+  memcpy(other, base, sizeof(other));
+  other[19] = 0xD4U;
+  TEST_ASSERT(hypex_exported_fields_differ(base, other, false));
+  TEST_ASSERT(!hypex_exported_fields_differ(base, other, true));
+
+  memcpy(other, base, sizeof(other));
+  other[44] = 0xE0U; /* 480 = 48.0 kHz */
+  other[45] = 0x01U;
+  TEST_ASSERT(hypex_exported_fields_differ(base, other, false));
+  TEST_ASSERT(!hypex_exported_fields_differ(base, other, true));
+
+  memcpy(other, base, sizeof(other));
+  other[55] = 50U;
+  TEST_ASSERT(hypex_exported_fields_differ(base, other, false));
+  TEST_ASSERT(!hypex_exported_fields_differ(base, other, true));
+
+  memcpy(other, base, sizeof(other));
+  other[58] = 0x02U; /* Audio clip */
+  TEST_ASSERT(hypex_exported_fields_differ(base, other, false));
+  TEST_ASSERT(!hypex_exported_fields_differ(base, other, true));
+
+  /* Hardware thermal/protection fault (Byte 57 & 0x1B) broadcasts ALWAYS */
+  memcpy(other, base, sizeof(other));
+  other[57] = HYPEX_FAULT_OT_SHUTDOWN_BIT;
+  TEST_ASSERT(hypex_exported_fields_differ(base, other, false));
+  TEST_ASSERT(hypex_exported_fields_differ(base, other, true));
+}
+
 int main(void) {
   RUN_TEST(test_device_info_fa253_fa251_and_legacy_fw);
   RUN_TEST(test_device_identity_and_ext_product_code);
@@ -548,5 +642,6 @@ int main(void) {
   RUN_TEST(test_state_decode_and_command_validation);
   RUN_TEST(test_blind_test_side_channel_diff_suppression);
   RUN_TEST(test_command_edge_cases_and_dsp3_224_tables);
+  RUN_TEST(test_volume_while_muted_sync_and_telemetry_decode);
   TEST_MAIN_END("test_hypex_codec");
 }

@@ -310,6 +310,8 @@ static cJSON *build_amp_state_json(const usb_amp_state_t *amp,
   cJSON_AddNumberToObject(amp_json, "supported_sources", src_mask);
   cJSON_AddNumberToObject(amp_json, "volume_db", amp->volume_db);
   cJSON_AddBoolToObject(amp_json, "is_muted", amp->is_muted);
+  cJSON_AddBoolToObject(amp_json, "fault_active", amp->fault_active);
+  cJSON_AddNumberToObject(amp_json, "fault_flags", amp->fault_flags);
 
   char safe_dev_name[HYPEX_DEVICE_NAME_MAX_LEN];
   char safe_prod_code[HYPEX_PRODUCT_CODE_MAX_LEN];
@@ -325,18 +327,27 @@ static cJSON *build_amp_state_json(const usb_amp_state_t *amp,
   if (!mask_identity) {
     cJSON_AddNumberToObject(amp_json, "current_source", amp->current_source);
     cJSON_AddNumberToObject(amp_json, "preset", amp->preset);
+    cJSON_AddNumberToObject(amp_json, "sample_rate_khz",
+                            (double)amp->sample_rate_dhz / 10.0);
+    cJSON_AddNumberToObject(amp_json, "amp_temp_c", amp->amp_temp_c);
+    cJSON_AddNumberToObject(amp_json, "psu_temp_c", amp->psu_temp_c);
+    cJSON_AddBoolToObject(amp_json, "clip_active", amp->clip_active);
+    cJSON_AddBoolToObject(amp_json, "thermal_dim", amp->thermal_dim_active);
 
     cJSON *source_array = cJSON_CreateArray();
+    cJSON *offset_array = cJSON_CreateArray();
     cJSON *eq_on_array = cJSON_CreateArray();
     cJSON *fir_on_array = cJSON_CreateArray();
     cJSON *fir_loaded_array = cJSON_CreateArray();
     cJSON *fir_mode_array = cJSON_CreateArray();
     cJSON *fir_ld_mask_array = cJSON_CreateArray();
     cJSON *fir_en_mask_array = cJSON_CreateArray();
-    if (source_array == NULL || eq_on_array == NULL || fir_on_array == NULL ||
-        fir_loaded_array == NULL || fir_mode_array == NULL ||
-        fir_ld_mask_array == NULL || fir_en_mask_array == NULL) {
+    if (source_array == NULL || offset_array == NULL || eq_on_array == NULL ||
+        fir_on_array == NULL || fir_loaded_array == NULL ||
+        fir_mode_array == NULL || fir_ld_mask_array == NULL ||
+        fir_en_mask_array == NULL) {
       cJSON_Delete(source_array);
+      cJSON_Delete(offset_array);
       cJSON_Delete(eq_on_array);
       cJSON_Delete(fir_on_array);
       cJSON_Delete(fir_loaded_array);
@@ -349,6 +360,9 @@ static cJSON *build_amp_state_json(const usb_amp_state_t *amp,
     for (int i = 0; i < 3; i++) {
       cJSON_AddItemToArray(source_array,
                            cJSON_CreateNumber(amp->preset_source[i]));
+      cJSON_AddItemToArray(
+          offset_array,
+          cJSON_CreateNumber((double)amp->preset_offset_centi_db[i] / 100.0));
       cJSON_AddItemToArray(eq_on_array, cJSON_CreateBool(amp->is_eq_on[i]));
       cJSON_AddItemToArray(fir_on_array, cJSON_CreateBool(amp->is_fir_on[i]));
       cJSON_AddItemToArray(fir_loaded_array,
@@ -361,6 +375,7 @@ static cJSON *build_amp_state_json(const usb_amp_state_t *amp,
                            cJSON_CreateNumber(amp->fir_enabled_mask[i]));
     }
     cJSON_AddItemToObject(amp_json, "preset_source", source_array);
+    cJSON_AddItemToObject(amp_json, "preset_offset_db", offset_array);
     cJSON_AddItemToObject(amp_json, "eq_on", eq_on_array);
     cJSON_AddItemToObject(amp_json, "fir_on", fir_on_array);
     cJSON_AddItemToObject(amp_json, "fir_loaded", fir_loaded_array);
@@ -771,6 +786,10 @@ static void dispatch_ws_command(httpd_req_t *req, const char *action,
   }
 
   if (strcmp(action, "set_mute") == 0) {
+    if (blind_test_is_mute_switching()) {
+      ESP_LOGW(TAG, "Ignoring 'set_mute' during blind test switch window.");
+      return;
+    }
     bool mute = false;
     if (json_parse_bool_flag(value_json, &mute)) {
       cmd.action = ACTION_SET_MUTE;

@@ -41,7 +41,7 @@ typedef struct {
 void hypex_sanitize_shadow_settings(uint8_t *buf);
 
 /**
- * @brief Clamp @p volume_centi_db to [-9900..+1800] and write little-endian
+ * @brief Clamp @p volume_centi_db to [-9600..+1800] and write little-endian
  *        signed int16_t into @p pkt[3..4].
  */
 void hypex_encode_volume(uint8_t *pkt, int16_t volume_centi_db);

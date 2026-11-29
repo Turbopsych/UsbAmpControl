@@ -98,14 +98,14 @@ static void test_host_and_origin_validation(void) {
 
 static void test_bounded_double_int_parser(void) {
   int out = 0;
-  TEST_ASSERT(web_parse_bounded_double_int(-9900.0, -9900, 1800, &out) &&
-              out == -9900);
-  TEST_ASSERT(web_parse_bounded_double_int(1800.0, -9900, 1800, &out) &&
+  TEST_ASSERT(web_parse_bounded_double_int(-9600.0, -9600, 1800, &out) &&
+              out == -9600);
+  TEST_ASSERT(web_parse_bounded_double_int(1800.0, -9600, 1800, &out) &&
               out == 1800);
-  TEST_ASSERT(!web_parse_bounded_double_int(-9901.0, -9900, 1800, &out));
-  TEST_ASSERT(!web_parse_bounded_double_int(12.5, -9900, 1800, &out));
-  TEST_ASSERT(!web_parse_bounded_double_int((double)NAN, -9900, 1800, &out));
-  TEST_ASSERT(!web_parse_bounded_double_int((double)INFINITY, -9900, 1800, &out));
+  TEST_ASSERT(!web_parse_bounded_double_int(-9601.0, -9600, 1800, &out));
+  TEST_ASSERT(!web_parse_bounded_double_int(12.5, -9600, 1800, &out));
+  TEST_ASSERT(!web_parse_bounded_double_int((double)NAN, -9600, 1800, &out));
+  TEST_ASSERT(!web_parse_bounded_double_int((double)INFINITY, -9600, 1800, &out));
 }
 
 int main(void) {

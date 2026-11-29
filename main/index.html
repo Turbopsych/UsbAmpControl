@@ -47,6 +47,14 @@
                         <dt>DSP filename</dt>
                         <dd id="filterName" aria-live="polite">NOT CONNECTED</dd>
                     </div>
+                    <div class="device-info-row">
+                        <dt>Temperatures</dt>
+                        <dd id="deviceTemps">--</dd>
+                    </div>
+                    <div class="device-info-row">
+                        <dt>DSP status</dt>
+                        <dd id="dspHealth">--</dd>
+                    </div>
                 </dl>
             </div>
 
@@ -141,9 +149,9 @@
                 </div>
 
                 <div class="volume-slider-row">
-                    <input type="range" min="-99" max="0" step="0.5" value="-40" id="volumeSlider"
+                    <input type="range" min="-96" max="0" step="0.5" value="-40" id="volumeSlider"
                         class="amp-control" aria-label="Master Volume in dB"
-                        aria-valuemin="-99" aria-valuemax="0" aria-valuenow="-40" disabled>
+                        aria-valuemin="-96" aria-valuemax="0" aria-valuenow="-40" disabled>
                 </div>
 
                 <p id="volumeClampNotice" class="inline-hint" role="status" aria-live="polite" hidden></p>

@@ -20,8 +20,8 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
   - Multi-client real-time state synchronization across phones, tablets, and desktop browsers.
 - **Full Amplifier DSP Control:**
   - **Presets (`1`–`3`):** Switch presets cleanly while preserving the current playback volume.
-  - **Precision Volume (`-99.0 dB` to `+18.0 dB`):** End-to-end `0.01 dB` (`int16_t` centi-dB) protocol resolution, `0.5 dB` fine step buttons, throttled live slider updates, and a default **`0.0 dB` safety soft-cap** with an explicit boost unlock toggle for `+0.0 dB` to `+18.0 dB`.
-  - **Mute & HFD Device Info Readout:** Instant mute toggle and live top-of-page **Device info** readout matching Hypex Filter Design (`Name`: `DSP3-213 (FusionAmp)`, `Productcode`: `FA122`–`FA503`, `FW Version`: bundle e.g. `5.83`, and active `DSP filename`).
+  - **Precision Volume (`-96.0 dB` to `+18.0 dB`):** Hardware-exact `DSP3-213` range with end-to-end `0.01 dB` (`int16_t` centi-dB) protocol resolution, `0.5 dB` fine step buttons, throttled live slider updates, Master+Slave mute-mirror synchronization on volume writes, and a default **`0.0 dB` safety soft-cap** with an explicit boost unlock toggle for `+0.0 dB` to `+18.0 dB`.
+  - **Mute, HFD Device Info & Live Health Telemetry:** Instant mute toggle and live top-of-page **Device info** readout matching Hypex Filter Design (`Name`: `DSP3-213 (FusionAmp)`, `Productcode`: `FA122`–`FA503`, `FW Version`: bundle e.g. `5.83`, active `DSP filename`, amplifier & SMPS `Temperatures`, and `DSP status` with digital sample-rate lock, clipping, thermal `-6 dB` dim, and protection fault indicators).
   - **Per-Preset Input Source, EQ & FIR:** Automatic model capability detection (`0x06 0x01`) dynamically exposes valid input sources per connected amplifier (`SCAN`, `XLR`, `RCA`, `HIGH-LEVEL` on 1-way subwoofer models like `FA251`/`FA501`; `SCAN`, `XLR`, `RCA`, `SPDIF`, `AES`, `OPT`, `EXT` on 2/3-way models like `FA253` — including live readout of the auto-detected source in `SCAN` mode), independent DSP EQ toggles, and per-preset **FIR** status/bypass buttons supporting both global Input FIR and per-channel Output FIR (`FIR k/N` when partially enabled, automatically disabled when no FIR filter is uploaded to a preset or when DSP firmware lacks FIR support).
 - **Unified Mains Power & 12V Trigger State Machine:**
   - **Three Operating Modes:** `Auto (12V Trigger)`, `Force On`, and `Force Off` selectable directly from the Web UI with live relay, USB readiness, 10 s shutdown countdown, and 10 s cooldown telemetry.
@@ -113,12 +113,16 @@ Communication with the Hypex `DSP3-213` USB interface (`VID 0x345E`, `PID 0x03E8
   - `Byte 0`: `0x05` report ID.
   - `Byte 1`: Active preset source echo in `IN` responses; must be `0x00` in `OUT` writes.
   - `Byte 2`: Active preset (`1`, `2`, or `3`). Official HFD and `UsbAmpControl` both preserve `Bytes 3–4` playback volume across preset switches.
-  - `Bytes 3–4`: Signed little-endian `int16_t` target volume in `0.01 dB` units (`-9900` = `-99.00 dB`, `1800` = `+18.00 dB`).
-  - `Byte 6`: Bit 7 (`0x80`) = Mute flag (`1` = Muted, `0` = Unmuted); bits `0..2` = clipping/system flags.
+  - `Bytes 3–4`: Signed little-endian `int16_t` target volume in `0.01 dB` units (`-9600` = `-96.00 dB`, `1800` = `+18.00 dB`).
+  - `Byte 6`: Bit 7 (`0x80`) = Mute flag (`1` = Muted, `0` = Unmuted; explicitly cleared on volume writes so `DSP3-213` updates its `0x800004DA` mute mirror and forwards unmute to any Slave amplifier); bits `0..2` = system flags.
   - `Bytes 12–14`: Per-preset configuration for Presets 1–3 (`bits 0..3` = `input_source_t`: `0=SCAN`, `1=XLR`, `2=RCA`, `3=HIGH_LEVEL` [1-way], `4=SPDIF`, `5=AES`, `6=OPT`, `7=EXT`; `bit 4` (`0x10`) = EQ enabled; upper bits `0xE0` such as `0x80` on 1-way subwoofer profiles are preserved across writes).
+  - `Bytes 15–20`: Per-preset relative gain offsets for Presets 1–3 (`int16_t` LE `0.01 dB`, preserved across writes and checked for level-matching warnings in Blind A/B & ABX setup).
   - `Bytes 28–30` & `Byte 31`: Per-preset FIR filter status and bypass control for Presets 1–3. `Byte 31` `bits 0..2` select FIR placement per preset (`0` = Global Input FIR, where `Byte 28+idx` `bit 7` [`0x80`] indicates loaded and `bit 3` [`0x08`] enables/bypasses; `1` = Per-Channel Output FIR, where `bits 4..6` [`0x70`] indicate loaded on `Ch1..Ch3` and `bits 0..2` [`0x07`] enable/bypass `Ch1..Ch3`).
   - `Bytes 35–36`: Display dim / system configuration preserved across `OUT 0x05` writes (e.g., `0x31 0x01` on `FA253`, `0xF6 0x01` on `FA251`, with `Byte 36` bit 2 cleared on `OUT`).
+  - `Bytes 44–45` *(status response)*: Locked digital input sample rate in `0.1 kHz` (`uint16_t` LE, e.g., `441` = `44.1 kHz`, `0` when analog/unlocked).
   - `Byte 50` *(status response)*: Currently locked/auto-detected `input_source_t`.
-  - `Bytes 52–53` *(status response)*: Live ramped DSP attenuation (`int16_t` LE `0.01 dB`).
+  - `Bytes 52–53` *(status response)*: Effective post-offset/post-clamp DSP gain (`int16_t` LE `0.01 dB`).
+  - `Bytes 55–56` *(status response)*: Amplifier module & SMPS temperatures (`int8_t` `°C`).
+  - `Bytes 57–58` *(status response)*: Hardware thermal/protection fault flags (`Byte 57`) and audio clip / `-6 dB` thermal dim flags (`Byte 58`).
 - **Status Poll Request (`0x06 0x02 ...`):** Requests a 64-byte `0x05` status report.
 - **Filter Name Request (`0x03 0x08 ...`):** Returns `0x03 0x00 <ASCII>` containing up to 30 characters (`Bytes 2–31`, terminated by `0x00` or unprogrammed-flash `0xFF`) of the active DSP filter name (queried on connect and refreshed on preset switches).

@@ -103,6 +103,11 @@ void hypex_apply_command_to_packet(uint8_t *pkt64, control_action_t command) {
 
     case ACTION_SET_VOLUME:
       hypex_encode_volume(pkt64, command.value);
+      /* DSP3-213 (0x9D00972A..0x9D009756) auto-unmutes local hardware on any
+       * volume change without updating its OUT 0x05 mute mirror (0x800004DA)
+       * or forwarding unmute (0x9D00EA28(3)) to a Slave amplifier. Clearing
+       * bit 7 explicitly keeps Master mirror and Slave mute state synchronized. */
+      pkt64[6] &= (uint8_t)~(1U << 7);
       break;
 
     case ACTION_SET_MUTE: {
@@ -187,21 +192,37 @@ bool hypex_exported_fields_differ(const uint8_t *a64, const uint8_t *b64,
   if (a64 == NULL || b64 == NULL) {
     return false;
   }
-  bool common_diff = (a64[3] != b64[3]) || (a64[4] != b64[4]) ||
-                     ((a64[6] & 0x80U) != (b64[6] & 0x80U));
+  bool common_diff =
+      (a64[3] != b64[3]) || (a64[4] != b64[4]) ||
+      ((a64[6] & 0x80U) != (b64[6] & 0x80U)) ||
+      ((a64[HYPEX_STATE_FAULT_FLAGS_OFFSET] & HYPEX_FAULT_ANY_MASK) !=
+       (b64[HYPEX_STATE_FAULT_FLAGS_OFFSET] & HYPEX_FAULT_ANY_MASK));
   if (common_diff) {
     return true;
   }
   if (mask_identity) {
-    /* Suppress preset/source/EQ/FIR change broadcasts during active blind tests
-     * so WebSocket frame counts never reveal whether X == A or X == B. */
+    /* Suppress preset/source/EQ/FIR/offset/clock/clip/temp change broadcasts
+     * during active blind tests so WebSocket frame counts never leak X. */
     return false;
   }
   return (a64[2] != b64[2]) || ((a64[12] & 0x1FU) != (b64[12] & 0x1FU)) ||
          ((a64[13] & 0x1FU) != (b64[13] & 0x1FU)) ||
-         ((a64[14] & 0x1FU) != (b64[14] & 0x1FU)) || (a64[28] != b64[28]) ||
-         (a64[29] != b64[29]) || (a64[30] != b64[30]) ||
-         ((a64[31] & 0x07U) != (b64[31] & 0x07U)) || (a64[50] != b64[50]);
+         ((a64[14] & 0x1FU) != (b64[14] & 0x1FU)) ||
+         (memcmp(&a64[HYPEX_STATE_PRESET_OFFSET_P1],
+                 &b64[HYPEX_STATE_PRESET_OFFSET_P1], 6U) != 0) ||
+         (a64[28] != b64[28]) || (a64[29] != b64[29]) || (a64[30] != b64[30]) ||
+         ((a64[31] & 0x07U) != (b64[31] & 0x07U)) ||
+         (a64[HYPEX_STATE_SAMPLE_RATE_OFFSET] !=
+          b64[HYPEX_STATE_SAMPLE_RATE_OFFSET]) ||
+         (a64[HYPEX_STATE_SAMPLE_RATE_OFFSET + 1U] !=
+          b64[HYPEX_STATE_SAMPLE_RATE_OFFSET + 1U]) ||
+         (a64[50] != b64[50]) ||
+         (a64[HYPEX_STATE_AMP_TEMP_OFFSET] !=
+          b64[HYPEX_STATE_AMP_TEMP_OFFSET]) ||
+         (a64[HYPEX_STATE_PSU_TEMP_OFFSET] !=
+          b64[HYPEX_STATE_PSU_TEMP_OFFSET]) ||
+         ((a64[HYPEX_STATE_CLIP_FLAGS_OFFSET] & HYPEX_CLIP_ANY_MASK) !=
+          (b64[HYPEX_STATE_CLIP_FLAGS_OFFSET] & HYPEX_CLIP_ANY_MASK));
 }
 
 void hypex_decode_state_report(const uint8_t *pkt64,
@@ -223,6 +244,32 @@ void hypex_decode_state_report(const uint8_t *pkt64,
   out_state->is_eq_on[0] = (pkt64[12] & 0x10U) != 0U;
   out_state->is_eq_on[1] = (pkt64[13] & 0x10U) != 0U;
   out_state->is_eq_on[2] = (pkt64[14] & 0x10U) != 0U;
+
+  for (size_t i = 0; i < 3U; i++) {
+    size_t off_idx = HYPEX_STATE_PRESET_OFFSET_P1 + (i * 2U);
+    int16_t off_centi =
+        (int16_t)(((uint16_t)pkt64[off_idx + 1U] << 8) |
+                  (uint16_t)pkt64[off_idx]);
+    out_state->preset_offset_centi_db[i] = off_centi;
+    out_state->preset_offset_db[i] = (float)off_centi / 100.0f;
+  }
+
+  uint16_t raw_sr =
+      (uint16_t)(((uint16_t)pkt64[HYPEX_STATE_SAMPLE_RATE_OFFSET + 1U] << 8) |
+                 (uint16_t)pkt64[HYPEX_STATE_SAMPLE_RATE_OFFSET]);
+  out_state->sample_rate_dhz =
+      (raw_sr <= HYPEX_SAMPLE_RATE_MAX_DHZ) ? raw_sr : 0U;
+  out_state->amp_temp_c = (int8_t)pkt64[HYPEX_STATE_AMP_TEMP_OFFSET];
+  out_state->psu_temp_c = (int8_t)pkt64[HYPEX_STATE_PSU_TEMP_OFFSET];
+  out_state->fault_flags =
+      pkt64[HYPEX_STATE_FAULT_FLAGS_OFFSET] & HYPEX_FAULT_ANY_MASK;
+  out_state->clip_flags =
+      pkt64[HYPEX_STATE_CLIP_FLAGS_OFFSET] & HYPEX_CLIP_ANY_MASK;
+  out_state->fault_active = (out_state->fault_flags != 0U);
+  out_state->clip_active =
+      ((out_state->clip_flags & HYPEX_CLIP_AUDIO_MASK) != 0U);
+  out_state->thermal_dim_active =
+      ((out_state->clip_flags & HYPEX_CLIP_THERMAL_DIM_BIT) != 0U);
 
   uint8_t ch_limit = fir_channel_limit_mask(out_state->amp_channels);
   uint8_t mode_bits = pkt64[HYPEX_STATE_FIR_MODE_OFFSET];
