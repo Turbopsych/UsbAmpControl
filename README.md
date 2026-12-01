@@ -55,7 +55,7 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 
 | ESP32-S3 Pin | Direction / Mode | Function | Notes |
 | :--- | :--- | :--- | :--- |
-| `GPIO 0` | Input (`PULLUP_ENABLE`) | **Wi-Fi Reset (`BOOT`)** | Hold low for **5 seconds** to erase saved NVS Wi-Fi credentials and open the Setup SoftAP. |
+| `GPIO 0` | Input (`PULLUP_ENABLE`) | **Wi-Fi Reset / Wake (`BOOT`)** | Short press wakes Wi-Fi from Eco Trigger Sleep for 60 s; hold low for **5 seconds** to erase saved NVS Wi-Fi credentials and open the Setup SoftAP. |
 | `GPIO 1` | Input (`PULLUP_ENABLE`) | **Preset 1** 12V Trigger | Active-low (`0` = asserted, `J3` Pin 4). External 4.7 kΩ–10 kΩ pull-up to 3.3V recommended for long cable runs. |
 | `GPIO 2` | Input (`PULLUP_ENABLE`) | **Preset 2** 12V Trigger | Active-low (`0` = asserted, `J3` Pin 5). |
 | `GPIO 42` | Input (`PULLUP_ENABLE`) | **Preset 3** 12V Trigger | Active-low (`0` = asserted, `J3` Pin 6). |

@@ -930,7 +930,7 @@
                 codeEl.textContent = '--';
                 fwEl.textContent = '--';
                 filterEl.textContent =
-                    usbOpen || AppState.power.relayOn ? 'Waiting for DSP…' : 'NOT CONNECTED';
+                    usbOpen || AppState.power.relayOn ? 'Waiting for DSP…' : '--';
                 [1, 2, 3].forEach((preset) => {
                     const pBtn = document.getElementById(`preset${preset}`);
                     setPressedState(pBtn, false);
@@ -1751,7 +1751,7 @@
             document.getElementById('deviceName').textContent = '--';
             document.getElementById('productCode').textContent = '--';
             document.getElementById('fwVersion').textContent = '--';
-            document.getElementById('filterName').textContent = 'NOT CONNECTED';
+            document.getElementById('filterName').textContent = '--';
             document.getElementById('deviceTemps').textContent = '--';
             const healthEl = document.getElementById('dspHealth');
             healthEl.textContent = '--';
