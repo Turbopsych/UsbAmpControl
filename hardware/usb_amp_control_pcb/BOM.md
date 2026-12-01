@@ -65,14 +65,15 @@
 
 ---
 
-## 2. Enclosure Mains Inlet, Outlet & Wiring Hardware (`4.8 × 0.8 mm` Faston System)
+## 2. Non-Conductive Enclosure, Mains Inlet/Outlet & Wiring (`4.8 × 0.8 mm` Faston System)
+
+> **Enclosure Note:** Use a **non-conductive (plastic / 3D-printed, e.g. ABS/PC UL94 V-0) enclosure** so the `ESP32-S3-WROOM-1` onboard PCB Wi-Fi antenna stays unobstructed, the `3.5 mm` trigger jacks (`J8`–`J10`) remain isolated from mains `PE` (no audio ground loops), and no chassis earthing is required.
 
 | Item | Qty | Description | Recommended Part / Order Code | Notes |
 | :--- | :-: | :--- | :--- | :--- |
-| **AC Mains Inlet + Switch + Fuse** | 1 | Snap-in IEC `C14` Appliance Inlet with 2-Pole Rocker Switch & `5×20 mm` Fuse Drawer (`10 A / 250 V AC`, **`4.8 × 0.8 mm` Faston tabs**) | **TRU COMPONENTS `TC-10088368`** (Conrad **`#2522092`**) | Master power switch + primary mains fuse ahead of `J4`/`J5` (`AC_L_IN` / `AC_N_IN`) |
-| **Primary Mains Inlet Fuse** | 1 | `5×20 mm` Time-Lag Ceramic Fuse for `TC-10088368` Fuse Drawer | **`T6.3AL250V`** (`6.3 A` `250 V AC` HBC Ceramic, e.g. Littelfuse `021506.3MXP`) | Protects switched amplifier mains output (`K1` rated `8 A`); PCB `F1` (`T1AL250V`) protects `IRM-03-3.3` |
-| **Switched AC Mains Outlet** | 1 | Snap-in IEC `C13` Panel Appliance Outlet (`10 A / 250 V AC`, **`4.8 × 0.8 mm` Faston tabs**) | Schurter `6600.4210` / Bulgin `PX0695/48` | Connects to `J6` (`AC_L_OUT`) and `J7` (`AC_N_OUT`) + direct `PE` jumper from `TC-10088368` |
-| **Insulated Faston Crimp Receptacles** | 10 | Fully Insulated Female **`4.8 × 0.8 mm`** (`0.187"`) Crimp Receptacles + `1.5 mm²` (`16 AWG`) `300/500 V` Wire | TE Ultra-Pod / PIDG `4.8 × 0.8 mm` Insulated Female Disconnects (Brown `L`, Blue `N`, Green/Yellow `PE`) | **CRITICAL:** Wire `TC-10088368` `PE` directly to `C13` `PE` with `1.5 mm²` green/yellow wire (and chassis stud if metal case) |
+| **Combined AC Mains Inlet + Outlet + Fuse** | 1 | Snap-in Combined IEC `C14` Appliance Inlet + `C13` Outlet with `5×20 mm` Fuse Holder, no switch (`10 A / 250 V AC` VDE/ENEC, **`4.8 × 0.8 mm` Faston tabs**, panel cut-out `32.5 × 55.2 mm`) | **TRU COMPONENTS `TC-10088388`** (Conrad **`#2522097`**, Rich Bay `R-3014G21(B07)`) | Fused `C14` inlet feeds `J4`/`J5` (`AC_L_IN` / `AC_N_IN`); switched `C13` outlet connects to `J6`/`J7` (`AC_L_OUT` / `AC_N_OUT`); `PE` (`E`) is internally connected between `C14` and `C13` |
+| **Primary Mains Inlet Fuse** | 1 | `5×20 mm` Time-Lag Ceramic Fuse for `TC-10088388` Fuse Holder | **`T6.3AL250V`** (`6.3 A` `250 V AC` HBC Ceramic, e.g. Littelfuse `021506.3MXP`) | Protects switched amplifier mains output (`K1` rated `8 A`); PCB `F1` (`T1AL250V`) protects `IRM-03-3.3` |
+| **Insulated Faston Crimp Receptacles** | 8 | Fully Insulated Female **`4.8 × 0.8 mm`** (`0.187"`) Crimp Receptacles + `1.5 mm²` (`16 AWG`) `300/500 V` Wire | TE Ultra-Pod / PIDG `4.8 × 0.8 mm` Insulated Female Disconnects (Brown `L`, Blue `N`) | `4×` on PCB `J4`–`J7` + `4×` on `TC-10088388` (`C14` & `C13` `L`/`N`); no external `PE` wire needed (`PE` is internally bridged on `TC-10088388` and the enclosure is non-conductive) |
 
 ---
 

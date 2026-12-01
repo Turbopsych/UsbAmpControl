@@ -42,7 +42,8 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 2. **Hypex Fusion Plate Amplifier** connected via USB to the ESP32-S3 USB-OTG Host port.
 3. **(Optional) 3.3V-Compatible Mains Relay Module** switching AC mains to the amplifier(s).
 4. **(Optional) 12V Optocoupler Trigger Interface** (e.g., PC817 / LTV-817 open-collector channels) converting 12V preamp/AVR trigger outputs to active-low 3.3V logic.
-5. **5V Power Supply** continuously powering the ESP32-S3.
+5. **5V Power Supply** continuously powering the ESP32-S3 (or the integrated `IRM-03-3.3` AC/DC PSU on the custom PCB in `hardware/usb_amp_control_pcb/BOM.md`).
+6. **Non-Conductive Enclosure** (plastic / 3D-printed, e.g. ABS/PC UL94 V-0) — keeps the ESP32-S3 onboard PCB Wi-Fi antenna unobstructed, avoids 12V trigger-to-`PE` ground loops on the `3.5 mm` jacks, and requires no chassis earthing.
 
 ### Required Hypex Amplifier Setting
 
