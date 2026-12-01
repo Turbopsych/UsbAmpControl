@@ -100,7 +100,7 @@ static void test_rtc_cooldown_guard_integrity_and_en_reset_survival(void) {
   TEST_ASSERT(!power_rtc_should_enforce_boot_cooldown(&g, false));
 
   /* Active relay or mid-cooldown before EN/RTS reset (ESP_RST_POWERON ->
-   * abnormal_reset == false) MUST enforce the 10 s SMPS/Vaux cooldown. */
+   * abnormal_reset == false) MUST enforce the 20 s SMPS/Vaux cooldown. */
   power_rtc_guard_store(&g, true, false);
   TEST_ASSERT(power_rtc_guard_is_valid(&g));
   TEST_ASSERT(power_rtc_should_enforce_boot_cooldown(&g, false));

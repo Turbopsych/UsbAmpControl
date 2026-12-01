@@ -27,7 +27,7 @@
 #include "wifi_manager.h"
 
 /* Timing constants */
-#define POWER_OFF_COOLDOWN_MS 10000U
+#define POWER_OFF_COOLDOWN_MS 20000U
 #define POWER_OFF_DELAY_MS 10000U
 #define USB_CONNECT_TIMEOUT_MS 10000U
 #define TRIGGER_POLL_INTERVAL_MS 25U
@@ -374,7 +374,7 @@ static void trigger_monitor_task(void *arg) {
 
   if (cooldown_active) {
     ESP_LOGW(TAG, "Reset detected after active power/cooldown; enforcing "
-                  "10 s SMPS/Vaux cooldown.");
+                  "20 s SMPS/Vaux cooldown.");
   }
 
   while (1) {
@@ -746,7 +746,7 @@ void power_control_early_gpio_init(void) {
        reason == ESP_RST_CPU_LOCKUP);
   /* Honor integrity-checked noinit state even when reason == ESP_RST_POWERON so
    * external EN/RTS resets (e.g. idf.py flash while 3.3V stays powered) still
-   * enforce the 10 s SMPS/Vaux discharge cooldown instead of brown-out cycling
+   * enforce the 20 s SMPS/Vaux discharge cooldown instead of brown-out cycling
    * the Hypex front-panel PIC18 OLED controller. */
   bool persisted_active =
       power_rtc_should_enforce_boot_cooldown(&s_rtc_state, false) ||

@@ -60,7 +60,7 @@ static inline uint8_t power_debounce_step(uint8_t raw_trigger,
   return *inout_debounced;
 }
 
-/* Integrity-checked noinit state to preserve the 10 s SMPS/Vaux cooldown across
+/* Integrity-checked noinit state to preserve the 20 s SMPS/Vaux cooldown across
  * software, WDT, panic, USB-JTAG, and external EN/RTS (ESP_RST_POWERON) resets
  * while rejecting uninitialized cold-boot SRAM with 2^-94 false-positive rate. */
 #define POWER_RTC_MAGIC 0x55414350UL

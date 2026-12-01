@@ -28,7 +28,7 @@ typedef enum {
  */
 typedef enum {
   POWER_STATE_OFF = 0,           /**< Relay OFF, cooldown elapsed */
-  POWER_STATE_COOLDOWN = 1,      /**< Relay OFF, 10 s SMPS NTC cooldown active */
+  POWER_STATE_COOLDOWN = 1,      /**< Relay OFF, 20 s SMPS NTC cooldown active */
   POWER_STATE_POWERING_ON = 2,   /**< Relay ON, waiting for Hypex USB connection */
   POWER_STATE_ON = 3,            /**< Relay ON, operational */
   POWER_STATE_SHUTTING_DOWN = 4, /**< Relay ON, 10 s trigger-loss off-delay active */
