@@ -560,9 +560,6 @@
     },
     "net_colors": {},
     "netclass_assignments": {
-      "/AC_L_FILT": [
-        "HV_MAINS"
-      ],
       "/AC_L_FUSED": [
         "HV_MAINS"
       ],
@@ -576,9 +573,6 @@
         "HV_MAINS"
       ],
       "/AC_N_OUT": [
-        "HV_MAINS"
-      ],
-      "AC_L_FILT": [
         "HV_MAINS"
       ],
       "AC_L_FUSED": [

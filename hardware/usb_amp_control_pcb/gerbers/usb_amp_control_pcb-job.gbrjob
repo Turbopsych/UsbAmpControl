@@ -3,15 +3,15 @@
     "GenerationSoftware": {
       "Vendor": "KiCad",
       "Application": "Pcbnew",
-      "Version": "10.0.8"
+      "Version": "10.0.8-10.0.8~ubuntu24.04.1"
     },
-    "CreationDate": "2026-12-01T20:28:28+01:00"
+    "CreationDate": "2026-12-02T16:50:02+00:00"
   },
   "GeneralSpecs": {
     "ProjectId": {
       "Name": "usb_amp_control_pcb",
       "GUID": "7573625f-616d-4705-9f63-6f6e74726f6c",
-      "Revision": "2.0"
+      "Revision": "2.2"
     },
     "Size": {
       "X": 130.15,

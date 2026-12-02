@@ -1,0 +1,186 @@
+(footprint "SW_Push_RightAngle_GSwitch_GT-TC101A-H055-L1"
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(layer "F.Cu")
+	(descr "G-Switch GT-TC101A-H055-L1 (LCSC C19725386) right-angle THT tactile switch with metal bracket, CH=4.0mm, body 7.5x6.0mm, H=5.5mm. Signal pins 4.5mm pitch (drill 1.05mm), bracket legs 7.0mm pitch 2.5mm behind signal pins (drill 1.35mm). Actuator faces +Y.")
+	(tags "switch tactile right-angle THT bracket G-Switch GT-TC101A-H055-L1 C19725386")
+	(property "Reference" "REF**"
+		(at 0 -4.8 0)
+		(layer "F.SilkS")
+		(uuid "19725386-0001-4000-8000-000000000001")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "GT-TC101A-H055-L1"
+		(at 0 4.8 0)
+		(layer "F.Fab")
+		(uuid "19725386-0002-4000-8000-000000000002")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Datasheet" "https://web-static.partgenie.ai/component/docs/025d360a61a988da59592cd0c0d464b5_2312291743_G-Switch-GT-TC101A-H055-L1_C19725386.pdf"
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "19725386-0003-4000-8000-000000000003")
+		(effects
+			(font
+				(size 1.27 1.27)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Description" "Right-angle THT tactile switch with bracket, CH=4.0mm, H=5.5mm, G-Switch GT-TC101A-H055-L1 (LCSC C19725386)"
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "19725386-0004-4000-8000-000000000004")
+		(effects
+			(font
+				(size 1.27 1.27)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr through_hole exclude_from_pos_files)
+	(duplicate_pad_numbers_are_jumpers no)
+	(fp_rect
+		(start -3.75 -1.75)
+		(end 3.75 1.75)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(fill no)
+		(layer "F.Fab")
+		(uuid "19725386-0010-4000-8000-000000000010")
+	)
+	(fp_rect
+		(start -1.75 1.75)
+		(end 1.75 3.75)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(fill no)
+		(layer "F.Fab")
+		(uuid "19725386-0011-4000-8000-000000000011")
+	)
+	(fp_line
+		(start -3.85 1.85)
+		(end 3.85 1.85)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "19725386-0012-4000-8000-000000000012")
+	)
+	(fp_line
+		(start -3.85 1.85)
+		(end -3.85 -1.0)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "19725386-0013-4000-8000-000000000013")
+	)
+	(fp_line
+		(start 3.85 1.85)
+		(end 3.85 -1.0)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "19725386-0014-4000-8000-000000000014")
+	)
+	(fp_line
+		(start -2.0 -1.85)
+		(end 2.0 -1.85)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "19725386-0015-4000-8000-000000000015")
+	)
+	(fp_rect
+		(start -4.9 -3.9)
+		(end 4.9 4.0)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(fill no)
+		(layer "F.CrtYd")
+		(uuid "19725386-0020-4000-8000-000000000020")
+	)
+	(fp_text user "${REFERENCE}"
+		(at 0 0 0)
+		(layer "F.Fab")
+		(uuid "19725386-0021-4000-8000-000000000021")
+		(effects
+			(font
+				(size 0.8 0.8)
+				(thickness 0.12)
+			)
+		)
+	)
+	(pad "1" thru_hole circle
+		(at -2.25 0)
+		(size 1.9 1.9)
+		(drill 1.05)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "19725386-0031-4000-8000-000000000031")
+	)
+	(pad "2" thru_hole circle
+		(at 2.25 0)
+		(size 1.9 1.9)
+		(drill 1.05)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "19725386-0032-4000-8000-000000000032")
+	)
+	(pad "" thru_hole circle
+		(at -3.5 -2.5)
+		(size 2.3 2.3)
+		(drill 1.35)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "19725386-0033-4000-8000-000000000033")
+	)
+	(pad "" thru_hole circle
+		(at 3.5 -2.5)
+		(size 2.3 2.3)
+		(drill 1.35)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "19725386-0034-4000-8000-000000000034")
+	)
+	(embedded_fonts no)
+	(model "${KIPRJMOD}/3dmodels/SW_Push_RightAngle_GSwitch_GT-TC101A-H055-L1.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
+)
