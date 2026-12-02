@@ -36,6 +36,19 @@ if [ "${#missing_pkgs[@]}" -gt 0 ]; then
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing_pkgs[@]}"
 fi
 
+# Install KiCad 10 (kicad-cli) for headless ERC/DRC and Gerber/BOM/render exports
+if ! command -v kicad-cli >/dev/null 2>&1 || ! kicad-cli --version 2>/dev/null | grep -q '^10\.'; then
+  if ! grep -rq "kicad/kicad-10.0-releases" /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null; then
+    if ! command -v add-apt-repository >/dev/null 2>&1; then
+      sudo apt-get update
+      sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends software-properties-common
+    fi
+    sudo DEBIAN_FRONTEND=noninteractive add-apt-repository -y ppa:kicad/kicad-10.0-releases
+  fi
+  sudo apt-get update
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends kicad
+fi
+
 mkdir -p "$(dirname "${IDF_DIR}")"
 if [ ! -d "${IDF_DIR}/.git" ]; then
   git clone --branch "${IDF_VERSION}" --depth 1 --recursive --shallow-submodules \
@@ -76,7 +89,8 @@ EOF
 SOURCE_LINE='[ -f "$HOME/.esp-idf-env.sh" ] && . "$HOME/.esp-idf-env.sh"'
 grep -qxF "${SOURCE_LINE}" "${BASHRC}" || echo "${SOURCE_LINE}" >> "${BASHRC}"
 
-# Smoke-check the generated environment file
+# Smoke-check the installed tools
 # shellcheck disable=SC1090
 . "${ENV_FILE}"
 idf.py --version
+kicad-cli --version
