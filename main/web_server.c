@@ -400,6 +400,7 @@ static cJSON *build_power_status_json(const power_status_t *power) {
   cJSON_AddNumberToObject(power_json, "mode", power->mode);
   cJSON_AddNumberToObject(power_json, "state", power->state);
   cJSON_AddBoolToObject(power_json, "relay_on", power->relay_on);
+  cJSON_AddBoolToObject(power_json, "vbus_fault", power->vbus_fault);
   cJSON_AddBoolToObject(power_json, "eco_sleep", power->eco_sleep_enabled);
   cJSON_AddBoolToObject(power_json, "eco_sleeping", power->eco_sleep_active);
   cJSON_AddNumberToObject(power_json, "active_trigger_preset",

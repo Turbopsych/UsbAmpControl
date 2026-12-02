@@ -154,6 +154,18 @@ label > span:first-child {
     border: 1px solid #343434;
 }
 
+.vbus-fault-notice {
+    margin: 0 0 10px;
+    padding: 7px 10px;
+    border-radius: 6px;
+    background-color: #3b1d23;
+    border: 1px solid #a8485a;
+    color: #ffb3c0;
+    font-size: 0.85rem;
+    font-weight: 600;
+    line-height: 1.35;
+}
+
 .status-item {
     display: flex;
     justify-content: space-between;

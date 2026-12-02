@@ -33,6 +33,8 @@
 #define TRIGGER_POLL_INTERVAL_MS 25U
 #define TRIGGER_DEBOUNCE_SAMPLES 3U
 #define ECO_SLEEP_IDLE_GRACE_MS 60000U
+#define VBUS_FAULT_BLANKING_MS 250U
+#define VBUS_FAULT_DEBOUNCE_SAMPLES 3U
 
 /* NVS storage for persisted power settings */
 #define POWER_NVS_NAMESPACE "power_cfg"
@@ -76,6 +78,7 @@ static power_status_t s_status = {
     .mode = POWER_MODE_AUTO,
     .state = POWER_STATE_OFF,
     .relay_on = false,
+    .vbus_fault = false,
     .eco_sleep_enabled = false,
     .eco_sleep_active = false,
     .active_trigger_preset = 0,
@@ -244,13 +247,30 @@ static void configure_trigger_gpios(void) {
   set_glitch_filters_enabled(true);
 }
 
+static void configure_vbus_fault_gpio(void) {
+  /* Active-low open-drain FAULT output from U9 (TPS2553DBVR, Rev 2.2) with
+   * external 10 kOhm pull-up to +3V3. Enabling the internal pull-up keeps
+   * GPIO 13 safely HIGH on Rev 2.0/2.1 boards where the pin is unconnected.
+   * Intentionally not configured as a Light Sleep wakeup source. */
+  gpio_config_t fault_io_conf = {
+      .pin_bit_mask = (1ULL << POWER_VBUS_FAULT_PIN),
+      .mode = GPIO_MODE_INPUT,
+      .pull_up_en = GPIO_PULLUP_ENABLE,
+      .pull_down_en = GPIO_PULLDOWN_DISABLE,
+      .intr_type = GPIO_INTR_DISABLE,
+  };
+  ESP_ERROR_CHECK(gpio_config(&fault_io_conf));
+}
+
 static void update_cached_status(power_state_t state, bool relay_on,
-                                 bool eco_sleep_active, uint8_t active_trigger,
-                                 uint32_t off_delay_ms, uint32_t cooldown_ms) {
+                                 bool vbus_fault, bool eco_sleep_active,
+                                 uint8_t active_trigger, uint32_t off_delay_ms,
+                                 uint32_t cooldown_ms) {
   if (s_power_mutex != NULL &&
       xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
     s_status.state = state;
     s_status.relay_on = relay_on;
+    s_status.vbus_fault = vbus_fault;
     s_status.eco_sleep_active = eco_sleep_active;
     s_status.active_trigger_preset = active_trigger;
     s_status.off_delay_remaining_ms = off_delay_ms;
@@ -319,6 +339,7 @@ static void trigger_monitor_task(void *arg) {
 
   set_active_pm_locks(true);
   configure_trigger_gpios();
+  configure_vbus_fault_gpio();
 
   bool wdt_subscribed = false;
   if (esp_task_wdt_add(NULL) == ESP_OK) {
@@ -355,6 +376,8 @@ static void trigger_monitor_task(void *arg) {
   bool cooldown_suppressed_logged = false;
   bool eco_sleep_active = false;
   bool immediate_rescan = true;
+  power_vbus_fault_state_t vbus_fault_state;
+  power_vbus_fault_init(&vbus_fault_state);
 
   uint8_t last_acted_trigger = 0;
   uint8_t pending_preset = 0;
@@ -364,6 +387,7 @@ static void trigger_monitor_task(void *arg) {
   power_state_t prev_notified_state =
       cooldown_active ? POWER_STATE_COOLDOWN : POWER_STATE_OFF;
   bool prev_notified_relay = relay_on;
+  bool prev_notified_vbus_fault = false;
   bool prev_notified_eco_cfg = prev_eco_cfg;
   bool prev_notified_eco_act = false;
   uint8_t prev_notified_trigger = debounced_trigger;
@@ -390,7 +414,9 @@ static void trigger_monitor_task(void *arg) {
     int64_t now = now_ms();
 
     /* Sample & debounce active-low optocoupler inputs on poll ticks or wake */
-    if ((now - last_sample_ms) >= (int64_t)(TRIGGER_POLL_INTERVAL_MS - 5U)) {
+    bool sample_tick =
+        ((now - last_sample_ms) >= (int64_t)(TRIGGER_POLL_INTERVAL_MS - 5U));
+    if (sample_tick) {
       last_sample_ms = now;
       bool raw_multi = false;
       uint8_t raw_trigger = sample_raw_trigger_preset(&raw_multi);
@@ -525,6 +551,26 @@ static void trigger_monitor_task(void *arg) {
       }
     }
 
+    /* Monitor U9 (TPS2553DBVR) active-low /VBUS_FLT_N on GPIO 13 only while
+     * the relay (and boost/U9 VBUS stage) is energized. Never cut GPIO 14 on
+     * VBUS fault: TPS2553 already limits VBUS to 154-209 mA safely. */
+    if (sample_tick || relay_on != vbus_fault_state.relay_was_on) {
+      bool raw_vbus_fault =
+          relay_on && (gpio_get_level(POWER_VBUS_FAULT_PIN) == 0);
+      power_vbus_fault_event_t fault_ev = power_vbus_fault_step(
+          &vbus_fault_state, relay_on, raw_vbus_fault, now,
+          VBUS_FAULT_BLANKING_MS, VBUS_FAULT_DEBOUNCE_SAMPLES);
+      if (fault_ev == POWER_VBUS_FAULT_EVENT_ASSERTED) {
+        ESP_LOGW(TAG,
+                 "USB VBUS overcurrent/thermal fault detected (GPIO %d low); "
+                 "TPS2553 current limit active.",
+                 (int)POWER_VBUS_FAULT_PIN);
+      } else if (fault_ev == POWER_VBUS_FAULT_EVENT_CLEARED) {
+        ESP_LOGI(TAG, "USB VBUS fault cleared%s.",
+                 relay_on ? "" : " (relay off)");
+      }
+    }
+
     /* Non-blocking USB readiness check & deferred preset application */
     bool usb_connected = usb_driver_is_connected();
     bool usb_ready = usb_connected && usb_driver_has_valid_state();
@@ -601,8 +647,9 @@ static void trigger_monitor_task(void *arg) {
       }
     }
 
-    update_cached_status(current_state, relay_on, eco_sleep_active,
-                         debounced_trigger, off_delay_rem_ms, cooldown_rem_ms);
+    update_cached_status(current_state, relay_on, vbus_fault_state.active,
+                         eco_sleep_active, debounced_trigger, off_delay_rem_ms,
+                         cooldown_rem_ms);
 
     /* Notify immediately on discrete transitions and at 1 Hz during countdowns */
     uint32_t off_sec = (off_delay_rem_ms + 999U) / 1000U;
@@ -610,6 +657,7 @@ static void trigger_monitor_task(void *arg) {
 
     if (current_state != prev_notified_state ||
         relay_on != prev_notified_relay ||
+        vbus_fault_state.active != prev_notified_vbus_fault ||
         eco_cfg != prev_notified_eco_cfg ||
         eco_sleep_active != prev_notified_eco_act ||
         debounced_trigger != prev_notified_trigger ||
@@ -617,6 +665,7 @@ static void trigger_monitor_task(void *arg) {
         cool_sec != prev_notified_cool_sec) {
       prev_notified_state = current_state;
       prev_notified_relay = relay_on;
+      prev_notified_vbus_fault = vbus_fault_state.active;
       prev_notified_eco_cfg = eco_cfg;
       prev_notified_eco_act = eco_sleep_active;
       prev_notified_trigger = debounced_trigger;
@@ -649,8 +698,8 @@ static void trigger_monitor_task(void *arg) {
           eco_entered_at_ms = now;
           eco_activity_seq = pre_eco_seq;
           prev_notified_eco_act = true;
-          update_cached_status(current_state, relay_on, true, debounced_trigger,
-                               0U, 0U);
+          update_cached_status(current_state, relay_on, false, true,
+                               debounced_trigger, 0U, 0U);
           notify_power_changed();
           web_server_prepare_for_eco_sleep();
           if (get_activity_seq() != eco_activity_seq ||
@@ -659,7 +708,7 @@ static void trigger_monitor_task(void *arg) {
             eco_sleep_active = false;
             prev_notified_eco_act = false;
             last_standby_entry_ms = now_ms();
-            update_cached_status(current_state, relay_on, false,
+            update_cached_status(current_state, relay_on, false, false,
                                  debounced_trigger, 0U, 0U);
             notify_power_changed();
           }
@@ -758,6 +807,7 @@ void power_control_early_gpio_init(void) {
   s_status.state =
       s_boot_force_cooldown ? POWER_STATE_COOLDOWN : POWER_STATE_OFF;
   s_status.relay_on = false;
+  s_status.vbus_fault = false;
   s_status.cooldown_remaining_ms =
       s_boot_force_cooldown ? POWER_OFF_COOLDOWN_MS : 0U;
 }

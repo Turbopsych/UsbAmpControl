@@ -118,6 +118,7 @@
             mode: POWER_MODE.AUTO,
             state: POWER_STATE.OFF,
             relayOn: false,
+            vbusFault: false,
             ecoSleep: false,
             ecoSleeping: false,
             activeTriggerPreset: 0,
@@ -321,6 +322,7 @@
             AppState.power.mode = Number(power.mode) || 0;
             AppState.power.state = Number(power.state) || 0;
             AppState.power.relayOn = Boolean(power.relay_on);
+            AppState.power.vbusFault = Boolean(power.vbus_fault);
             if (typeof power.eco_sleep === 'boolean') {
                 AppState.power.ecoSleep = power.eco_sleep;
             }
@@ -352,6 +354,14 @@
 
             this.syncCountdownTimer();
             this.renderStatusBadge();
+            this.renderVbusFault();
+        },
+
+        renderVbusFault() {
+            const faultEl = document.getElementById('vbusFaultNotice');
+            if (faultEl) {
+                faultEl.hidden = !(AppState.wsConnected && AppState.power.vbusFault);
+            }
         },
 
         syncCountdownTimer() {
@@ -1747,7 +1757,9 @@
             }
 
             PowerControls.stopCountdownTimer();
+            AppState.power.vbusFault = false;
             PowerControls.renderStatusBadge();
+            PowerControls.renderVbusFault();
             document.getElementById('deviceName').textContent = '--';
             document.getElementById('productCode').textContent = '--';
             document.getElementById('fwVersion').textContent = '--';
@@ -1859,6 +1871,7 @@
             mode: POWER_MODE.AUTO,
             state: POWER_STATE.ON,
             relay_on: true,
+            vbus_fault: false,
             eco_sleep: false,
             eco_sleeping: false,
             active_trigger_preset: 1,

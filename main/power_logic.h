@@ -113,4 +113,92 @@ static inline bool power_rtc_should_enforce_boot_cooldown(
   return (guard->flags & POWER_RTC_VALID_FLAGS_MASK) != 0UL;
 }
 
+/**
+ * @brief Discrete edge events emitted by the USB VBUS fault debouncer.
+ */
+typedef enum {
+  POWER_VBUS_FAULT_EVENT_NONE = 0,
+  POWER_VBUS_FAULT_EVENT_ASSERTED = 1,
+  POWER_VBUS_FAULT_EVENT_CLEARED = 2,
+} power_vbus_fault_event_t;
+
+/**
+ * @brief State for U9 (TPS2553DBVR) active-low VBUS fault blanking & debounce.
+ */
+typedef struct {
+  bool active;
+  bool candidate;
+  bool relay_was_on;
+  uint8_t stable_samples;
+  int64_t relay_on_since_ms;
+} power_vbus_fault_state_t;
+
+static inline void power_vbus_fault_init(power_vbus_fault_state_t *st) {
+  if (st == NULL) {
+    return;
+  }
+  st->active = false;
+  st->candidate = false;
+  st->relay_was_on = false;
+  st->stable_samples = 0U;
+  st->relay_on_since_ms = 0;
+}
+
+/**
+ * @brief Advance the VBUS fault monitor by one poll sample.
+ *
+ * Evaluates faults only while @p relay_on is true (U4/U9 are unpowered when
+ * GPIO 14 is low), applies a post-relay-on @p blanking_ms window to ignore
+ * boost/VBUS startup inrush, and requires @p required_samples consecutive
+ * matching samples to assert or clear a fault.
+ */
+static inline power_vbus_fault_event_t power_vbus_fault_step(
+    power_vbus_fault_state_t *st, bool relay_on, bool raw_fault_active,
+    int64_t now_ms, uint32_t blanking_ms, uint8_t required_samples) {
+  if (st == NULL) {
+    return POWER_VBUS_FAULT_EVENT_NONE;
+  }
+  if (!relay_on) {
+    bool was_active = st->active;
+    st->active = false;
+    st->candidate = false;
+    st->relay_was_on = false;
+    st->stable_samples = 0U;
+    st->relay_on_since_ms = 0;
+    return was_active ? POWER_VBUS_FAULT_EVENT_CLEARED
+                      : POWER_VBUS_FAULT_EVENT_NONE;
+  }
+
+  if (!st->relay_was_on) {
+    st->relay_was_on = true;
+    st->relay_on_since_ms = now_ms;
+    st->candidate = false;
+    st->stable_samples = 0U;
+  }
+
+  if (blanking_ms > 0U &&
+      (now_ms - st->relay_on_since_ms) < (int64_t)blanking_ms) {
+    st->candidate = false;
+    st->stable_samples = 0U;
+    return POWER_VBUS_FAULT_EVENT_NONE;
+  }
+
+  uint8_t needed = (required_samples == 0U) ? 1U : required_samples;
+  if (raw_fault_active == st->candidate) {
+    if (st->stable_samples < needed) {
+      st->stable_samples++;
+    }
+  } else {
+    st->candidate = raw_fault_active;
+    st->stable_samples = 1U;
+  }
+
+  if (st->stable_samples >= needed && st->active != st->candidate) {
+    st->active = st->candidate;
+    return st->active ? POWER_VBUS_FAULT_EVENT_ASSERTED
+                      : POWER_VBUS_FAULT_EVENT_CLEARED;
+  }
+  return POWER_VBUS_FAULT_EVENT_NONE;
+}
+
 #endif  // POWER_LOGIC_H

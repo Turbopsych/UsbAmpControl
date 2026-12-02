@@ -18,6 +18,7 @@ idf_component_register(
   EMBED_FILES
     "favicon.ico"
   PRIV_REQUIRES
+    app_update
     esp_driver_gpio
     esp_event
     esp_http_server

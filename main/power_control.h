@@ -13,6 +13,7 @@
 #define POWER_TRIGGER_PIN_PRESET_2 GPIO_NUM_2  /**< J3 Pin 5: Preset 2 12V trigger (active-low) */
 #define POWER_TRIGGER_PIN_PRESET_3 GPIO_NUM_42 /**< J3 Pin 6: Preset 3 12V trigger (active-low) */
 #define POWER_RELAY_PIN GPIO_NUM_14            /**< J1 Pin 20: Mains power relay (active-high) */
+#define POWER_VBUS_FAULT_PIN GPIO_NUM_13       /**< U7 Pin 21: U9 TPS2553 /VBUS_FLT_N (active-low open-drain) */
 
 /**
  * @brief Operating mode for amplifier mains relay control.
@@ -41,6 +42,7 @@ typedef struct {
   power_mode_t mode;
   power_state_t state;
   bool relay_on;
+  bool vbus_fault;                 /**< True while debounced U9 VBUS fault is asserted */
   bool eco_sleep_enabled;          /**< Persisted NVS toggle: stop Wi-Fi after 60 s in AUTO off */
   bool eco_sleep_active;           /**< True while Wi-Fi is suspended in Eco Trigger Sleep */
   uint8_t active_trigger_preset;   /**< 0 when no trigger is asserted, else 1..3 */

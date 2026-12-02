@@ -110,9 +110,107 @@ static void test_rtc_cooldown_guard_integrity_and_en_reset_survival(void) {
   TEST_ASSERT(power_rtc_should_enforce_boot_cooldown(&g, false));
 }
 
+static void test_vbus_fault_blanking_debounce_and_relay_gating(void) {
+  power_vbus_fault_state_t st;
+  power_vbus_fault_init(&st);
+
+  /* While relay is OFF (U4/U9 unpowered), low GPIO 13 must never fault */
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step(&st, false, true, 100, 250U, 3U),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT(!st.active);
+
+  /* Relay turns ON at t=1000: inrush faults during 250 ms blanking are ignored */
+  for (int64_t t = 1000; t < 1250; t += 25) {
+    TEST_ASSERT_EQ_INT(
+        power_vbus_fault_step(&st, true, true, t, 250U, 3U),
+        POWER_VBUS_FAULT_EVENT_NONE);
+    TEST_ASSERT(!st.active);
+  }
+
+  /* Post-blanking 2-sample glitch must NOT assert a fault */
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step(&st, true, true, 1250, 250U, 3U),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step(&st, true, true, 1275, 250U, 3U),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step(&st, true, false, 1300, 250U, 3U),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT(!st.active);
+
+  /* 3 consecutive post-blanking fault samples assert fault once */
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step(&st, true, true, 1325, 250U, 3U),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step(&st, true, true, 1350, 250U, 3U),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step(&st, true, true, 1375, 250U, 3U),
+      POWER_VBUS_FAULT_EVENT_ASSERTED);
+  TEST_ASSERT(st.active);
+
+  /* Sustained fault emits no duplicate assert events; 1-sample clear glitch
+   * does not clear active fault. */
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step(&st, true, true, 1400, 250U, 3U),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step(&st, true, false, 1425, 250U, 3U),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step(&st, true, true, 1450, 250U, 3U),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT(st.active);
+
+  /* 3 consecutive non-fault samples clear fault cleanly while relay stays ON */
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step(&st, true, false, 1475, 250U, 3U),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step(&st, true, false, 1500, 250U, 3U),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step(&st, true, false, 1525, 250U, 3U),
+      POWER_VBUS_FAULT_EVENT_CLEARED);
+  TEST_ASSERT(!st.active);
+
+  /* Re-assert fault, then de-energize relay -> immediate CLEARED edge and
+   * fresh blanking window on next relay turn-on. */
+  for (int i = 0; i < 3; i++) {
+    (void)power_vbus_fault_step(&st, true, true, 1550 + i * 25, 250U, 3U);
+  }
+  TEST_ASSERT(st.active);
+
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step(&st, false, true, 1650, 250U, 3U),
+      POWER_VBUS_FAULT_EVENT_CLEARED);
+  TEST_ASSERT(!st.active);
+
+  /* Second relay-off step emits NONE (no duplicate clear) */
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step(&st, false, true, 1675, 250U, 3U),
+      POWER_VBUS_FAULT_EVENT_NONE);
+
+  /* Re-energizing at t=2000 re-arms full 250 ms blanking window */
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step(&st, true, true, 2000, 250U, 3U),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step(&st, true, true, 2100, 250U, 3U),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step(&st, true, true, 2249, 250U, 3U),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT(!st.active);
+}
+
 int main(void) {
   RUN_TEST(test_trigger_priority_truth_table);
   RUN_TEST(test_debounce_glitch_rejection_and_1_to_3_fallback);
   RUN_TEST(test_rtc_cooldown_guard_integrity_and_en_reset_survival);
+  RUN_TEST(test_vbus_fault_blanking_debounce_and_relay_gating);
   TEST_MAIN_END("test_power_logic");
 }

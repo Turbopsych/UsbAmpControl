@@ -1,9 +1,12 @@
 # UsbAmpControl – ESP32-S3 Production Defaults (ESP-IDF v5.4+)
 CONFIG_IDF_TARGET="esp32s3"
 
-# Flash & Partition Table (fits 2 MB+ flash; switch to TWO_OTA on >=4 MB boards for OTA)
+# Flash & Partition Table (Rev 2.2 ESP32-S3-WROOM-1-N16R8: 16 MB flash, 2x 1700 KB OTA slots;
+# preserves nvs at 0x9000 / 0x6000 unchanged from SINGLE_APP_LARGE)
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
-CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+CONFIG_PARTITION_TABLE_TWO_OTA_LARGE=y
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 
 # Size optimization & stack-smashing protection
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y

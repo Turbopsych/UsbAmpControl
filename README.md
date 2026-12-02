@@ -60,6 +60,7 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 | `GPIO 1` | Input (`PULLUP_ENABLE`) | **Preset 1** 12V Trigger | Active-low (`0` = asserted, `J3` Pin 4). External 4.7 kΩ–10 kΩ pull-up to 3.3V recommended for long cable runs. |
 | `GPIO 2` | Input (`PULLUP_ENABLE`) | **Preset 2** 12V Trigger | Active-low (`0` = asserted, `J3` Pin 5). |
 | `GPIO 42` | Input (`PULLUP_ENABLE`) | **Preset 3** 12V Trigger | Active-low (`0` = asserted, `J3` Pin 6). |
+| `GPIO 13` | Input (`PULLUP_ENABLE`) | **USB VBUS Fault (`U9.FAULT`)** | Rev 2.2 active-low open-drain `/VBUS_FLT_N` (`TPS2553DBVR` + `10 kΩ` pull-up); internal pull-up keeps Rev 2.0/2.1 boards compatible. Evaluated only while `GPIO 14` is high (`250 ms` blanking + 3-sample debounce); logs & alerts UI without cutting `GPIO 14`. |
 | `GPIO 14` | Output (`PULLDOWN_ENABLE`) | **Mains Power Relay** | Active-high (`1` = Relay ON, `0` = Relay OFF). Driven low immediately on boot. |
 | `GPIO 19` | USB-OTG `D-` | **Hypex USB Data -** | Claims internal USB PHY in Host mode. |
 | `GPIO 20` | USB-OTG `D+` | **Hypex USB Data +** | Use the board's `UART0` USB-bridge port for flashing & serial logs. |
@@ -78,15 +79,17 @@ Activate your ESP-IDF v5.4+ environment and run `idf.py build`:
 idf.py build
 ```
 
-*(Note: Intentional project Kconfig settings are stored in `sdkconfig.defaults`. On boards with 4 MB+ flash, you can switch `CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y` to `CONFIG_PARTITION_TABLE_TWO_OTA=y` if adding OTA updates.)*
+*(Note: `sdkconfig.defaults` targets the Rev 2.2 `ESP32-S3-WROOM-1-N16R8` with `16 MB` flash, `CONFIG_PARTITION_TABLE_TWO_OTA_LARGE=y` (`2 × 1700 KB` OTA slots, `nvs` unchanged at `0x9000` / `0x6000` so existing Wi-Fi/Eco settings survive UART reflashing), and `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`. For smaller 2 MB DevKits, switch back to `CONFIG_ESPTOOLPY_FLASHSIZE_2MB=y` + `CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y`.)*
 
 ### 2. Flash & Monitor
 
-Connect the ESP32-S3's **UART** port to your computer and flash:
+Connect the ESP32-S3's **UART** port to your computer (on the Rev 2.2 PCB, **unplug `230 V AC` first** and connect `ESP-Prog-2` to `J2`) and flash:
 
 ```powershell
 idf.py -p COMx flash monitor
 ```
+
+*(Note: `idf.py flash` updates the bootloader, partition table, `otadata`, and `ota_0` while leaving `nvs` at `0x9000` untouched, so saved Wi-Fi and Eco Sleep settings are preserved across reflashes. If flashing a smaller 4 MB/8 MB DevKit, set `CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y` / `8MB` to match its flash chip.)*
 
 ### 3. Connect to Wi-Fi (Mobile Captive Portal)
 
@@ -101,10 +104,10 @@ idf.py -p COMx flash monitor
 
 | Module | Core Affinity | Responsibility |
 | :--- | :--- | :--- |
-| `main/main.c` | Core 0 | Early GPIO safety init, deterministic subsystem init/start barrier, and FreeRTOS task-notification state broadcast coalescer. |
-| `main/power_control.c` | Core 0 | `GPIO 1/2/42` glitch-filtered & debounced trigger polling, `GPIO 14` relay control, `AUTO`/`FORCE_ON`/`FORCE_OFF` state machine, `RTC_NOINIT_ATTR` warm-reset cooldown protection, and Task Watchdog supervision. |
+| `main/main.c` | Core 0 | Early GPIO safety init, deterministic subsystem init/start barrier, OTA rollback confirmation (`esp_ota_mark_app_valid_cancel_rollback()`), and FreeRTOS task-notification state broadcast coalescer. |
+| `main/power_control.c` | Core 0 | `GPIO 1/2/42` glitch-filtered & debounced trigger polling, `GPIO 14` relay control, `GPIO 13` VBUS fault monitoring (`250 ms` blanking + 3-sample debounce), `AUTO`/`FORCE_ON`/`FORCE_OFF` state machine, `RTC_NOINIT_ATTR` warm-reset cooldown protection, and Task Watchdog supervision. |
 | `main/usb_driver.c` | Core 1 | Relay-gated `usb_host_lib_task` + `usb_driver_task` (`root_port_unpowered` + `USB_WRAP` PHY/clock gating in standby), hot-plug enumeration & endpoint/root-port recovery, in-flight guarded 64-byte interrupt transfers, and Hypex HID state codec. |
-| `main/wifi_manager.c` | Core 0 | NVS `"wifi_cfg"` credential persistence, SoftAP `UsbAmpControl-XXXX` + UDP `:53` Captive DNS onboarding, `GPIO 0` 5 s reset hold, `WIFI_PS_NONE` STA mode, and mDNS (`amp.local` + `_http._tcp`). |
+| `main/wifi_manager.c` | Core 0 | NVS `"wifi_cfg"` credential persistence, SoftAP `UsbAmpControl-XXXX` + UDP `:53` Captive DNS onboarding, `GPIO 0` 5 s reset hold, dynamic `WIFI_PS_MAX_MODEM`/`WIFI_PS_NONE` STA mode + Eco Sleep radio suspend, and mDNS (`amp.local` + `_http._tcp`). |
 | `main/blind_test.c` | Core 0 | Server-side Blind A/B & ABX test engine, preset identity masking, pop-free muted switching, and binomial *p*-value calculation. |
 | `main/web_server.c` | Core 0 | Embedded SPA & `/setup` onboarding HTTP/REST handlers (`index.html`, `index.css`, `index.js`, `onboarding.html`, `favicon.ico`), `/ws` `Origin`/`Host` validation, `httpd_queue_work` async broadcasts, and JSON RPC dispatch. |
 
