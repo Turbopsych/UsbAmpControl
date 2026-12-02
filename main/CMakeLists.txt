@@ -19,6 +19,7 @@ idf_component_register(
     "favicon.ico"
   PRIV_REQUIRES
     app_update
+    esp_app_format
     esp_driver_gpio
     esp_event
     esp_http_server

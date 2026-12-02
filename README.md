@@ -91,7 +91,19 @@ idf.py -p COMx flash monitor
 
 *(Note: `idf.py flash` updates the bootloader, partition table, `otadata`, and `ota_0` while leaving `nvs` at `0x9000` untouched, so saved Wi-Fi and Eco Sleep settings are preserved across reflashes. If flashing a smaller 4 MB/8 MB DevKit, set `CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y` / `8MB` to match its flash chip.)*
 
-### 3. Connect to Wi-Fi (Mobile Captive Portal)
+### 3. Wireless LAN OTA Updates
+
+Once flashed with the two-slot OTA partition table, you can flash future builds over Wi-Fi without opening the enclosure (requires the amplifier relay to be **OFF**):
+
+- **Web UI:** Open **`http://amp.local`**, tap **Firmware Update** in the footer, pick `build/usb_amp_control.bin`, and click **Upload & Flash**.
+- **CLI (`curl`):**
+  ```powershell
+  curl.exe -X POST --data-binary "@build/usb_amp_control.bin" -H "Content-Type: application/octet-stream" http://amp.local/api/ota/upload
+  ```
+
+The ESP32 validates the `ESP32-S3` chip ID and `"usb_amp_control"` app descriptor before erasing flash, writes into the inactive OTA slot (`ota_0` ↔ `ota_1`), verifies the image checksum, reboots, and automatically rolls back to the previous slot if the new firmware fails to start cleanly.
+
+### 4. Connect to Wi-Fi (Mobile Captive Portal)
 
 1. On first boot, connect your phone or laptop to the open **`UsbAmpControl-XXXX`** Wi-Fi network.
 2. Your device will automatically open the Wi-Fi Setup captive portal (or browse to **`http://192.168.4.1/setup`**).

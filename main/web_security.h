@@ -2,6 +2,10 @@
 #define WEB_SECURITY_H
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define WEB_OTA_MIN_HEADER_LEN 288U /* 24B image_hdr + 8B seg_hdr + 256B app_desc */
 
 /**
  * @brief Validate an HTTP Host / Origin authority against mDNS hostname,
@@ -27,5 +31,15 @@ bool web_is_allowed_origin_header(const char *origin_hdr,
  */
 bool web_parse_bounded_double_int(double d, int min_val, int max_val,
                                   int *out_val);
+
+/**
+ * @brief Validate the leading 288 bytes of an ESP-IDF firmware binary
+ *        (esp_image_header_t + esp_image_segment_header_t + esp_app_desc_t)
+ *        against expected chip ID and project name before erasing OTA flash.
+ */
+bool web_validate_ota_image_header(const uint8_t *buf, size_t len,
+                                   uint16_t expected_chip_id,
+                                   const char *expected_project_name,
+                                   char *out_version, size_t out_version_size);
 
 #endif  // WEB_SECURITY_H

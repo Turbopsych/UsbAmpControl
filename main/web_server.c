@@ -4,13 +4,20 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/socket.h>
 
 #include "cJSON.h"
+#include "esp_app_desc.h"
+#include "esp_app_format.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_ota_ops.h"
+#include "esp_pm.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "sdkconfig.h"
 #include "utf8_sanitize.h"
 #include "web_security.h"
@@ -19,13 +26,17 @@
 #define HTTPD_SERVER_CORE_ID 0
 #define HTTPD_SERVER_STACK_SIZE 8192
 #define HTTPD_DESIRED_OPEN_SOCKETS 10
-#define HTTPD_MAX_URI_HANDLERS 20
+#define HTTPD_MAX_URI_HANDLERS 24
 #define MAX_WS_CLIENTS 6
 #define WS_MAX_RX_FRAME_LEN 256
 #define WS_MAX_CONTROL_FRAME_LEN 125
 #define WIFI_API_MAX_BODY_LEN 512
 #define RECV_BODY_MAX_TIMEOUTS 2U
 #define RECV_BODY_DEADLINE_US (10LL * 1000000LL)
+#define OTA_RX_BUF_SIZE 4096U
+#define OTA_UPLOAD_DEADLINE_US (120LL * 1000000LL)
+#define OTA_MAX_CONSECUTIVE_TIMEOUTS 6U
+#define OTA_REBOOT_DELAY_US (800LL * 1000LL)
 
 #define CAPTIVE_PORTAL_SETUP_URL "http://" WIFI_SETUP_AP_IP_STR "/setup"
 
@@ -49,6 +60,10 @@ static system_state_snapshot_t s_pending_snapshot = {0};
 static bool s_has_pending_bcast = false;
 static bool s_bcast_work_queued = false;
 static bool s_prev_masked_state = false;
+static bool s_ota_in_progress = false;
+static esp_pm_lock_handle_t s_ota_no_ls_lock = NULL;
+static esp_pm_lock_handle_t s_ota_cpu_lock = NULL;
+static esp_timer_handle_t s_ota_reboot_timer = NULL;
 
 extern const uint8_t index_html_start[] asm("_binary_index_html_start");
 extern const uint8_t index_html_end[] asm("_binary_index_html_end");
@@ -1010,6 +1025,25 @@ static esp_err_t send_json_error_closing(httpd_req_t *req,
                                          const char *message) {
   (void)httpd_resp_set_hdr(req, "Connection", "close");
   (void)send_json_error(req, http_status, message);
+
+  /* Half-close TX (sends FIN after the JSON response) and briefly drain unread
+   * RX bytes so lwIP does not emit a TCP RST that wipes out the 4xx/5xx error
+   * body in browsers or CLI clients when rejecting a POST mid-stream. */
+  int fd = httpd_req_to_sockfd(req);
+  if (fd >= 0) {
+    (void)shutdown(fd, SHUT_WR);
+    char drain[256];
+    int64_t deadline_us = esp_timer_get_time() + 150000LL;
+    while (esp_timer_get_time() < deadline_us) {
+      ssize_t n = recv(fd, drain, sizeof(drain), MSG_DONTWAIT);
+      if (n == 0) {
+        break;
+      }
+      if (n < 0) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+      }
+    }
+  }
   return ESP_FAIL;
 }
 
@@ -1343,6 +1377,351 @@ static esp_err_t wifi_reset_post_handler(httpd_req_t *req) {
 }
 
 /* ========================================================================== *
+ * 5b. LAN HTTP OTA Firmware Update Endpoints                                 *
+ * ========================================================================== */
+
+static void ota_reboot_timer_cb(void *arg) {
+  (void)arg;
+  ESP_LOGI(TAG, "Rebooting into updated OTA firmware partition...");
+  esp_restart();
+}
+
+static bool is_ota_in_progress(void) {
+  bool busy = false;
+  if (s_bcast_mutex != NULL &&
+      xSemaphoreTake(s_bcast_mutex, portMAX_DELAY) == pdTRUE) {
+    busy = s_ota_in_progress;
+    xSemaphoreGive(s_bcast_mutex);
+  }
+  return busy;
+}
+
+static esp_err_t ota_info_get_handler(httpd_req_t *req) {
+  if (validate_http_api_request(req, false) != ESP_OK) {
+    return ESP_OK;
+  }
+  power_control_notify_activity();
+  wifi_manager_notify_client_activity();
+
+  const esp_app_desc_t *app_desc = esp_app_get_description();
+  const esp_partition_t *running = esp_ota_get_running_partition();
+  const esp_partition_t *next = esp_ota_get_next_update_partition(NULL);
+
+  cJSON *root = cJSON_CreateObject();
+  if (root == NULL) {
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Out of memory");
+  }
+
+  cJSON_AddBoolToObject(root, "ok", true);
+  cJSON_AddStringToObject(root, "project_name",
+                          (app_desc != NULL) ? app_desc->project_name : "");
+  cJSON_AddStringToObject(root, "version",
+                          (app_desc != NULL) ? app_desc->version : "");
+  cJSON_AddStringToObject(root, "idf_ver",
+                          (app_desc != NULL) ? app_desc->idf_ver : "");
+  cJSON_AddStringToObject(root, "build_date",
+                          (app_desc != NULL) ? app_desc->date : "");
+  cJSON_AddStringToObject(root, "build_time",
+                          (app_desc != NULL) ? app_desc->time : "");
+  cJSON_AddStringToObject(root, "running_partition",
+                          (running != NULL) ? running->label : "");
+  cJSON_AddStringToObject(root, "next_partition",
+                          (next != NULL) ? next->label : "");
+  cJSON_AddNumberToObject(root, "max_size",
+                          (next != NULL) ? (double)next->size : 0.0);
+  cJSON_AddBoolToObject(root, "relay_on", power_control_is_powered_on());
+  cJSON_AddBoolToObject(root, "ota_in_progress", is_ota_in_progress());
+  return send_json_response(req, "200 OK", root);
+}
+
+static esp_err_t ota_upload_post_handler(httpd_req_t *req) {
+  if (validate_http_api_request(req, false) != ESP_OK) {
+    return ESP_FAIL;
+  }
+
+  /* Require non-simple Content-Type (defense-in-depth alongside Host/Origin
+   * validation against cross-origin browser form/fetch posts). */
+  char content_type[64] = {0};
+  if (httpd_req_get_hdr_value_str(req, "Content-Type", content_type,
+                                  sizeof(content_type)) != ESP_OK ||
+      strncasecmp(content_type, "application/octet-stream", 24) != 0) {
+    return send_json_error_closing(
+        req, "400 Bad Request",
+        "Content-Type must be application/octet-stream.");
+  }
+
+  if (power_control_is_powered_on()) {
+    return send_json_error_closing(
+        req, "409 Conflict",
+        "Turn amplifier OFF before starting a firmware update.");
+  }
+  if (blind_test_is_active()) {
+    return send_json_error_closing(
+        req, "409 Conflict",
+        "Stop active blind test before starting a firmware update.");
+  }
+
+  bool acquired = false;
+  if (s_bcast_mutex != NULL &&
+      xSemaphoreTake(s_bcast_mutex, portMAX_DELAY) == pdTRUE) {
+    if (!s_ota_in_progress) {
+      s_ota_in_progress = true;
+      acquired = true;
+    }
+    xSemaphoreGive(s_bcast_mutex);
+  }
+  if (!acquired) {
+    return send_json_error_closing(req, "409 Conflict",
+                                   "Firmware update already in progress.");
+  }
+
+  const char *http_status = "500 Internal Server Error";
+  const char *err_msg = "Firmware update failed.";
+  bool pm_locked = false;
+  bool ota_started = false;
+  esp_ota_handle_t ota_hdl = 0;
+  uint8_t *rx_buf = NULL;
+  char new_version[32] = {0};
+
+  const esp_partition_t *update_part = esp_ota_get_next_update_partition(NULL);
+  const esp_app_desc_t *running_desc = esp_app_get_description();
+  if (update_part == NULL || running_desc == NULL) {
+    http_status = "500 Internal Server Error";
+    err_msg = "No OTA update partition available.";
+    goto fail;
+  }
+
+  if (req->content_len < WEB_OTA_MIN_HEADER_LEN) {
+    http_status = "400 Bad Request";
+    err_msg = "Firmware image is empty or too small.";
+    goto fail;
+  }
+  if (req->content_len > update_part->size) {
+    http_status = "413 Payload Too Large";
+    err_msg = "Firmware binary exceeds OTA partition size.";
+    goto fail;
+  }
+
+  rx_buf = (uint8_t *)malloc(OTA_RX_BUF_SIZE);
+  if (rx_buf == NULL) {
+    http_status = "500 Internal Server Error";
+    err_msg = "Out of memory allocating OTA buffer.";
+    goto fail;
+  }
+
+  /* Hold 240 MHz / No-Light-Sleep during flash writes and keep Eco Sleep away */
+  if (s_ota_no_ls_lock != NULL) {
+    (void)esp_pm_lock_acquire(s_ota_no_ls_lock);
+  }
+  if (s_ota_cpu_lock != NULL) {
+    (void)esp_pm_lock_acquire(s_ota_cpu_lock);
+  }
+  pm_locked = true;
+  power_control_notify_activity();
+  wifi_manager_notify_client_activity();
+
+  ESP_LOGI(TAG, "Starting LAN OTA upload (%zu bytes -> partition '%s')...",
+           req->content_len, update_part->label);
+
+  uint8_t hdr_buf[WEB_OTA_MIN_HEADER_LEN];
+  size_t hdr_len = 0U;
+  size_t total_rx = 0U;
+  size_t since_notify = 0U;
+  unsigned consec_timeouts = 0U;
+  int64_t start_us = esp_timer_get_time();
+
+  while (total_rx < req->content_len) {
+    if ((esp_timer_get_time() - start_us) >= OTA_UPLOAD_DEADLINE_US) {
+      http_status = "408 Request Timeout";
+      err_msg = "Firmware upload timed out.";
+      goto fail;
+    }
+
+    size_t remaining = req->content_len - total_rx;
+    size_t want = (remaining < OTA_RX_BUF_SIZE) ? remaining : OTA_RX_BUF_SIZE;
+    int ret = httpd_req_recv(req, (char *)rx_buf, want);
+    if (ret == HTTPD_SOCK_ERR_TIMEOUT) {
+      if (++consec_timeouts >= OTA_MAX_CONSECUTIVE_TIMEOUTS) {
+        http_status = "408 Request Timeout";
+        err_msg = "Firmware upload stalled.";
+        goto fail;
+      }
+      continue;
+    }
+    if (ret <= 0) {
+      http_status = "400 Bad Request";
+      err_msg = "Connection interrupted during firmware upload.";
+      goto fail;
+    }
+
+    consec_timeouts = 0U;
+    size_t chunk_len = (size_t)ret;
+    total_rx += chunk_len;
+    since_notify += chunk_len;
+
+    if (!ota_started) {
+      size_t hdr_need = WEB_OTA_MIN_HEADER_LEN - hdr_len;
+      size_t hdr_take = (chunk_len < hdr_need) ? chunk_len : hdr_need;
+      memcpy(&hdr_buf[hdr_len], rx_buf, hdr_take);
+      hdr_len += hdr_take;
+
+      if (hdr_len == WEB_OTA_MIN_HEADER_LEN) {
+        if (!web_validate_ota_image_header(hdr_buf, hdr_len,
+                                           ESP_CHIP_ID_ESP32S3,
+                                           running_desc->project_name,
+                                           new_version, sizeof(new_version))) {
+          ESP_LOGW(TAG, "Rejected invalid OTA image header.");
+          http_status = "400 Bad Request";
+          err_msg =
+              "Invalid firmware binary (expected ESP32-S3 usb_amp_control image).";
+          goto fail;
+        }
+
+        esp_err_t begin_err = esp_ota_begin(
+            update_part, OTA_WITH_SEQUENTIAL_WRITES, &ota_hdl);
+        if (begin_err != ESP_OK) {
+          ESP_LOGE(TAG, "esp_ota_begin failed: %s", esp_err_to_name(begin_err));
+          http_status = "500 Internal Server Error";
+          err_msg = "Failed to initialize OTA flash partition.";
+          goto fail;
+        }
+        ota_started = true;
+
+        esp_err_t w_err = esp_ota_write(ota_hdl, hdr_buf, hdr_len);
+        if (w_err != ESP_OK) {
+          ESP_LOGE(TAG, "esp_ota_write (header) failed: %s",
+                   esp_err_to_name(w_err));
+          http_status = "500 Internal Server Error";
+          err_msg = "Failed writing firmware header to flash.";
+          goto fail;
+        }
+
+        size_t tail_len = chunk_len - hdr_take;
+        if (tail_len > 0U) {
+          w_err = esp_ota_write(ota_hdl, rx_buf + hdr_take, tail_len);
+          if (w_err != ESP_OK) {
+            ESP_LOGE(TAG, "esp_ota_write (tail) failed: %s",
+                     esp_err_to_name(w_err));
+            http_status = "500 Internal Server Error";
+            err_msg = "Failed writing firmware chunk to flash.";
+            goto fail;
+          }
+        }
+      }
+    } else {
+      esp_err_t w_err = esp_ota_write(ota_hdl, rx_buf, chunk_len);
+      if (w_err != ESP_OK) {
+        ESP_LOGE(TAG, "esp_ota_write failed at %zu bytes: %s", total_rx,
+                 esp_err_to_name(w_err));
+        http_status = "500 Internal Server Error";
+        err_msg = "Failed writing firmware to flash.";
+        goto fail;
+      }
+    }
+
+    if (since_notify >= 65536U) {
+      since_notify = 0U;
+      power_control_notify_activity();
+      wifi_manager_notify_client_activity();
+      vTaskDelay(1);
+    }
+  }
+
+  /* Guard against a 12V trigger turning the mains relay ON mid-upload */
+  if (power_control_is_powered_on()) {
+    ESP_LOGW(TAG, "Amplifier powered on during OTA upload; aborting reboot.");
+    http_status = "409 Conflict";
+    err_msg = "Amplifier powered on during upload; update canceled.";
+    goto fail;
+  }
+
+  esp_err_t end_err = esp_ota_end(ota_hdl);
+  ota_started = false; /* esp_ota_end always releases handle */
+  if (end_err != ESP_OK) {
+    ESP_LOGE(TAG, "esp_ota_end verification failed: %s",
+             esp_err_to_name(end_err));
+    http_status = "400 Bad Request";
+    err_msg = (end_err == ESP_ERR_OTA_VALIDATE_FAILED)
+                  ? "Firmware image checksum/validation failed."
+                  : "Failed to finalize OTA firmware image.";
+    goto fail;
+  }
+
+  esp_err_t boot_err = esp_ota_set_boot_partition(update_part);
+  if (boot_err != ESP_OK) {
+    ESP_LOGE(TAG, "esp_ota_set_boot_partition failed: %s",
+             esp_err_to_name(boot_err));
+    http_status = "500 Internal Server Error";
+    err_msg = "Failed to switch boot partition.";
+    goto fail;
+  }
+
+  free(rx_buf);
+  rx_buf = NULL;
+  if (pm_locked) {
+    if (s_ota_cpu_lock != NULL) {
+      (void)esp_pm_lock_release(s_ota_cpu_lock);
+    }
+    if (s_ota_no_ls_lock != NULL) {
+      (void)esp_pm_lock_release(s_ota_no_ls_lock);
+    }
+  }
+
+  ESP_LOGI(TAG,
+           "LAN OTA complete (%zu bytes, version '%s' -> '%s'); rebooting in "
+           "800 ms.",
+           total_rx, new_version, update_part->label);
+
+  char safe_ver[32];
+  sanitize_utf8_string(new_version, safe_ver, sizeof(safe_ver));
+
+  cJSON *resp = cJSON_CreateObject();
+  if (resp != NULL) {
+    cJSON_AddBoolToObject(resp, "ok", true);
+    cJSON_AddStringToObject(resp, "partition", update_part->label);
+    cJSON_AddStringToObject(resp, "version", safe_ver);
+    cJSON_AddNumberToObject(resp, "bytes", (double)total_rx);
+    cJSON_AddBoolToObject(resp, "rebooting", true);
+    (void)httpd_resp_set_hdr(req, "Connection", "close");
+    (void)send_json_response(req, "200 OK", resp);
+  } else {
+    (void)httpd_resp_set_hdr(req, "Connection", "close");
+    (void)httpd_resp_send(req, "{\"ok\":true,\"rebooting\":true}",
+                          HTTPD_RESP_USE_STRLEN);
+  }
+
+  /* Keep s_ota_in_progress = true until reboot completes */
+  if (s_ota_reboot_timer != NULL &&
+      esp_timer_start_once(s_ota_reboot_timer, OTA_REBOOT_DELAY_US) == ESP_OK) {
+    return ESP_OK;
+  }
+  vTaskDelay(pdMS_TO_TICKS(500));
+  esp_restart();
+  return ESP_OK;
+
+fail:
+  if (ota_started) {
+    (void)esp_ota_abort(ota_hdl);
+  }
+  free(rx_buf);
+  if (pm_locked) {
+    if (s_ota_cpu_lock != NULL) {
+      (void)esp_pm_lock_release(s_ota_cpu_lock);
+    }
+    if (s_ota_no_ls_lock != NULL) {
+      (void)esp_pm_lock_release(s_ota_no_ls_lock);
+    }
+  }
+  if (s_bcast_mutex != NULL &&
+      xSemaphoreTake(s_bcast_mutex, portMAX_DELAY) == pdTRUE) {
+    s_ota_in_progress = false;
+    xSemaphoreGive(s_bcast_mutex);
+  }
+  return send_json_error_closing(req, http_status, err_msg);
+}
+
+/* ========================================================================== *
  * 6. Static Embedded Asset HTTP Handlers & Server Lifecycle                  *
  * ========================================================================== */
 
@@ -1396,6 +1775,18 @@ esp_err_t web_server_init(void) {
   s_has_pending_bcast = false;
   s_bcast_work_queued = false;
   s_prev_masked_state = false;
+  s_ota_in_progress = false;
+
+  (void)esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "ota_ls",
+                           &s_ota_no_ls_lock);
+  (void)esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "ota_cpu", &s_ota_cpu_lock);
+  if (s_ota_reboot_timer == NULL) {
+    const esp_timer_create_args_t reboot_timer_args = {
+        .callback = ota_reboot_timer_cb,
+        .name = "ota_reboot",
+    };
+    (void)esp_timer_create(&reboot_timer_args, &s_ota_reboot_timer);
+  }
   return ESP_OK;
 }
 
@@ -1450,6 +1841,12 @@ esp_err_t web_server_start(void) {
       {.uri = "/api/wifi/reset",
        .method = HTTP_POST,
        .handler = wifi_reset_post_handler},
+      {.uri = "/api/ota/info",
+       .method = HTTP_GET,
+       .handler = ota_info_get_handler},
+      {.uri = "/api/ota/upload",
+       .method = HTTP_POST,
+       .handler = ota_upload_post_handler},
       {.uri = "/generate_204",
        .method = HTTP_GET,
        .handler = captive_probe_get_handler},

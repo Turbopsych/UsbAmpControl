@@ -178,3 +178,60 @@ bool web_parse_bounded_double_int(double d, int min_val, int max_val,
   *out_val = iv;
   return true;
 }
+
+bool web_validate_ota_image_header(const uint8_t *buf, size_t len,
+                                   uint16_t expected_chip_id,
+                                   const char *expected_project_name,
+                                   char *out_version, size_t out_version_size) {
+  if (out_version != NULL && out_version_size > 0U) {
+    out_version[0] = '\0';
+  }
+  if (buf == NULL || len < WEB_OTA_MIN_HEADER_LEN ||
+      expected_project_name == NULL || expected_project_name[0] == '\0') {
+    return false;
+  }
+
+  /* Byte 0: ESP_IMAGE_HEADER_MAGIC (0xE9) */
+  if (buf[0] != 0xE9U) {
+    return false;
+  }
+
+  /* Bytes 12..13: little-endian esp_chip_id_t (e.g., 9 = ESP32-S3) */
+  uint16_t chip_id = (uint16_t)buf[12] | ((uint16_t)buf[13] << 8);
+  if (chip_id != expected_chip_id) {
+    return false;
+  }
+
+  /* Bytes 32..35: ESP_APP_DESC_MAGIC_WORD (0xABCD5432 little-endian) */
+  uint32_t app_magic = (uint32_t)buf[32] | ((uint32_t)buf[33] << 8) |
+                       ((uint32_t)buf[34] << 16) | ((uint32_t)buf[35] << 24);
+  if (app_magic != 0xABCD5432UL) {
+    return false;
+  }
+
+  /* Bytes 80..111: project_name[32] — must be NUL-terminated and exact match */
+  const char *proj_field = (const char *)&buf[80];
+  size_t proj_len = 0U;
+  while (proj_len < 32U && proj_field[proj_len] != '\0') {
+    proj_len++;
+  }
+  if (proj_len == 32U || strlen(expected_project_name) != proj_len ||
+      memcmp(proj_field, expected_project_name, proj_len) != 0) {
+    return false;
+  }
+
+  /* Bytes 48..79: version[32] */
+  if (out_version != NULL && out_version_size > 0U) {
+    const char *ver_field = (const char *)&buf[48];
+    size_t ver_len = 0U;
+    while (ver_len < 32U && ver_field[ver_len] != '\0') {
+      ver_len++;
+    }
+    size_t copy_len =
+        (ver_len < (out_version_size - 1U)) ? ver_len : (out_version_size - 1U);
+    memcpy(out_version, ver_field, copy_len);
+    out_version[copy_len] = '\0';
+  }
+
+  return true;
+}

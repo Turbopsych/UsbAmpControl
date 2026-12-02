@@ -394,6 +394,58 @@
             </div>
         </div>
 
+        <!-- Firmware Update (LAN OTA) View -->
+        <div id="otaView" style="display:none;">
+            <h2>Firmware Update</h2>
+            <div class="control-group">
+                <h3>Controller Firmware</h3>
+                <dl class="device-info-grid">
+                    <div class="device-info-row">
+                        <dt>Version</dt>
+                        <dd id="otaCurrentVersion">--</dd>
+                    </div>
+                    <div class="device-info-row">
+                        <dt>Build</dt>
+                        <dd id="otaBuildDate">--</dd>
+                    </div>
+                    <div class="device-info-row">
+                        <dt>Active Slot</dt>
+                        <dd id="otaRunningPart">--</dd>
+                    </div>
+                    <div class="device-info-row">
+                        <dt>Target Slot</dt>
+                        <dd id="otaNextPart">--</dd>
+                    </div>
+                </dl>
+            </div>
+
+            <div class="control-group">
+                <h3>Upload Binary (.bin)</h3>
+                <p id="otaRelayWarning" class="inline-hint" role="status" hidden>
+                    Turn amplifier OFF before uploading firmware so the reboot does not interrupt audio.
+                </p>
+                <div class="ota-file-row">
+                    <input type="file" id="otaFileInput" accept=".bin,application/octet-stream">
+                </div>
+                <p id="otaFileMeta" class="label-description ota-meta">Select usb_amp_control.bin from your build folder.</p>
+
+                <div id="otaProgressWrap" class="ota-progress-wrap" hidden>
+                    <div class="ota-progress-track">
+                        <div id="otaProgressBar" class="ota-progress-bar" style="width:0%"></div>
+                    </div>
+                    <p id="otaStatusText" class="ota-status-text" role="status" aria-live="polite"></p>
+                </div>
+
+                <p id="otaErrorMsg" class="validation-error" role="alert" hidden></p>
+                <p id="otaSuccessMsg" class="ota-success-msg" role="status" aria-live="polite" hidden></p>
+            </div>
+
+            <div class="btn-group">
+                <button id="otaUploadBtn" type="button" class="primary-btn" disabled>Upload &amp; Flash</button>
+                <button id="otaBackBtn" type="button" class="nav-btn">Back to Main Control</button>
+            </div>
+        </div>
+
         <footer id="appFooter" class="app-footer">
             <a id="wifiSetupLink" href="/setup" class="wifi-setup-link">
                 <svg class="wifi-icon" viewBox="0 0 24 24" width="15" height="15" fill="none"
@@ -406,6 +458,16 @@
                 </svg>
                 <span>Wi-Fi Setup</span>
             </a>
+            <button id="openOtaViewBtn" type="button" class="wifi-setup-link footer-link-btn">
+                <svg class="wifi-icon" viewBox="0 0 24 24" width="15" height="15" fill="none"
+                    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                    aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                    <polyline points="17 8 12 3 7 8"></polyline>
+                    <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+                <span>Firmware Update</span>
+            </button>
         </footer>
 
     </main>

@@ -13,6 +13,7 @@
         'abxControlView',
         'abxActiveView',
         'abxResultsView',
+        'otaView',
     ];
 
     const POWER_MODE = {
@@ -202,7 +203,9 @@
             const footerEl = document.getElementById('appFooter');
             if (footerEl) {
                 footerEl.hidden =
-                    targetViewId === 'abActiveView' || targetViewId === 'abxActiveView';
+                    targetViewId === 'abActiveView' ||
+                    targetViewId === 'abxActiveView' ||
+                    targetViewId === 'otaView';
             }
 
             const enteringAbActive =
@@ -282,6 +285,7 @@
             }
 
             document.body.classList.toggle('connected', ampReady);
+            OtaController.syncUi();
         },
     };
 
@@ -355,6 +359,7 @@
             this.syncCountdownTimer();
             this.renderStatusBadge();
             this.renderVbusFault();
+            OtaController.syncUi();
         },
 
         renderVbusFault() {
@@ -1721,6 +1726,7 @@
             this.syncHeartbeat();
             PowerControls.renderStatusBadge();
             Router.syncControlStates();
+            OtaController.onReconnect();
             this.sendCommand('get_state', 0);
         },
 
@@ -2076,6 +2082,303 @@
     };
 
     /* ====================================================================== *
+     * 7b. LAN HTTP OTA Firmware Update Controller                            *
+     * ====================================================================== */
+
+    const OtaController = {
+        isUploading: false,
+        awaitingReboot: false,
+        maxSize: 1740800,
+        selectedFile: null,
+
+        init() {
+            const openBtn = document.getElementById('openOtaViewBtn');
+            const backBtn = document.getElementById('otaBackBtn');
+            const fileInput = document.getElementById('otaFileInput');
+            const uploadBtn = document.getElementById('otaUploadBtn');
+
+            if (openBtn) {
+                openBtn.addEventListener('click', () => this.open());
+            }
+            if (backBtn) {
+                backBtn.addEventListener('click', () => {
+                    if (!this.isUploading && !this.awaitingReboot) {
+                        Router.switchView('mainControlView');
+                    }
+                });
+            }
+            if (fileInput) {
+                fileInput.addEventListener('change', (event) => {
+                    const files = event.currentTarget.files;
+                    this.selectedFile = files && files.length > 0 ? files[0] : null;
+                    this.clearMessages();
+                    this.renderFileMeta();
+                    this.syncUi();
+                });
+            }
+            if (uploadBtn) {
+                uploadBtn.addEventListener('click', () => this.startUpload());
+            }
+        },
+
+        open() {
+            this.clearMessages();
+            const wrap = document.getElementById('otaProgressWrap');
+            if (wrap && !this.isUploading && !this.awaitingReboot) {
+                wrap.hidden = true;
+            }
+            Router.switchView('otaView');
+            this.refreshInfo();
+            this.syncUi();
+        },
+
+        clearMessages() {
+            const errEl = document.getElementById('otaErrorMsg');
+            const okEl = document.getElementById('otaSuccessMsg');
+            if (errEl) {
+                errEl.hidden = true;
+                errEl.textContent = '';
+            }
+            if (okEl) {
+                okEl.hidden = true;
+                okEl.textContent = '';
+            }
+        },
+
+        showError(msg) {
+            const errEl = document.getElementById('otaErrorMsg');
+            const okEl = document.getElementById('otaSuccessMsg');
+            if (okEl) {
+                okEl.hidden = true;
+            }
+            if (errEl) {
+                errEl.textContent = msg;
+                errEl.hidden = false;
+            }
+        },
+
+        showSuccess(msg) {
+            const errEl = document.getElementById('otaErrorMsg');
+            const okEl = document.getElementById('otaSuccessMsg');
+            if (errEl) {
+                errEl.hidden = true;
+            }
+            if (okEl) {
+                okEl.textContent = msg;
+                okEl.hidden = false;
+            }
+        },
+
+        formatKb(bytes) {
+            return `${(bytes / 1024).toFixed(1)} KB`;
+        },
+
+        renderFileMeta() {
+            const metaEl = document.getElementById('otaFileMeta');
+            if (!metaEl) {
+                return;
+            }
+            if (!this.selectedFile) {
+                metaEl.textContent = 'Select usb_amp_control.bin from your build folder.';
+                return;
+            }
+            const maxKb = this.maxSize > 0 ? ` / max ${this.formatKb(this.maxSize)}` : '';
+            metaEl.textContent = `${this.selectedFile.name} (${this.formatKb(this.selectedFile.size)}${maxKb})`;
+        },
+
+        refreshInfo() {
+            const isLocalMock =
+                window.location.hostname === '127.0.0.1' ||
+                window.location.hostname === 'localhost';
+            if (isLocalMock) {
+                this.applyInfo({
+                    version: 'dev-mock',
+                    build_date: 'local',
+                    build_time: '',
+                    running_partition: 'ota_0',
+                    next_partition: 'ota_1',
+                    max_size: 1740800,
+                });
+                return;
+            }
+            fetch('/api/ota/info', { cache: 'no-store' })
+                .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
+                .then((data) => {
+                    if (data && data.ok) {
+                        this.applyInfo(data);
+                    }
+                })
+                .catch(() => {
+                    /* Leave existing placeholders if offline */
+                });
+        },
+
+        applyInfo(info) {
+            const verEl = document.getElementById('otaCurrentVersion');
+            const buildEl = document.getElementById('otaBuildDate');
+            const runEl = document.getElementById('otaRunningPart');
+            const nextEl = document.getElementById('otaNextPart');
+            if (Number(info.max_size) > 0) {
+                this.maxSize = Number(info.max_size);
+            }
+            if (verEl) {
+                verEl.textContent = info.version || '--';
+            }
+            if (buildEl) {
+                buildEl.textContent =
+                    info.build_date
+                        ? `${info.build_date}${info.build_time ? ` ${info.build_time}` : ''}`
+                        : '--';
+            }
+            if (runEl) {
+                runEl.textContent = info.running_partition || '--';
+            }
+            if (nextEl) {
+                nextEl.textContent = info.next_partition
+                    ? `${info.next_partition} (${Math.round(this.maxSize / 1024)} KB)`
+                    : '--';
+            }
+            this.renderFileMeta();
+            this.syncUi();
+        },
+
+        syncUi() {
+            const relayWarn = document.getElementById('otaRelayWarning');
+            const uploadBtn = document.getElementById('otaUploadBtn');
+            const fileInput = document.getElementById('otaFileInput');
+            const backBtn = document.getElementById('otaBackBtn');
+            const busy = this.isUploading || this.awaitingReboot;
+
+            if (relayWarn) {
+                relayWarn.hidden = !AppState.power.relayOn;
+            }
+            if (fileInput) {
+                fileInput.disabled = busy;
+            }
+            if (backBtn) {
+                backBtn.disabled = busy;
+            }
+            if (uploadBtn) {
+                const fileOk =
+                    this.selectedFile !== null &&
+                    this.selectedFile.size > 0 &&
+                    (this.maxSize === 0 || this.selectedFile.size <= this.maxSize);
+                uploadBtn.disabled =
+                    busy || !AppState.wsConnected || AppState.power.relayOn || !fileOk;
+            }
+        },
+
+        setProgress(pct, text) {
+            const wrap = document.getElementById('otaProgressWrap');
+            const bar = document.getElementById('otaProgressBar');
+            const statusEl = document.getElementById('otaStatusText');
+            if (wrap) {
+                wrap.hidden = false;
+            }
+            if (bar) {
+                bar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+            }
+            if (statusEl) {
+                statusEl.textContent = text;
+            }
+        },
+
+        startUpload() {
+            if (this.isUploading || this.awaitingReboot || !this.selectedFile) {
+                return;
+            }
+            if (AppState.power.relayOn) {
+                this.showError('Turn amplifier OFF before uploading firmware.');
+                return;
+            }
+            if (this.maxSize > 0 && this.selectedFile.size > this.maxSize) {
+                this.showError(
+                    `File exceeds OTA slot limit (${this.formatKb(this.maxSize)}).`
+                );
+                return;
+            }
+
+            this.clearMessages();
+            this.isUploading = true;
+            this.syncUi();
+            this.setProgress(0, 'Starting upload…');
+
+            const file = this.selectedFile;
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', '/api/ota/upload', true);
+            xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+            xhr.timeout = 125000;
+
+            xhr.upload.onprogress = (ev) => {
+                if (ev.lengthComputable && ev.total > 0) {
+                    const pct = Math.round((ev.loaded / ev.total) * 100);
+                    const text =
+                        pct >= 100
+                            ? 'Verifying image checksum…'
+                            : `Uploading… ${pct}% (${this.formatKb(ev.loaded)} / ${this.formatKb(ev.total)})`;
+                    this.setProgress(pct, text);
+                }
+            };
+
+            xhr.onload = () => {
+                this.isUploading = false;
+                let data = null;
+                try {
+                    data = JSON.parse(xhr.responseText);
+                } catch (_) {
+                    data = null;
+                }
+
+                if (xhr.status >= 200 && xhr.status < 300 && data && data.ok) {
+                    this.awaitingReboot = true;
+                    this.setProgress(100, 'Rebooting into updated firmware…');
+                    this.showSuccess(
+                        `Flashed ${data.version || 'firmware'} to ${data.partition || 'next slot'}. Waiting for controller to reconnect…`
+                    );
+                    this.syncUi();
+                } else {
+                    const errMsg =
+                        (data && data.error) ||
+                        `Firmware upload failed (HTTP ${xhr.status}).`;
+                    this.showError(errMsg);
+                    this.syncUi();
+                }
+            };
+
+            xhr.onerror = () => {
+                this.isUploading = false;
+                this.showError('Network error during firmware upload.');
+                this.syncUi();
+            };
+
+            xhr.ontimeout = () => {
+                this.isUploading = false;
+                this.showError('Firmware upload timed out.');
+                this.syncUi();
+            };
+
+            xhr.send(file);
+        },
+
+        onReconnect() {
+            if (!this.awaitingReboot) {
+                return;
+            }
+            this.awaitingReboot = false;
+            this.selectedFile = null;
+            const fileInput = document.getElementById('otaFileInput');
+            if (fileInput) {
+                fileInput.value = '';
+            }
+            this.renderFileMeta();
+            this.setProgress(100, 'Reconnect complete.');
+            this.showSuccess('Firmware update complete — controller is back online!');
+            this.refreshInfo();
+            this.syncUi();
+        },
+    };
+
+    /* ====================================================================== *
      * 8. Application Bootstrap                                               *
      * ====================================================================== */
 
@@ -2083,6 +2386,7 @@
         PowerControls.init();
         AmpControls.init();
         BlindTestController.init();
+        OtaController.init();
         AmpControls.syncBoostUi();
         Router.syncControlStates();
         WsClient.init();

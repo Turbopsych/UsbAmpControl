@@ -108,9 +108,58 @@ static void test_bounded_double_int_parser(void) {
   TEST_ASSERT(!web_parse_bounded_double_int((double)INFINITY, -9600, 1800, &out));
 }
 
+static void test_ota_image_header_validation(void) {
+  uint8_t hdr[WEB_OTA_MIN_HEADER_LEN];
+  memset(hdr, 0, sizeof(hdr));
+  hdr[0] = 0xE9U; /* ESP_IMAGE_HEADER_MAGIC */
+  hdr[12] = 0x09U; /* ESP_CHIP_ID_ESP32S3 (LE) */
+  hdr[13] = 0x00U;
+  /* ESP_APP_DESC_MAGIC_WORD = 0xABCD5432 (LE) at offset 32 */
+  hdr[32] = 0x32U;
+  hdr[33] = 0x54U;
+  hdr[34] = 0xCDU;
+  hdr[35] = 0xABU;
+  memcpy(&hdr[48], "1.2.3-rev22", 11U);
+  memcpy(&hdr[80], "usb_amp_control", 15U);
+
+  char ver[32] = {0};
+  TEST_ASSERT(web_validate_ota_image_header(hdr, sizeof(hdr), 9U,
+                                            "usb_amp_control", ver,
+                                            sizeof(ver)));
+  TEST_ASSERT_STR_EQ(ver, "1.2.3-rev22");
+
+  /* Reject short buffer */
+  TEST_ASSERT(!web_validate_ota_image_header(hdr, WEB_OTA_MIN_HEADER_LEN - 1U,
+                                             9U, "usb_amp_control", ver,
+                                             sizeof(ver)));
+  TEST_ASSERT_STR_EQ(ver, "");
+
+  /* Reject wrong chip ID (e.g. ESP32 = 0) */
+  hdr[12] = 0x00U;
+  TEST_ASSERT(!web_validate_ota_image_header(hdr, sizeof(hdr), 9U,
+                                             "usb_amp_control", NULL, 0U));
+  hdr[12] = 0x09U;
+
+  /* Reject wrong project name */
+  TEST_ASSERT(!web_validate_ota_image_header(hdr, sizeof(hdr), 9U,
+                                             "other_firmware", NULL, 0U));
+
+  /* Reject bad app_desc magic */
+  hdr[32] = 0x00U;
+  TEST_ASSERT(!web_validate_ota_image_header(hdr, sizeof(hdr), 9U,
+                                             "usb_amp_control", NULL, 0U));
+  hdr[32] = 0x32U;
+
+  /* Reject bad image magic */
+  hdr[0] = 0x00U;
+  TEST_ASSERT(!web_validate_ota_image_header(hdr, sizeof(hdr), 9U,
+                                             "usb_amp_control", NULL, 0U));
+}
+
 int main(void) {
   RUN_TEST(test_utf8_valid_and_malformed_sequences);
   RUN_TEST(test_host_and_origin_validation);
   RUN_TEST(test_bounded_double_int_parser);
+  RUN_TEST(test_ota_image_header_validation);
   TEST_MAIN_END("test_utf8_and_security");
 }
