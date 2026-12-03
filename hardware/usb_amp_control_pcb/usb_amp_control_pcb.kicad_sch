@@ -5,7 +5,7 @@
 	(uuid "e5b42a10-4c91-4d30-9f00-000000000001")
 	(paper "A2")
 	(title_block
-		(title "UsbAmpControl Rev 2.3 — 5V PSU, 230V DPDT Relay & 3x 12V Trigger")
+		(title "UsbAmpControl Rev 2.3 — 5V PSU, DPDT Relay & 12V Triggers")
 		(date "2026-04-20")
 		(rev "2.3")
 		(company "UsbAmpControl (ESP32-S3-WROOM-1-N16R8 Hypex Fusion Controller)")
@@ -6107,7 +6107,7 @@
 		)
 		(uuid "67324ab5-d0d7-5a5b-98e4-085d2ae3028f")
 	)
-	(text "Buck VOUT = 0.60V * (1 + 150k / 33k) = 3.327V (C21 = 10 pF C_FF across R14, L1 = 2.2 uH, 44.2 uF total +3V3).\nU9 TPS2553DBVR (fed from /+5V_PSU, EN = GPIO21, FAULT# = GPIO13) limits VBUS <= 209 mA (R16 = 150k) with latched shutoff."
+	(text "Buck VOUT = 0.60V * (1 + 150k / 33k) = 3.327V\n(C21 = 10 pF C_FF across R14, L1 = 2.2 uH, 44.2 uF +3V3).\nU9 TPS2553DBVR (from /+5V_PSU, EN = GPIO21, FAULT# = GPIO13)\nlimits VBUS <= 209 mA (R16 = 150k) with latched shutoff."
 		(exclude_from_sim no)
 		(at 200.66 355.6 0)
 		(effects
@@ -6178,7 +6178,7 @@
 		)
 		(uuid "d39618f9-01e5-5751-8840-11bab3fd74c0")
 	)
-	(text "6. USB-A Host, USBLC6 ESD, TPS2553 Switch (GPIO21 EN / GPIO13 FLT) & ESP-Prog-2"
+	(text "6. USB-A Host, USBLC6 ESD, TPS2553 Switch & ESP-Prog-2"
 		(exclude_from_sim no)
 		(at 447.04 163.83 0)
 		(effects

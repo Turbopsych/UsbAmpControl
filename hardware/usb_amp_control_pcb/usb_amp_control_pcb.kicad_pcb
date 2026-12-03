@@ -8,7 +8,7 @@
 	)
 	(paper "A4")
 	(title_block
-		(title "UsbAmpControl Rev 2.3 — 5V PSU, 230V DPDT Relay & 3x 12V Trigger")
+		(title "UsbAmpControl Rev 2.3 — 5V PSU, DPDT Relay & 12V Triggers")
 		(date "2026-04-20")
 		(rev "2.3")
 		(company "UsbAmpControl")
@@ -4234,7 +4234,7 @@
 			(uuid "b2e6d14c-2d3f-4954-a304-5e6929ce6622")
 		)
 		(embedded_fonts no)
-		(model "${KICAD10_3DMODEL_DIR}/Package_TO_SOT_SMD.3dshapes/SOT-583-8.step"
+		(model "${KIPRJMOD}/3dmodels/SOT-583-8.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -14092,7 +14092,7 @@
 			(uuid "f5764644-de4b-46a7-a9be-e47584cdc00e")
 		)
 		(embedded_fonts no)
-		(model "${KICAD10_3DMODEL_DIR}/Inductor_SMD.3dshapes/L_Changjiang_FXL0420.step"
+		(model "${KIPRJMOD}/3dmodels/L_Changjiang_FXL0420.step"
 			(offset
 				(xyz 0 0 0)
 			)
