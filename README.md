@@ -24,8 +24,8 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
   - **Mute, HFD Device Info & Live Health Telemetry:** Instant mute toggle and live top-of-page **Device info** readout matching Hypex Filter Design (`Name`: `DSP3-213 (FusionAmp)`, `Productcode`: `FA122`–`FA503`, `FW Version`: bundle e.g. `5.83`, active `DSP filename`, amplifier & SMPS `Temperatures`, and `DSP status` with digital sample-rate lock, clipping, thermal `-6 dB` dim, and protection fault indicators).
   - **Per-Preset Input Source, EQ & FIR:** Automatic model capability detection (`0x06 0x01`) dynamically exposes valid input sources per connected amplifier (`SCAN`, `XLR`, `RCA`, `HIGH-LEVEL` on 1-way subwoofer models like `FA251`/`FA501`; `SCAN`, `XLR`, `RCA`, `SPDIF`, `AES`, `OPT`, `EXT` on 2/3-way models like `FA253` — including live readout of the auto-detected source in `SCAN` mode), independent DSP EQ toggles, and per-preset **FIR** status/bypass buttons supporting both global Input FIR and per-channel Output FIR (`FIR k/N` when partially enabled, automatically disabled when no FIR filter is uploaded to a preset or when DSP firmware lacks FIR support).
 - **Unified Mains Power & 12V Trigger State Machine:**
-  - **Three Operating Modes:** `Auto (12V Trigger)`, `Force On`, and `Force Off` selectable directly from the Web UI with live relay, USB readiness, 10 s shutdown countdown, and 20 s cooldown telemetry.
-  - **Hardware Protection:** Glitch-free early boot initialization and Light-Sleep pad hold on `GPIO 14`, **10 s trigger-loss shutdown delay**, and **20 s SMPS NTC inrush cooldown** persisted in `RTC_NOINIT_ATTR` across warm/watchdog resets.
+  - **Three Operating Modes:** `Auto (12V Trigger)`, `Force On`, and `Force Off` selectable directly from the Web UI with live relay, USB readiness, 10 s shutdown countdown, and 45 s cooldown telemetry.
+  - **Hardware Protection:** Glitch-free early boot initialization and Light-Sleep pad hold on `GPIO 14` & `GPIO 21`, **10 s trigger-loss shutdown delay**, and **45 s SMPS NTC inrush cooldown** persisted in `RTC_NOINIT_ATTR` across warm/watchdog resets.
   - **Noise-Immune Trigger Inputs & 24/7 Low-Power Sleep:** Active-low optocoupler inputs (`GPIO 1/2/42`) combine internal pull-ups, ESP32-S3 hardware pin glitch filters, multi-sample software debouncing, and `< 1 ms` polarity-aware Light Sleep wakeup across both RTC (`GPIO 1/2`) and digital (`GPIO 42`) trigger pins:
     - **Connected Standby (`~2.5–3.2 mA` MCU, Default):** FreeRTOS Tickless Automatic Light Sleep + relay-gated USB-OTG Host (`USB_WRAP` FSLS analog PHY pads & peripheral clock powered down while `GPIO 14` is low) + dynamic `WIFI_PS_MAX_MODEM` (`listen_interval = 3`) cuts idle MCU power by `~97%` while keeping **`http://amp.local`** ("Force On") reachable 24/7; automatically boosts back to `240 MHz` + `WIFI_PS_NONE` and powers on USB-OTG whenever the amplifier relay energizes.
     - **Eco Trigger Sleep (`~0.24 mA` MCU, Web UI Toggle):** Optional NVS-persisted toggle (`"power_cfg"`) that suspends Wi-Fi after `60 s` in `Auto` standby (`-99.8%` MCU power) and wakes immediately on any `12V` trigger (`GPIO 1/2/42`) or a tap of the `BOOT` (`GPIO 0`) button.
@@ -42,7 +42,7 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 2. **Hypex Fusion Plate Amplifier** connected via USB to the ESP32-S3 USB-OTG Host port.
 3. **(Optional) 3.3V-Compatible Mains Relay Module** switching AC mains to the amplifier(s).
 4. **(Optional) 12V Optocoupler Trigger Interface** (e.g., PC817 / LTV-817 open-collector channels) converting 12V preamp/AVR trigger outputs to active-low 3.3V logic.
-5. **5V Power Supply** continuously powering the ESP32-S3 (or the integrated `IRM-03-3.3` AC/DC PSU on the custom PCB in `hardware/usb_amp_control_pcb/BOM.md`).
+5. **5V Power Supply** continuously powering the ESP32-S3 (or the integrated `IRM-03-5` `5 V` AC/DC PSU + `TLV62569` buck on the Rev 2.3 custom PCB in `hardware/usb_amp_control_pcb/BOM.md`).
 6. **Non-Conductive Enclosure** (plastic / 3D-printed, e.g. ABS/PC UL94 V-0) — keeps the ESP32-S3 onboard PCB Wi-Fi antenna unobstructed, avoids 12V trigger-to-`PE` ground loops on the `3.5 mm` jacks, and requires no chassis earthing.
 
 ### Required Hypex Amplifier Setting
@@ -57,13 +57,14 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 | ESP32-S3 Pin | Direction / Mode | Function | Notes |
 | :--- | :--- | :--- | :--- |
 | `GPIO 0` | Input (`PULLUP_ENABLE`) | **Wi-Fi Reset / Wake (`BOOT`)** | Short press wakes Wi-Fi from Eco Trigger Sleep for 60 s; hold low for **5 seconds** to erase saved NVS Wi-Fi credentials and open the Setup SoftAP. |
-| `GPIO 1` | Input (`PULLUP_ENABLE`) | **Preset 1** 12V Trigger | Active-low (`0` = asserted, `J3` Pin 4). External 4.7 kΩ–10 kΩ pull-up to 3.3V recommended for long cable runs. |
-| `GPIO 2` | Input (`PULLUP_ENABLE`) | **Preset 2** 12V Trigger | Active-low (`0` = asserted, `J3` Pin 5). |
-| `GPIO 42` | Input (`PULLUP_ENABLE`) | **Preset 3** 12V Trigger | Active-low (`0` = asserted, `J3` Pin 6). |
-| `GPIO 13` | Input (`PULLUP_ENABLE`) | **USB VBUS Fault (`U9.FAULT`)** | Rev 2.2 active-low open-drain `/VBUS_FLT_N` (`TPS2553DBVR` + `10 kΩ` pull-up); internal pull-up keeps Rev 2.0/2.1 boards compatible. Evaluated only while `GPIO 14` is high (`250 ms` blanking + 3-sample debounce); logs & alerts UI without cutting `GPIO 14`. |
-| `GPIO 14` | Output (`PULLDOWN_ENABLE`) | **Mains Power Relay** | Active-high (`1` = Relay ON, `0` = Relay OFF). Driven low immediately on boot. |
+| `GPIO 1` | Input (`PULLUP_ENABLE`) | **Preset 1** 12V Trigger | Active-low (`0` = asserted, `U7` Pin 39). External 4.7 kΩ–10 kΩ pull-up to 3.3V recommended for long cable runs. |
+| `GPIO 2` | Input (`PULLUP_ENABLE`) | **Preset 2** 12V Trigger | Active-low (`0` = asserted, `U7` Pin 38). |
+| `GPIO 42` | Input (`PULLUP_ENABLE`) | **Preset 3** 12V Trigger | Active-low (`0` = asserted, `U7` Pin 35). |
+| `GPIO 13` | Input (`PULLUP_ENABLE`) | **USB VBUS Fault (`U9.FAULT`)** | Rev 2.2/2.3 active-low open-drain `/VBUS_FLT_N` (`TPS2553DBVR` + `10 kΩ` pull-up); internal pull-up keeps Rev 2.0/2.1 boards compatible. Evaluated after `250 ms` blanking + 3-sample debounce; immediately latches `GPIO 21` OFF on Rev 2.3 (and latches the `vbus_fault` UI alert until relay off on Rev 2.2/2.3) without cutting `GPIO 14`. |
+| `GPIO 14` | Output (`PULLDOWN_ENABLE`) | **Mains Power Relay** | Active-high (`1` = Relay ON, `0` = Relay OFF). Driven low immediately on boot with Light-Sleep pad hold. |
 | `GPIO 19` | USB-OTG `D-` | **Hypex USB Data -** | Claims internal USB PHY in Host mode. |
-| `GPIO 20` | USB-OTG `D+` | **Hypex USB Data +** | Use the board's `UART0` USB-bridge port for flashing & serial logs. |
+| `GPIO 20` | USB-OTG `D+` | **Hypex USB Data +** | Use the board's `UART0` USB-bridge port (`J2`) for flashing & serial logs. |
+| `GPIO 21` | Output (`PULLDOWN_ENABLE`) | **USB VBUS Enable (`U9.EN`)** | Rev 2.3 active-high `/VBUS_EN` (`10 kΩ` external pull-down); staggered `50 ms` after `GPIO 14`, latched OFF on debounced `GPIO 13` fault, and cycled by `usb_driver.c` during USB bus recovery without cutting `230 V AC` (harmless no-op on Rev 2.0–2.2). |
 
 ---
 
@@ -79,11 +80,11 @@ Activate your ESP-IDF v5.4+ environment and run `idf.py build`:
 idf.py build
 ```
 
-*(Note: `sdkconfig.defaults` targets the Rev 2.2 `ESP32-S3-WROOM-1-N16R8` with `16 MB` flash, `CONFIG_PARTITION_TABLE_TWO_OTA_LARGE=y` (`2 × 1700 KB` OTA slots, `nvs` unchanged at `0x9000` / `0x6000` so existing Wi-Fi/Eco settings survive UART reflashing), and `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`. For smaller 2 MB DevKits, switch back to `CONFIG_ESPTOOLPY_FLASHSIZE_2MB=y` + `CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y`.)*
+*(Note: `sdkconfig.defaults` targets the Rev 2.2/2.3 `ESP32-S3-WROOM-1-N16R8` with `16 MB` flash, `CONFIG_PARTITION_TABLE_TWO_OTA_LARGE=y` (`2 × 1700 KB` OTA slots, `nvs` unchanged at `0x9000` / `0x6000` so existing Wi-Fi/Eco settings survive UART reflashing), and `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`. For smaller 2 MB DevKits, switch back to `CONFIG_ESPTOOLPY_FLASHSIZE_2MB=y` + `CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y`.)*
 
 ### 2. Flash & Monitor
 
-Connect the ESP32-S3's **UART** port to your computer (on the Rev 2.2 PCB, **unplug `230 V AC` first** and connect `ESP-Prog-2` to `J2`) and flash:
+Connect the ESP32-S3's **UART** port to your computer (on the Rev 2.2/2.3 PCB, **unplug `230 V AC` first** and connect `ESP-Prog-2` to `J2`) and flash:
 
 ```powershell
 idf.py -p COMx flash monitor
@@ -117,8 +118,8 @@ The ESP32 validates the `ESP32-S3` chip ID and `"usb_amp_control"` app descripto
 | Module | Core Affinity | Responsibility |
 | :--- | :--- | :--- |
 | `main/main.c` | Core 0 | Early GPIO safety init, deterministic subsystem init/start barrier, OTA rollback confirmation (`esp_ota_mark_app_valid_cancel_rollback()`), and FreeRTOS task-notification state broadcast coalescer. |
-| `main/power_control.c` | Core 0 | `GPIO 1/2/42` glitch-filtered & debounced trigger polling, `GPIO 14` relay control, `GPIO 13` VBUS fault monitoring (`250 ms` blanking + 3-sample debounce), `AUTO`/`FORCE_ON`/`FORCE_OFF` state machine, `RTC_NOINIT_ATTR` warm-reset cooldown protection, and Task Watchdog supervision. |
-| `main/usb_driver.c` | Core 1 | Relay-gated `usb_host_lib_task` + `usb_driver_task` (`root_port_unpowered` + `USB_WRAP` PHY/clock gating in standby), hot-plug enumeration & endpoint/root-port recovery, in-flight guarded 64-byte interrupt transfers, and Hypex HID state codec. |
+| `main/power_control.c` | Core 0 | `GPIO 1/2/42` glitch-filtered & debounced trigger polling, `GPIO 14` relay control, `GPIO 21` staggered USB VBUS switch control + latched fault shutoff on `GPIO 13` (`250 ms` blanking + 3-sample debounce), `AUTO`/`FORCE_ON`/`FORCE_OFF` state machine, `RTC_NOINIT_ATTR` warm-reset `45 s` cooldown protection, and Task Watchdog supervision. |
+| `main/usb_driver.c` | Core 1 | Relay-gated `usb_host_lib_task` + `usb_driver_task` (`root_port_unpowered` + `USB_WRAP` PHY/clock gating in standby), hot-plug enumeration & endpoint/root-port recovery (including Rev 2.3 physical `GPIO 21` VBUS power-cycling), in-flight guarded 64-byte interrupt transfers, and Hypex HID state codec. |
 | `main/wifi_manager.c` | Core 0 | NVS `"wifi_cfg"` credential persistence, SoftAP `UsbAmpControl-XXXX` + UDP `:53` Captive DNS onboarding, `GPIO 0` 5 s reset hold, dynamic `WIFI_PS_MAX_MODEM`/`WIFI_PS_NONE` STA mode + Eco Sleep radio suspend, and mDNS (`amp.local` + `_http._tcp`). |
 | `main/blind_test.c` | Core 0 | Server-side Blind A/B & ABX test engine, preset identity masking, pop-free muted switching, and binomial *p*-value calculation. |
 | `main/web_server.c` | Core 0 | Embedded SPA & `/setup` onboarding HTTP/REST handlers (`index.html`, `index.css`, `index.js`, `onboarding.html`, `favicon.ico`), `/ws` `Origin`/`Host` validation, `httpd_queue_work` async broadcasts, and JSON RPC dispatch. |

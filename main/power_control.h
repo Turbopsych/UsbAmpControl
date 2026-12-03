@@ -8,12 +8,13 @@
 #include "freertos/FreeRTOS.h"
 #include "soc/gpio_num.h"
 
-/* Hardware GPIO assignments (Option 1 PCB header mapping) */
-#define POWER_TRIGGER_PIN_PRESET_1 GPIO_NUM_1  /**< J3 Pin 4: Preset 1 12V trigger (active-low) */
-#define POWER_TRIGGER_PIN_PRESET_2 GPIO_NUM_2  /**< J3 Pin 5: Preset 2 12V trigger (active-low) */
-#define POWER_TRIGGER_PIN_PRESET_3 GPIO_NUM_42 /**< J3 Pin 6: Preset 3 12V trigger (active-low) */
-#define POWER_RELAY_PIN GPIO_NUM_14            /**< J1 Pin 20: Mains power relay (active-high) */
+/* Hardware GPIO assignments (Rev 2.2 / Rev 2.3 ESP32-S3-WROOM-1-N16R8 PCB) */
+#define POWER_TRIGGER_PIN_PRESET_1 GPIO_NUM_1  /**< U7 Pin 39: Preset 1 12V trigger (active-low) */
+#define POWER_TRIGGER_PIN_PRESET_2 GPIO_NUM_2  /**< U7 Pin 38: Preset 2 12V trigger (active-low) */
+#define POWER_TRIGGER_PIN_PRESET_3 GPIO_NUM_42 /**< U7 Pin 35: Preset 3 12V trigger (active-low) */
+#define POWER_RELAY_PIN GPIO_NUM_14            /**< U7 Pin 22: Mains power relay K1 (active-high) */
 #define POWER_VBUS_FAULT_PIN GPIO_NUM_13       /**< U7 Pin 21: U9 TPS2553 /VBUS_FLT_N (active-low open-drain) */
+#define POWER_VBUS_EN_PIN GPIO_NUM_21          /**< U7 Pin 23: U9 TPS2553 /VBUS_EN (active-high, Rev 2.3+) */
 
 /**
  * @brief Operating mode for amplifier mains relay control.
@@ -29,7 +30,7 @@ typedef enum {
  */
 typedef enum {
   POWER_STATE_OFF = 0,           /**< Relay OFF, cooldown elapsed */
-  POWER_STATE_COOLDOWN = 1,      /**< Relay OFF, 20 s SMPS NTC cooldown active */
+  POWER_STATE_COOLDOWN = 1,      /**< Relay OFF, 45 s SMPS NTC cooldown active */
   POWER_STATE_POWERING_ON = 2,   /**< Relay ON, waiting for Hypex USB connection */
   POWER_STATE_ON = 3,            /**< Relay ON, operational */
   POWER_STATE_SHUTTING_DOWN = 4, /**< Relay ON, 10 s trigger-loss off-delay active */
@@ -42,7 +43,7 @@ typedef struct {
   power_mode_t mode;
   power_state_t state;
   bool relay_on;
-  bool vbus_fault;                 /**< True while debounced U9 VBUS fault is asserted */
+  bool vbus_fault;                 /**< True while latched U9 VBUS fault is active */
   bool eco_sleep_enabled;          /**< Persisted NVS toggle: stop Wi-Fi after 60 s in AUTO off */
   bool eco_sleep_active;           /**< True while Wi-Fi is suspended in Eco Trigger Sleep */
   uint8_t active_trigger_preset;   /**< 0 when no trigger is asserted, else 1..3 */
@@ -56,7 +57,7 @@ typedef struct {
 typedef void (*power_state_change_cb_t)(void *ctx);
 
 /**
- * @brief Configure the GPIO 14 mains relay pin safely low as early as possible on boot.
+ * @brief Configure GPIO 14 (relay) and GPIO 21 (VBUS_EN) safely low as early as possible on boot.
  */
 void power_control_early_gpio_init(void);
 
@@ -89,6 +90,15 @@ void power_control_get_status(power_status_t *out_status);
  * @brief Return true if the amplifier mains relay output is currently energized.
  */
 bool power_control_is_powered_on(void);
+
+/**
+ * @brief Enable or inhibit the dedicated USB VBUS switch (GPIO 21, Rev 2.3+).
+ *
+ * Used by usb_driver during root-port power-cycle recovery so VBUS can be
+ * hard-cycled without interrupting the 230 V AC mains relay. Re-enabling is
+ * ignored while the relay is OFF or a VBUS overcurrent fault is latched.
+ */
+void power_control_set_vbus_enabled(bool enable);
 
 /**
  * @brief Enable or disable Eco Trigger Sleep (persisted in NVS "power_cfg").

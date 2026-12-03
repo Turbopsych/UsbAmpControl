@@ -5,12 +5,12 @@
 	(uuid "e5b42a10-4c91-4d30-9f00-000000000001")
 	(paper "A2")
 	(title_block
-		(title "UsbAmpControl Rev 2.2 — Hybrid F.Cu PCBA + 230V DPDT Relay & 3x 12V Trigger")
+		(title "UsbAmpControl Rev 2.3 — 5V PSU, DPDT Relay & 12V Triggers")
 		(date "2026-04-20")
-		(rev "2.2")
+		(rev "2.3")
 		(company "UsbAmpControl (ESP32-S3-WROOM-1-N16R8 Hypex Fusion Controller)")
 		(comment 1 "Single-Sided F.Cu Economic JLCPCB SMT + Home-Soldered HV/Connector THT")
-		(comment 2 ">= 14 mm Reinforced 230V AC-SELV Isolation + Dual 2.0 mm Milled Creepage Slots")
+		(comment 2 "230V AC-SELV: 10.95 mm Air / 11.27 mm B.Cu Creepage + Dual 2.0 mm Slots")
 	)
 	(lib_symbols
 		(symbol "usb_amp_control_local:Conn_01x01"
@@ -841,7 +841,7 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "Device:Varistor"
+		(symbol "usb_amp_control_local:TMOV14RP275E"
 			(pin_numbers
 				(hide yes)
 			)
@@ -983,7 +983,7 @@
 					)
 				)
 			)
-			(symbol "Varistor_0_0"
+			(symbol "TMOV14RP275E_0_0"
 				(text "U"
 					(at -1.778 -2.032 0)
 					(effects
@@ -993,7 +993,7 @@
 					)
 				)
 			)
-			(symbol "Varistor_0_1"
+			(symbol "TMOV14RP275E_0_1"
 				(polyline
 					(pts
 						(xy -1.905 2.54) (xy -1.905 1.27) (xy 1.905 -1.27)
@@ -1018,7 +1018,7 @@
 					)
 				)
 			)
-			(symbol "Varistor_1_1"
+			(symbol "TMOV14RP275E_1_1"
 				(pin passive line
 					(at 0 3.81 270)
 					(length 1.27)
@@ -1899,7 +1899,7 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "Transistor_BJT:SS8050"
+		(symbol "usb_amp_control_local:SS8050"
 			(pin_names
 				(offset 0)
 				(hide yes)
@@ -2451,190 +2451,6 @@
 						)
 					)
 					(number "2"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-			)
-			(embedded_fonts no)
-		)
-		(symbol "usb_amp_control_local:TPS61023DRLR"
-			(pin_names
-				(offset 1.016)
-			)
-			(exclude_from_sim no)
-			(in_bom yes)
-			(on_board yes)
-			(property "Reference" "U"
-				(at 0 8.89 0)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Value" "TPS61023DRLR"
-				(at 0 -8.89 0)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Footprint" "Package_TO_SOT_SMD:SOT-563"
-				(at 0 0 0)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-					(hide yes)
-				)
-			)
-			(property "Datasheet" "https://www.ti.com/lit/ds/symlink/tps61023.pdf"
-				(at 0 0 0)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-					(hide yes)
-				)
-			)
-			(property "Description" "3.7A Synchronous Boost Converter with True Output Disconnect, SOT-563"
-				(at 0 0 0)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-					(hide yes)
-				)
-			)
-			(property "ki_fp_filters" "*SOT*563*"
-				(at 0 0 0)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-					(hide yes)
-				)
-			)
-			(symbol "TPS61023DRLR_0_1"
-				(rectangle
-					(start -7.62 7.62)
-					(end 7.62 -7.62)
-					(stroke
-						(width 0.254)
-						(type default)
-					)
-					(fill
-						(type background)
-					)
-				)
-			)
-			(symbol "TPS61023DRLR_1_1"
-				(pin input line
-					(at -10.16 5.08 0)
-					(length 2.54)
-					(name "VIN"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "3"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin input line
-					(at -10.16 0 0)
-					(length 2.54)
-					(name "EN"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "2"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin power_in line
-					(at -10.16 -5.08 0)
-					(length 2.54)
-					(name "GND"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "4"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin passive line
-					(at 10.16 5.08 180)
-					(length 2.54)
-					(name "SW"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "5"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin power_out line
-					(at 10.16 0 180)
-					(length 2.54)
-					(name "VOUT"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "6"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin input line
-					(at 10.16 -5.08 180)
-					(length 2.54)
-					(name "FB"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "1"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -5121,514 +4937,7 @@
 			)
 			(embedded_fonts no)
 		)
-			(symbol "Converter_ACDC:IRM-03-3.3"
-			(exclude_from_sim no)
-			(in_bom yes)
-			(on_board yes)
-			(in_pos_files yes)
-			(duplicate_pin_numbers_are_jumpers no)
-			(property "Reference" "U"
-				(at 0 6.35 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Value" "IRM-03-3.3"
-				(at 0 -6.35 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Footprint" "usb_amp_control_local:Converter_ACDC_MeanWell_IRM-03-xx_THT_D1.0mm"
-				(at 0 -8.89 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Datasheet" "https://www.meanwell.com/Upload/PDF/IRM-03/IRM-03-SPEC.PDF"
-				(at 0 -10.16 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Description" "3.3V, 900mA, 3W, Isolated, AC-DC, IRM03"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "ki_keywords" "Miniature Module-type Power Supply MeanWell"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "ki_fp_filters" "Converter*ACDC*MeanWell*IRM*03*THT*"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(symbol "IRM-03-3.3_0_1"
-				(rectangle
-					(start -7.62 5.08)
-					(end 7.62 -5.08)
-					(stroke
-						(width 0.254)
-						(type default)
-					)
-					(fill
-						(type background)
-					)
-				)
-				(polyline
-					(pts
-						(xy -5.334 -0.635) (xy -2.794 -0.635)
-					)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-				(arc
-					(start -4.064 0.635)
-					(mid -4.699 0.2495)
-					(end -5.334 0.635)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-				(arc
-					(start -4.064 0.635)
-					(mid -3.429 1.0072)
-					(end -2.794 0.635)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-				(polyline
-					(pts
-						(xy 0 5.08) (xy 0 3.81)
-					)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-				(polyline
-					(pts
-						(xy 0 2.54) (xy 0 1.27)
-					)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-				(polyline
-					(pts
-						(xy 0 0) (xy 0 -1.27)
-					)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-				(polyline
-					(pts
-						(xy 0 -2.54) (xy 0 -3.81)
-					)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-				(polyline
-					(pts
-						(xy 2.794 0.635) (xy 3.302 0.635)
-					)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-				(polyline
-					(pts
-						(xy 2.794 -0.635) (xy 5.334 -0.635)
-					)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-				(polyline
-					(pts
-						(xy 3.81 0.635) (xy 4.318 0.635)
-					)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-				(polyline
-					(pts
-						(xy 4.826 0.635) (xy 5.334 0.635)
-					)
-					(stroke
-						(width 0)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-			)
-			(symbol "IRM-03-3.3_1_1"
-				(pin power_in line
-					(at -10.16 2.54 0)
-					(length 2.54)
-					(name "AC/L"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "1"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin power_in line
-					(at -10.16 -2.54 0)
-					(length 2.54)
-					(name "AC/N"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "3"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin no_connect line
-					(at -7.62 0 0)
-					(length 2.54)
-					(hide yes)
-					(name "NC"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "5"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin power_out line
-					(at 10.16 -2.54 180)
-					(length 2.54)
-					(name "-Vo"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "14"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin power_out line
-					(at 10.16 2.54 180)
-					(length 2.54)
-					(name "+Vo"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "16"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-			)
-			(embedded_fonts no)
-		)
-		(symbol "usb_amp_control_local:AP2112K-3.3TRG1"
-			(property "Reference" "U"
-				(at -5.08 5.715 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-					(justify left)
-				)
-			)
-			(property "Value" "AP2112K-3.3TRG1"
-				(at 0 5.715 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-					(justify left)
-				)
-			)
-			(property "Footprint" "Package_TO_SOT_SMD:SOT-23-5"
-				(at 0 8.255 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Datasheet" "https://www.diodes.com/assets/Datasheets/AP2112.pdf"
-				(at 0 2.54 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Description" "600mA low dropout linear regulator, with enable pin, 3.8V-6V input voltage range, 3.3V fixed positive output, SOT-23-5"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "ki_keywords" "linear regulator ldo fixed positive"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "ki_fp_filters" "SOT?23?5*"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(symbol "AP2112K-3.3TRG1_0_1"
-				(rectangle
-					(start -5.08 4.445)
-					(end 5.08 -5.08)
-					(stroke
-						(width 0.254)
-						(type default)
-					)
-					(fill
-						(type background)
-					)
-				)
-			)
-			(symbol "AP2112K-3.3TRG1_1_1"
-				(pin power_in line
-					(at -7.62 2.54 0)
-					(length 2.54)
-					(name "VIN"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "1"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin power_in line
-					(at 0 -7.62 90)
-					(length 2.54)
-					(name "GND"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "2"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin input line
-					(at -7.62 0 0)
-					(length 2.54)
-					(name "EN"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "3"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin no_connect line
-					(at 5.08 0 180)
-					(length 2.54)
-					(hide yes)
-					(name "NC"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "4"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin power_out line
-					(at 7.62 2.54 180)
-					(length 2.54)
-					(name "VOUT"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "5"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-			)
-			(embedded_fonts no)
-		)
-		(symbol "usb_amp_control_local:LM66200DRLR"
+			(symbol "usb_amp_control_local:LM66200DRLR"
 			(pin_names
 				(offset 1.016)
 			)
@@ -6388,6 +5697,332 @@
 				)
 				(embedded_fonts no)
 			)
+			(symbol "usb_amp_control_local:TLV62569DBVR"
+				(pin_names
+					(offset 1.016)
+				)
+				(exclude_from_sim no)
+				(in_bom yes)
+				(on_board yes)
+				(property "Reference" "U"
+					(at 0 8.89 0)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Value" "TLV62569DBVR"
+					(at 0 -8.89 0)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Footprint" "Package_TO_SOT_SMD:SOT-23-5"
+					(at 0 0 0)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+						(hide yes)
+					)
+				)
+				(property "Datasheet" "https://www.ti.com/lit/ds/symlink/tlv62569.pdf"
+					(at 0 0 0)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+						(hide yes)
+					)
+				)
+				(property "Description" "2A High-Efficiency Synchronous Buck Converter, 2.5-5.5V In, 35uA Iq PSM/PWM, SOT-23-5 (LCSC C141836)"
+					(at 0 0 0)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+						(hide yes)
+					)
+				)
+				(property "ki_fp_filters" "SOT*23*5*"
+					(at 0 0 0)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+						(hide yes)
+					)
+				)
+				(symbol "TLV62569DBVR_0_1"
+					(rectangle
+						(start -7.62 7.62)
+						(end 7.62 -7.62)
+						(stroke
+							(width 0.254)
+							(type default)
+						)
+						(fill
+							(type background)
+						)
+					)
+				)
+				(symbol "TLV62569DBVR_1_1"
+					(pin power_in line
+						(at -10.16 5.08 0)
+						(length 2.54)
+						(name "VIN"
+							(effects (font (size 1.27 1.27)))
+						)
+						(number "4"
+							(effects (font (size 1.27 1.27)))
+						)
+					)
+					(pin input line
+						(at -10.16 0 0)
+						(length 2.54)
+						(name "EN"
+							(effects (font (size 1.27 1.27)))
+						)
+						(number "1"
+							(effects (font (size 1.27 1.27)))
+						)
+					)
+					(pin power_in line
+						(at -10.16 -5.08 0)
+						(length 2.54)
+						(name "GND"
+							(effects (font (size 1.27 1.27)))
+						)
+						(number "2"
+							(effects (font (size 1.27 1.27)))
+						)
+					)
+					(pin power_out line
+						(at 10.16 5.08 180)
+						(length 2.54)
+						(name "SW"
+							(effects (font (size 1.27 1.27)))
+						)
+						(number "3"
+							(effects (font (size 1.27 1.27)))
+						)
+					)
+					(pin input line
+						(at 10.16 -5.08 180)
+						(length 2.54)
+						(name "FB"
+							(effects (font (size 1.27 1.27)))
+						)
+						(number "5"
+							(effects (font (size 1.27 1.27)))
+						)
+					)
+				)
+				(embedded_fonts no)
+			)
+		(symbol "usb_amp_control_local:BZT52C10"
+				(pin_numbers
+					(hide yes)
+				)
+				(pin_names
+					(offset 1.016)
+					(hide yes)
+				)
+				(exclude_from_sim no)
+				(in_bom yes)
+				(on_board yes)
+				(property "Reference" "DZ"
+					(at 0 2.54 0)
+					(effects (font (size 1.27 1.27)))
+				)
+				(property "Value" "BZT52C10"
+					(at 0 -2.54 0)
+					(effects (font (size 1.27 1.27)))
+				)
+				(property "Footprint" "Diode_SMD:D_SOD-123"
+					(at 0 0 0)
+					(effects (font (size 1.27 1.27)) (hide yes))
+				)
+				(property "Datasheet" ""
+					(at 0 0 0)
+					(effects (font (size 1.27 1.27)) (hide yes))
+				)
+				(property "Description" "10V 500mW Zener Diode, SOD-123 (LCSC C2103)"
+					(at 0 0 0)
+					(effects (font (size 1.27 1.27)) (hide yes))
+				)
+				(property "ki_fp_filters" "D*SOD*123*"
+					(at 0 0 0)
+					(effects (font (size 1.27 1.27)) (hide yes))
+				)
+				(symbol "BZT52C10_0_1"
+					(polyline
+						(pts (xy -1.778 1.27) (xy -1.27 1.27) (xy -1.27 -1.27) (xy -0.762 -1.27))
+						(stroke (width 0.254) (type default))
+						(fill (type none))
+					)
+					(polyline
+						(pts (xy 1.27 0) (xy -1.27 0))
+						(stroke (width 0) (type default))
+						(fill (type none))
+					)
+					(polyline
+						(pts (xy 1.27 1.27) (xy 1.27 -1.27) (xy -1.27 0) (xy 1.27 1.27))
+						(stroke (width 0.254) (type default))
+						(fill (type none))
+					)
+				)
+				(symbol "BZT52C10_1_1"
+					(pin passive line
+						(at -3.81 0 0)
+						(length 2.54)
+						(name "K" (effects (font (size 1.27 1.27))))
+						(number "1" (effects (font (size 1.27 1.27))))
+					)
+					(pin passive line
+						(at 3.81 0 180)
+						(length 2.54)
+						(name "A" (effects (font (size 1.27 1.27))))
+						(number "2" (effects (font (size 1.27 1.27))))
+					)
+				)
+				(embedded_fonts no)
+			)
+		(symbol "usb_amp_control_local:SW_Push_Bracket"
+				(pin_names
+					(offset 1.016)
+					(hide yes)
+				)
+				(exclude_from_sim no)
+				(in_bom yes)
+				(on_board yes)
+				(property "Reference" "SW"
+					(at 0 3.81 0)
+					(effects (font (size 1.27 1.27)))
+				)
+				(property "Value" "SW_Push_Bracket"
+					(at 0 -7.62 0)
+					(effects (font (size 1.27 1.27)))
+				)
+				(property "Footprint" "usb_amp_control_local:SW_Push_RightAngle_GSwitch_GT-TC101A-H055-L1"
+					(at 0 0 0)
+					(effects (font (size 1.27 1.27)) (hide yes))
+				)
+				(property "Datasheet" ""
+					(at 0 0 0)
+					(effects (font (size 1.27 1.27)) (hide yes))
+				)
+				(property "Description" "SPST tactile pushbutton with grounded metal bracket (pins 3,4)"
+					(at 0 0 0)
+					(effects (font (size 1.27 1.27)) (hide yes))
+				)
+				(symbol "SW_Push_Bracket_0_1"
+					(circle (center -2.032 0) (radius 0.508) (stroke (width 0.254) (type default)) (fill (type none)))
+					(circle (center 2.032 0) (radius 0.508) (stroke (width 0.254) (type default)) (fill (type none)))
+					(polyline (pts (xy -2.54 1.27) (xy 2.54 1.27)) (stroke (width 0.254) (type default)) (fill (type none)))
+					(polyline (pts (xy 0 1.27) (xy 0 2.54)) (stroke (width 0.254) (type default)) (fill (type none)))
+					(polyline (pts (xy -3.81 -2.54) (xy 3.81 -2.54)) (stroke (width 0.254) (type dash)) (fill (type none)))
+				)
+				(symbol "SW_Push_Bracket_1_1"
+					(pin passive line
+						(at -5.08 0 0)
+						(length 2.54)
+						(name "1" (effects (font (size 1.27 1.27))))
+						(number "1" (effects (font (size 1.27 1.27))))
+					)
+					(pin passive line
+						(at 5.08 0 180)
+						(length 2.54)
+						(name "2" (effects (font (size 1.27 1.27))))
+						(number "2" (effects (font (size 1.27 1.27))))
+					)
+					(pin passive line
+						(at -2.54 -5.08 90)
+						(length 2.54)
+						(name "SH" (effects (font (size 1.27 1.27))))
+						(number "3" (effects (font (size 1.27 1.27))))
+					)
+					(pin passive line
+						(at 2.54 -5.08 90)
+						(length 2.54)
+						(name "SH" (effects (font (size 1.27 1.27))))
+						(number "4" (effects (font (size 1.27 1.27))))
+					)
+				)
+				(embedded_fonts no)
+			)
+		(symbol "usb_amp_control_local:IRM-03-5"
+				(pin_names
+					(offset 1.016)
+				)
+				(exclude_from_sim no)
+				(in_bom yes)
+				(on_board yes)
+				(property "Reference" "PS"
+					(at 0 8.89 0)
+					(effects (font (size 1.27 1.27)))
+				)
+				(property "Value" "IRM-03-5"
+					(at 0 -8.89 0)
+					(effects (font (size 1.27 1.27)))
+				)
+				(property "Footprint" "usb_amp_control_local:Converter_ACDC_MeanWell_IRM-03-xx_THT_D1.0mm"
+					(at 0 0 0)
+					(effects (font (size 1.27 1.27)) (hide yes))
+				)
+				(property "Datasheet" "https://www.meanwell.com/Upload/PDF/IRM-03/IRM-03-SPEC.PDF"
+					(at 0 0 0)
+					(effects (font (size 1.27 1.27)) (hide yes))
+				)
+				(property "Description" "Mean Well IRM-03-5 3W 5V/600mA isolated AC/DC PCB module, <0.075W no-load"
+					(at 0 0 0)
+					(effects (font (size 1.27 1.27)) (hide yes))
+				)
+				(symbol "IRM-03-5_0_1"
+					(rectangle
+						(start -10.16 7.62)
+						(end 10.16 -7.62)
+						(stroke (width 0.254) (type default))
+						(fill (type background))
+					)
+				)
+				(symbol "IRM-03-5_1_1"
+					(pin power_in line
+						(at -12.7 5.08 0)
+						(length 2.54)
+						(name "AC/L" (effects (font (size 1.27 1.27))))
+						(number "1" (effects (font (size 1.27 1.27))))
+					)
+					(pin no_connect line
+						(at -12.7 0 0)
+						(length 2.54)
+						(name "NC" (effects (font (size 1.27 1.27))))
+						(number "5" (effects (font (size 1.27 1.27))))
+					)
+					(pin power_in line
+						(at -12.7 -5.08 0)
+						(length 2.54)
+						(name "AC/N" (effects (font (size 1.27 1.27))))
+						(number "3" (effects (font (size 1.27 1.27))))
+					)
+					(pin power_out line
+						(at 12.7 5.08 180)
+						(length 2.54)
+						(name "+Vout" (effects (font (size 1.27 1.27))))
+						(number "16" (effects (font (size 1.27 1.27))))
+					)
+					(pin power_out line
+						(at 12.7 -5.08 180)
+						(length 2.54)
+						(name "-Vout" (effects (font (size 1.27 1.27))))
+						(number "14" (effects (font (size 1.27 1.27))))
+					)
+				)
+				(embedded_fonts no)
+			)
 	)
 	(rectangle
 		(start 15.24 15.24)
@@ -6413,7 +6048,7 @@
 		)
 		(uuid "373866c6-b0d8-5b22-8908-79de66e0b0c8")
 	)
-	(text "SAFETY: TRU COMPONENTS TC-10088388 fused C14/C13 inlet+outlet (T6.3AH250V, internal PE bridge) + 4.8x0.8mm Faston tabs.\nF1 (T1AH250V) protects Mean Well IRM-03-3.3 (3W SELV). K1 (G2RL-2-DC3, AgNi, 1-amp outlet limit) disconnects BOTH L & N\n(>= 10.95 mm clearance / >= 11.1 mm creepage from K1 NC pads 12/22 + dual 2.0 mm slots). Non-conductive enclosure."
+	(text "SAFETY: TRU COMPONENTS TC-10088388 fused C14/C13 inlet+outlet (T6.3AH250V, internal PE bridge) + 4.8x0.8mm Faston tabs.\nF1 (T1AH250V) protects Mean Well IRM-03-5 (5V/600mA SELV) + TMOV14RP275E. K1 (G2RL-2-ASI-DC5, AgSnIn) switches BOTH L & N\n(>= 10.95 mm air / >= 11.27 mm B.Cu & 11.41 mm F.Cu creepage from K1 NC pads 12/22 + dual 2.0 mm slots). Non-conductive enclosure."
 		(exclude_from_sim no)
 		(at 17.78 96.52 0)
 		(effects
@@ -6436,7 +6071,7 @@
 		)
 		(uuid "f5cae245-e114-5e4b-96e3-46b1438d30e5")
 	)
-	(text "2. 24/7 Auxiliary 3.3V PSU (IRM-03-3.3) & LM66200DRLR Ideal-Diode Mux"
+	(text "2. 24/7 Auxiliary 5V PSU (IRM-03-5) & LM66200DRLR 5V Ideal-Diode Mux"
 		(exclude_from_sim no)
 		(at 17.78 123.19 0)
 		(effects
@@ -6460,7 +6095,7 @@
 		)
 		(uuid "5b614be6-f54b-57c3-b685-bca1c28dbfff")
 	)
-	(text "3. GPIO14 Relay Driver (SS8050) & TPS61023DRLR 5.06V True-Disconnect Boost (F.Cu SMT)"
+	(text "3. GPIO14 Relay Driver (SS8050 + BZT52C10/M7 Clamp) & TLV62569DBVR 3.33V Sync Buck"
 		(exclude_from_sim no)
 		(at 17.78 250.19 0)
 		(effects
@@ -6472,7 +6107,7 @@
 		)
 		(uuid "67324ab5-d0d7-5a5b-98e4-085d2ae3028f")
 	)
-	(text "Boost VOUT = 0.595V * (1 + 150k / 20k) = 5.058V (C21 = 1 nF C_FF across R14)\nTrue load disconnect when EN (GPIO14) = LOW (< 1 uA standby); U9 TPS2553DBVR limits VBUS <= 209 mA (R16=150k)."
+	(text "Buck VOUT = 0.60V * (1 + 150k / 33k) = 3.327V\n(C21 = 10 pF C_FF across R14, L1 = 2.2 uH, 44.2 uF +3V3).\nU9 TPS2553DBVR (from /+5V_PSU, EN = GPIO21, FAULT# = GPIO13)\nlimits VBUS <= 209 mA (R16 = 150k) with latched shutoff."
 		(exclude_from_sim no)
 		(at 200.66 355.6 0)
 		(effects
@@ -6543,7 +6178,7 @@
 		)
 		(uuid "d39618f9-01e5-5751-8840-11bab3fd74c0")
 	)
-	(text "6. USB-A Host, USBLC6 ESD, TPS2553 Switch, ESP-Prog-2 & AP2112K LDO"
+	(text "6. USB-A Host, USBLC6 ESD, TPS2553 Switch & ESP-Prog-2"
 		(exclude_from_sim no)
 		(at 447.04 163.83 0)
 		(effects
@@ -6658,10 +6293,6 @@
 	(no_connect
 		(at 353.06 261.62)
 		(uuid "693555a6-a8b8-53b2-a835-6618fed37e8f")
-	)
-	(no_connect
-		(at 383.54 241.3)
-		(uuid "80c6b52d-95d6-5767-be1c-e4b50ce17978")
 	)
 	(no_connect
 		(at 383.54 269.24)
@@ -6845,46 +6476,6 @@
 	)
 	(wire
 		(pts
-			(xy 114.3 149.86) (xy 109.22 149.86)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "0cc9f9a3-a60f-5206-8e2d-b60e58243c94")
-	)
-	(wire
-		(pts
-			(xy 114.3 154.94) (xy 109.22 154.94)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "13193b1d-5e9c-5fac-9e9d-7eebda671652")
-	)
-	(wire
-		(pts
-			(xy 134.62 154.94) (xy 139.7 154.94)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "85e349bb-9e20-59da-b865-469a48c3b65d")
-	)
-	(wire
-		(pts
-			(xy 134.62 149.86) (xy 139.7 149.86)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "b3f4942b-5bf2-5559-935a-1bb0b6b3eba4")
-	)
-	(wire
-		(pts
 			(xy 160.02 139.7) (xy 165.1 139.7)
 		)
 		(stroke
@@ -7012,26 +6603,6 @@
 			(type default)
 		)
 		(uuid "ded6197e-0c7f-5435-b9d7-580d07b6d6fb")
-	)
-	(wire
-		(pts
-			(xy 152.4 214.63) (xy 152.4 209.55)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "eee68376-dc97-5c35-b570-9b7c3453736a")
-	)
-	(wire
-		(pts
-			(xy 152.4 222.25) (xy 152.4 227.33)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "1d830664-20ea-51f1-b2b7-525810fb80b8")
 	)
 	(wire
 		(pts
@@ -7205,16 +6776,6 @@
 	)
 	(wire
 		(pts
-			(xy 208.28 304.8) (xy 213.36 304.8)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "54b393c4-b863-5fa8-8060-2ad3da25338d")
-	)
-	(wire
-		(pts
 			(xy 208.28 309.88) (xy 213.36 309.88)
 		)
 		(stroke
@@ -7322,26 +6883,6 @@
 			(type default)
 		)
 		(uuid "da2d34d7-0e3c-55bb-8916-1b6237d9a8c9")
-	)
-	(wire
-		(pts
-			(xy 137.16 351.79) (xy 137.16 346.71)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "bd38eb6a-2eb2-51f7-8a05-6723f42e5683")
-	)
-	(wire
-		(pts
-			(xy 137.16 359.41) (xy 137.16 364.49)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "24fb94a3-0ee4-5649-acc3-8c3c6c8defe4")
 	)
 	(wire
 		(pts
@@ -8063,36 +7604,6 @@
 		)
 		(uuid "9616265f-3341-5aa3-9d78-37319b81a539")
 	)
-	(wire
-		(pts
-			(xy 502.92 368.3) (xy 502.92 373.38)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "4a33070a-17c8-5304-b8e0-d6957b850d3b")
-	)
-	(wire
-		(pts
-			(xy 538.48 356.87) (xy 538.48 351.79)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "9bf708f5-f56e-5651-96f2-d626f715a7b4")
-	)
-	(wire
-		(pts
-			(xy 538.48 364.49) (xy 538.48 369.57)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "6a80bb14-7902-5855-9a23-33cbde80f2e6")
-	)
 	(label "AC_L_IN"
 		(at 35.56 33.02 180)
 		(effects
@@ -8173,7 +7684,7 @@
 		)
 		(uuid "576fe248-80cf-5a9c-b89d-10d09f6e698d")
 	)
-	(label "+3V3_PSU"
+	(label "+5V_PSU"
 		(at 127 40.64 90)
 		(effects
 			(font
@@ -8253,16 +7764,6 @@
 		)
 		(uuid "229c00b2-818c-5a92-a16f-499b59daf27b")
 	)
-	(label "+3V3_PSU"
-		(at 139.7 149.86 0)
-		(effects
-			(font
-				(size 1.15 1.15)
-			)
-			(justify left bottom)
-		)
-		(uuid "b6671515-572f-5c96-92a7-173445bad4a3")
-	)
 	(label "AC_L_FUSED"
 		(at 160.02 139.7 180)
 		(effects
@@ -8293,7 +7794,7 @@
 		)
 		(uuid "9eda7235-6cd0-531e-8dd3-8b93634807b8")
 	)
-	(label "+3V3_PSU"
+	(label "+5V_PSU"
 		(at 27.94 199.39 90)
 		(effects
 			(font
@@ -8303,7 +7804,7 @@
 		)
 		(uuid "6e719418-a4ea-5dbc-8c80-d6fe80fe86a7")
 	)
-	(label "+3V3_PSU"
+	(label "+5V_PSU"
 		(at 53.34 199.39 90)
 		(effects
 			(font
@@ -8313,7 +7814,7 @@
 		)
 		(uuid "3b6394e5-2a80-520f-bc93-087024e800a1")
 	)
-	(label "+3V3_PSU"
+	(label "+5V_PSU"
 		(at 76.2 199.39 90)
 		(effects
 			(font
@@ -8323,7 +7824,7 @@
 		)
 		(uuid "d93d7eca-031b-5fbb-aba3-46bbd26f2588")
 	)
-	(label "+3V3_PSU"
+	(label "+5V_PSU"
 		(at 99.06 199.39 90)
 		(effects
 			(font
@@ -8383,7 +7884,7 @@
 		)
 		(uuid "81ee8a70-b427-574d-a356-3dc428ec0e48")
 	)
-	(label "+3V3_PSU"
+	(label "RELAY_CLAMP"
 		(at 104.14 283.21 270)
 		(effects
 			(font
@@ -8403,27 +7904,7 @@
 		)
 		(uuid "a79fbad9-ccb0-5f52-bdfb-c87849afdbae")
 	)
-	(label "+3V3_PSU"
-		(at 176.53 269.24 180)
-		(effects
-			(font
-				(size 1.15 1.15)
-			)
-			(justify right bottom)
-		)
-		(uuid "23a1cd92-e0da-5dce-809c-6fd516daea80")
-	)
-	(label "BOOST_SW"
-		(at 194.31 269.24 0)
-		(effects
-			(font
-				(size 1.15 1.15)
-			)
-			(justify left bottom)
-		)
-		(uuid "487305a8-4430-572e-9e1e-bfbbcf58d91a")
-	)
-	(label "+3V3_PSU"
+	(label "+5V_SYS"
 		(at 182.88 299.72 180)
 		(effects
 			(font
@@ -8433,7 +7914,7 @@
 		)
 		(uuid "99c387c6-c5a0-5d78-94ad-92a9c74e85f0")
 	)
-	(label "RELAY_EN"
+	(label "+5V_SYS"
 		(at 182.88 304.8 180)
 		(effects
 			(font
@@ -8443,7 +7924,7 @@
 		)
 		(uuid "f96908b2-37e6-5987-8641-2611749b879c")
 	)
-	(label "BOOST_SW"
+	(label "BUCK_SW"
 		(at 213.36 299.72 0)
 		(effects
 			(font
@@ -8453,17 +7934,7 @@
 		)
 		(uuid "af97d939-4448-5c16-9a3d-11211d0b0b1f")
 	)
-	(label "+5V_BOOST"
-		(at 213.36 304.8 0)
-		(effects
-			(font
-				(size 1.15 1.15)
-			)
-			(justify left bottom)
-		)
-		(uuid "8e9709f5-9ef6-5d60-a104-70f4d1537a71")
-	)
-	(label "BOOST_FB"
+	(label "BUCK_FB"
 		(at 213.36 309.88 0)
 		(effects
 			(font
@@ -8473,17 +7944,7 @@
 		)
 		(uuid "2dfd41d5-724d-5794-8c20-34a000c07f48")
 	)
-	(label "+5V_BOOST"
-		(at 246.38 285.75 90)
-		(effects
-			(font
-				(size 1.15 1.15)
-			)
-			(justify left bottom)
-		)
-		(uuid "62d62bee-894c-5faf-9dee-7a9dff0e1ce3")
-	)
-	(label "BOOST_FB"
+	(label "BUCK_FB"
 		(at 246.38 303.53 270)
 		(effects
 			(font
@@ -8493,7 +7954,7 @@
 		)
 		(uuid "df39d3c8-d145-5b58-8854-4a97701f1af8")
 	)
-	(label "BOOST_FB"
+	(label "BUCK_FB"
 		(at 246.38 313.69 90)
 		(effects
 			(font
@@ -8503,7 +7964,7 @@
 		)
 		(uuid "199e841e-a00a-58b6-85d6-6f7d0c2afa53")
 	)
-	(label "+3V3_PSU"
+	(label "+5V_SYS"
 		(at 35.56 346.71 90)
 		(effects
 			(font
@@ -8513,7 +7974,7 @@
 		)
 		(uuid "d525b2c6-a2fe-582e-8b43-eb97a1115d61")
 	)
-	(label "+3V3_PSU"
+	(label "+5V_SYS"
 		(at 66.04 346.71 90)
 		(effects
 			(font
@@ -8522,36 +7983,6 @@
 			(justify left bottom)
 		)
 		(uuid "6e5c3f38-6920-51b2-9b7c-2570c4e7dfc4")
-	)
-	(label "+5V_BOOST"
-		(at 106.68 346.71 90)
-		(effects
-			(font
-				(size 1.15 1.15)
-			)
-			(justify left bottom)
-		)
-		(uuid "f3985bd2-a1ef-54b0-b579-09cf6ec347b3")
-	)
-	(label "+5V_BOOST"
-		(at 137.16 346.71 90)
-		(effects
-			(font
-				(size 1.15 1.15)
-			)
-			(justify left bottom)
-		)
-		(uuid "21d573e1-4535-5c7e-a763-0cdfd3b48768")
-	)
-	(label "+5V_BOOST"
-		(at 167.64 346.71 90)
-		(effects
-			(font
-				(size 1.15 1.15)
-			)
-			(justify left bottom)
-		)
-		(uuid "aeaf5300-0c54-57dc-a1cb-38ffe5bba24d")
 	)
 	(label "TRIG1_RTN"
 		(at 241.3 43.18 0)
@@ -8973,7 +8404,7 @@
 		)
 		(uuid "0ce4d06e-c281-57a2-b5ba-50f57fc4ebe8")
 	)
-	(label "ESP_EN"
+	(label "ESP_EN_BTN"
 		(at 375.92 330.2 270)
 		(effects
 			(font
@@ -9082,36 +8513,6 @@
 			(justify left bottom)
 		)
 		(uuid "ffb1dd05-dea3-54a5-b8b2-02fadafcad50")
-	)
-	(label "+3V3_LDO"
-		(at 515.62 360.68 0)
-		(effects
-			(font
-				(size 1.15 1.15)
-			)
-			(justify left bottom)
-		)
-		(uuid "af78a07e-1123-527e-8a80-5c632dedcca5")
-	)
-	(label "VBUS_FLASH"
-		(at 490.22 360.68 180)
-		(effects
-			(font
-				(size 1.15 1.15)
-			)
-			(justify right bottom)
-		)
-		(uuid "df81a5c1-a7ad-5381-92d7-fbf7e6bcc07a")
-	)
-	(label "+3V3_LDO"
-		(at 538.48 351.79 90)
-		(effects
-			(font
-				(size 1.15 1.15)
-			)
-			(justify left bottom)
-		)
-		(uuid "403ce19c-2b98-5047-b5c7-e3a60f21b4d2")
 	)
 	(symbol
 		(lib_id "usb_amp_control_local:Conn_01x01")
@@ -9350,7 +8751,7 @@
 				)
 			)
 		)
-		(property "Value" "Omron_G2RL-2-DC3"
+		(property "Value" "Omron_G2RL-2-ASI-DC5"
 			(at 137.16 73.66 0)
 			(effects
 				(font
@@ -9468,7 +8869,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Device:Varistor")
+		(lib_id "usb_amp_control_local:TMOV14RP275E")
 		(at 76.2 152.4 0)
 		(unit 1)
 		(exclude_from_sim no)
@@ -9484,7 +8885,7 @@
 				)
 			)
 		)
-		(property "Value" "14D471K_275VAC"
+		(property "Value" "TMOV14RP275E"
 			(at 82.55 154.94 0)
 			(effects
 				(font
@@ -9492,7 +8893,7 @@
 				)
 			)
 		)
-		(property "Footprint" "usb_amp_control_local:RV_Disc_D15.5mm_W4.9mm_P7.5mm_D1.2mm"
+		(property "Footprint" "usb_amp_control_local:RV_Disc_Littelfuse_TMOV14RP275E_P7.5mm_D1.2mm"
 			(at 76.2 152.4 0)
 			(hide yes)
 			(effects
@@ -9501,7 +8902,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.littelfuse.com/assetdocs/varistors-tmov-datasheet?assetguid=bd475732-1071-4352-b8aa-f78b0007eb05"
 			(at 76.2 152.4 0)
 			(hide yes)
 			(effects
@@ -9510,6 +8911,7 @@
 				)
 			)
 		)
+		(property "Description" "Littelfuse TMOV14RP275E thermally protected 14mm 275VAC MOV (17.0x9.5mm max, P7.5mm, 1.2mm drill)" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(pin "1"
 			(uuid "e5b41763-2f9d-5475-a0ee-b96f3d6ade42")
 		)
@@ -10413,185 +9815,6 @@
 	)
 	(symbol
 		(lib_id "Device:C")
-		(at 152.4 218.44 0)
-		(unit 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(dnp no)
-		(uuid "9774bd7d-7400-5ca1-a93a-d17f23c1c06e")
-		(property "Reference" "C17"
-			(at 157.48 215.9 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "22uF"
-			(at 157.48 220.98 0)
-			(effects
-				(font
-					(size 1.05 1.05)
-				)
-			)
-		)
-		(property "Footprint" "Capacitor_SMD:C_1206_3216Metric"
-			(at 152.4 218.44 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 152.4 218.44 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "LCSC" "C12891"
-			(at 152.4 218.44 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.1 1.1)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "03a5e274-2586-529f-922d-129553406951")
-		)
-		(pin "2"
-			(uuid "ff7a4e6a-861e-5ee8-8874-bf69bac184a9")
-		)
-		(instances
-			(project "usb_amp_control_pcb"
-				(path "/e5b42a10-4c91-4d30-9f00-000000000001"
-					(reference "C17")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "power:+3V3")
-		(at 152.4 209.55 0)
-		(unit 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(dnp no)
-		(uuid "b73daa23-08e0-5a6c-827d-4378f8457680")
-		(property "Reference" "#PWR10"
-			(at 152.4 209.55 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "+3V3"
-			(at 152.4 205.74 0)
-			(effects
-				(font
-					(size 1.05 1.05)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 152.4 209.55 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 152.4 209.55 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "0e788f2a-8090-512d-841e-05fdeb6cb445")
-		)
-		(instances
-			(project "usb_amp_control_pcb"
-				(path "/e5b42a10-4c91-4d30-9f00-000000000001"
-					(reference "#PWR10")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "power:GND")
-		(at 152.4 227.33 0)
-		(unit 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(dnp no)
-		(uuid "97ffe666-0c74-56da-97f2-e93b7b4f6073")
-		(property "Reference" "#PWR11"
-			(at 152.4 227.33 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "GND"
-			(at 152.4 231.14 0)
-			(effects
-				(font
-					(size 1.05 1.05)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 152.4 227.33 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 152.4 227.33 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "f7aab011-eda9-5b26-93c7-f9da9d8f8ed7")
-		)
-		(instances
-			(project "usb_amp_control_pcb"
-				(path "/e5b42a10-4c91-4d30-9f00-000000000001"
-					(reference "#PWR11")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "Device:C")
 		(at 175.26 218.44 0)
 		(unit 1)
 		(exclude_from_sim no)
@@ -10960,7 +10183,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Transistor_BJT:SS8050")
+		(lib_id "usb_amp_control_local:SS8050")
 		(at 73.66 289.56 0)
 		(unit 1)
 		(exclude_from_sim no)
@@ -11169,7 +10392,7 @@
 				)
 			)
 		)
-		(property "Value" "1.0uH_6A"
+		(property "Value" "2.2uH_4.5A"
 			(at 185.42 274.32 0)
 			(effects
 				(font
@@ -11195,7 +10418,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C167203"
+		(property "LCSC" "C167206"
 			(at 185.42 269.24 0)
 			(hide yes)
 			(effects
@@ -11214,85 +10437,6 @@
 			(project "usb_amp_control_pcb"
 				(path "/e5b42a10-4c91-4d30-9f00-000000000001"
 					(reference "L1")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "usb_amp_control_local:TPS61023DRLR")
-		(at 198.12 304.8 0)
-		(unit 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(dnp no)
-		(uuid "73be2f1c-4001-5671-9be3-1f926650db12")
-		(property "Reference" "U4"
-			(at 198.12 294.64 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "TPS61023DRLR"
-			(at 198.12 314.96 0)
-			(effects
-				(font
-					(size 1.05 1.05)
-				)
-			)
-		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-563"
-			(at 198.12 304.8 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 198.12 304.8 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "LCSC" "C919459"
-			(at 198.12 304.8 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.1 1.1)
-				)
-			)
-		)
-		(pin "3"
-			(uuid "11800bd5-bdc6-555c-8a46-38698aa4fc33")
-		)
-		(pin "2"
-			(uuid "5684ee3a-a10a-584b-a519-7277e25d5c0b")
-		)
-		(pin "4"
-			(uuid "19be4a4b-cb1f-5d59-910c-b0d42c6abc0d")
-		)
-		(pin "5"
-			(uuid "d233a556-dd17-5250-b001-9e1a5920115d")
-		)
-		(pin "6"
-			(uuid "e354a729-3884-5e80-9c60-26ffc3f43c2a")
-		)
-		(pin "1"
-			(uuid "128e669e-0264-59e1-937a-7b81ba19f6a5")
-		)
-		(instances
-			(project "usb_amp_control_pcb"
-				(path "/e5b42a10-4c91-4d30-9f00-000000000001"
-					(reference "U4")
 					(unit 1)
 				)
 			)
@@ -11438,7 +10582,7 @@
 				)
 			)
 		)
-		(property "Value" "20k"
+		(property "Value" "33k"
 			(at 251.46 325.12 0)
 			(effects
 				(font
@@ -11464,7 +10608,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C4328"
+		(property "LCSC" "C17633"
 			(at 246.38 322.58 0)
 			(hide yes)
 			(effects
@@ -11908,129 +11052,6 @@
 			(project "usb_amp_control_pcb"
 				(path "/e5b42a10-4c91-4d30-9f00-000000000001"
 					(reference "#PWR20")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "Device:C")
-		(at 137.16 355.6 0)
-		(unit 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(dnp no)
-		(uuid "99e9a599-208b-5d60-87d7-006aa1e74eb0")
-		(property "Reference" "C14"
-			(at 142.24 353.06 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "22uF"
-			(at 142.24 358.14 0)
-			(effects
-				(font
-					(size 1.05 1.05)
-				)
-			)
-		)
-		(property "Footprint" "Capacitor_SMD:C_1206_3216Metric"
-			(at 137.16 355.6 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 137.16 355.6 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "LCSC" "C12891"
-			(at 137.16 355.6 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.1 1.1)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "bfb51d52-db67-5767-ac15-3a6b5d0ff429")
-		)
-		(pin "2"
-			(uuid "d5eaf5a7-1e90-5bec-923b-260f3f9a424d")
-		)
-		(instances
-			(project "usb_amp_control_pcb"
-				(path "/e5b42a10-4c91-4d30-9f00-000000000001"
-					(reference "C14")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "power:GND")
-		(at 137.16 364.49 0)
-		(unit 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(dnp no)
-		(uuid "6593890f-dc7e-5d47-9c06-3d088be04c3e")
-		(property "Reference" "#PWR21"
-			(at 137.16 364.49 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "GND"
-			(at 137.16 368.3 0)
-			(effects
-				(font
-					(size 1.05 1.05)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 137.16 364.49 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 137.16 364.49 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "a3f8cb88-c452-55f0-92b1-58394cc749d6")
-		)
-		(instances
-			(project "usb_amp_control_pcb"
-				(path "/e5b42a10-4c91-4d30-9f00-000000000001"
-					(reference "#PWR21")
 					(unit 1)
 				)
 			)
@@ -14307,65 +13328,6 @@
 		)
 	)
 	(symbol
-		(lib_id "Switch:SW_Push")
-		(at 347.98 353.06 90)
-		(unit 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files no)
-		(dnp no)
-		(uuid "2cecb228-e41f-5e8a-abc4-c75118ee7067")
-		(property "Reference" "SW2"
-			(at 353.06 350.52 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "GT-TC101A-H055-L1 (BOOT)"
-			(at 353.06 355.6 0)
-			(effects
-				(font
-					(size 1.05 1.05)
-				)
-			)
-		)
-		(property "Footprint" "usb_amp_control_local:SW_Push_RightAngle_GSwitch_GT-TC101A-H055-L1"
-			(at 347.98 353.06 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 347.98 353.06 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "51597ee0-36a4-55a3-9fc8-0801e9ef4842")
-		)
-		(pin "2"
-			(uuid "e734afb6-1220-5432-aee3-39457a768d0f")
-		)
-		(instances
-			(project "usb_amp_control_pcb"
-				(path "/e5b42a10-4c91-4d30-9f00-000000000001"
-					(reference "SW2")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
 		(lib_id "power:GND")
 		(at 347.98 342.9 0)
 		(unit 1)
@@ -14819,7 +13781,7 @@
 				)
 			)
 		)
-		(property "Value" "22uF"
+		(property "Value" "1uF"
 			(at 467.36 363.22 0)
 			(effects
 				(font
@@ -14827,7 +13789,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_1206_3216Metric"
+		(property "Footprint" "Capacitor_SMD:C_0805_2012Metric"
 			(at 462.28 360.68 0)
 			(hide yes)
 			(effects
@@ -14845,7 +13807,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C12891"
+		(property "LCSC" "C28323"
 			(at 462.28 360.68 0)
 			(hide yes)
 			(effects
@@ -14920,185 +13882,6 @@
 			(project "usb_amp_control_pcb"
 				(path "/e5b42a10-4c91-4d30-9f00-000000000001"
 					(reference "#PWR45")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "power:GND")
-		(at 502.92 373.38 0)
-		(unit 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(dnp no)
-		(uuid "6d2d881d-b07c-532d-9f03-70776f4da878")
-		(property "Reference" "#PWR46"
-			(at 502.92 373.38 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "GND"
-			(at 502.92 377.19 0)
-			(effects
-				(font
-					(size 1.05 1.05)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 502.92 373.38 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 502.92 373.38 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "ba89f332-fe00-5b88-91db-459828fa9efd")
-		)
-		(instances
-			(project "usb_amp_control_pcb"
-				(path "/e5b42a10-4c91-4d30-9f00-000000000001"
-					(reference "#PWR46")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "Device:C")
-		(at 538.48 360.68 0)
-		(unit 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(dnp no)
-		(uuid "cdb478d2-4acd-5b89-a8a0-c5f0cc15c778")
-		(property "Reference" "C10"
-			(at 543.56 358.14 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "22uF"
-			(at 543.56 363.22 0)
-			(effects
-				(font
-					(size 1.05 1.05)
-				)
-			)
-		)
-		(property "Footprint" "Capacitor_SMD:C_1206_3216Metric"
-			(at 538.48 360.68 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 538.48 360.68 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "LCSC" "C12891"
-			(at 538.48 360.68 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.1 1.1)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "27c28f75-e470-5ad6-a5db-8b71bcc33b27")
-		)
-		(pin "2"
-			(uuid "a9ba44cf-65a3-5445-8c71-74a24dadfb7d")
-		)
-		(instances
-			(project "usb_amp_control_pcb"
-				(path "/e5b42a10-4c91-4d30-9f00-000000000001"
-					(reference "C10")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "power:GND")
-		(at 538.48 369.57 0)
-		(unit 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(dnp no)
-		(uuid "9480eb0a-2169-5374-9b45-aeece9c5666e")
-		(property "Reference" "#PWR47"
-			(at 538.48 369.57 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "GND"
-			(at 538.48 373.38 0)
-			(effects
-				(font
-					(size 1.05 1.05)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 538.48 369.57 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 538.48 369.57 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "68ae923e-40b7-5bf0-9a8c-a5363b9966a0")
-		)
-		(instances
-			(project "usb_amp_control_pcb"
-				(path "/e5b42a10-4c91-4d30-9f00-000000000001"
-					(reference "#PWR47")
 					(unit 1)
 				)
 			)
@@ -15417,73 +14200,6 @@
 		)
 	)
 	(symbol
-		(lib_id "Converter_ACDC:IRM-03-3.3")
-		(at 124.46 152.4 0)
-		(unit 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(dnp no)
-		(uuid "23202947-30e1-5154-8ef1-dfc0152fe326")
-		(property "Reference" "PS1"
-			(at 124.46 143.51 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "IRM-03-3.3"
-			(at 124.46 161.29 0)
-			(effects
-				(font
-					(size 1.05 1.05)
-				)
-			)
-		)
-		(property "Footprint" "usb_amp_control_local:Converter_ACDC_MeanWell_IRM-03-xx_THT_D1.0mm"
-			(at 124.46 152.4 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 124.46 152.4 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "f5b9faf9-8439-5dcf-8cf6-7ea589bc2f3d")
-		)
-		(pin "3"
-			(uuid "5f5f254e-be70-5f09-a113-c657b5511111")
-		)
-		(pin "5"
-			(uuid "19f8ea51-6173-515e-8c1c-25eb358588dd")
-		)
-		(pin "14"
-			(uuid "f892fafe-b8e4-5fc2-8c65-c233eb6f7e0c")
-		)
-		(pin "16"
-			(uuid "81207507-b89f-57c1-bc22-cbc0951b05fb")
-		)
-		(instances
-			(project "usb_amp_control_pcb"
-				(path "/e5b42a10-4c91-4d30-9f00-000000000001"
-					(reference "PS1")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
 		(lib_id "usb_amp_control_local:LM66200DRLR")
 		(at 124.46 182.88 0)
 		(unit 1)
@@ -15578,7 +14294,7 @@
 		)
 		(uuid "b32d915f-53a1-50e0-b565-fa1f7931143f")
 	)
-	(label "+3V3_PSU"
+	(label "+5V_PSU"
 		(at 109.22 177.8 180)
 		(effects
 			(font
@@ -15598,7 +14314,7 @@
 		)
 		(uuid "4505f8c7-79a3-5fb2-abd3-8b9542cd34d6")
 	)
-	(label "+3V3_LDO"
+	(label "VBUS_FLASH"
 		(at 109.22 180.34 180)
 		(effects
 			(font
@@ -15762,187 +14478,15 @@
 		)
 		(uuid "080584a5-6819-5bfb-ae66-5224c40a13b9")
 	)
-	(symbol
-		(lib_id "power:+3V3")
-		(at 144.78 177.8 0)
-		(unit 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(dnp no)
-		(uuid "a8498687-de00-58fe-b8af-8566ad94bc3e")
-		(property "Reference" "#PWR50"
-			(at 144.78 177.8 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "+3V3"
-			(at 144.78 173.99 0)
-			(effects
-				(font
-					(size 1.05 1.05)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 144.78 177.8 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 144.78 177.8 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "77143883-e61f-5aac-be61-7ef6ce32605a")
-		)
-		(instances
-			(project "usb_amp_control_pcb"
-				(path "/e5b42a10-4c91-4d30-9f00-000000000001"
-					(reference "#PWR50")
-					(unit 1)
-				)
-			)
-		)
-	)
 	(no_connect
 		(at 134.62 185.42)
 		(uuid "a3d26370-69a2-5b93-8279-c46e935a8a93")
-	)
-	(symbol
-		(lib_id "usb_amp_control_local:AP2112K-3.3TRG1")
-		(at 502.92 360.68 0)
-		(unit 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(dnp no)
-		(uuid "8712a826-e3a9-5e7a-a748-17ee696aa94b")
-		(property "Reference" "U6"
-			(at 502.92 353.06 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "AP2112K-3.3TRG1"
-			(at 502.92 371.5 0)
-			(effects
-				(font
-					(size 1.05 1.05)
-				)
-			)
-		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-23-5"
-			(at 502.92 360.68 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 502.92 360.68 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "LCSC" "C51118"
-			(at 502.92 360.68 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.1 1.1)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "7e301f26-bb55-5eba-a491-a3fc16160d79")
-		)
-		(pin "2"
-			(uuid "8a6378ec-99e4-56a1-8efd-4e30e9c8f8f6")
-		)
-		(pin "3"
-			(uuid "8cf22212-3aed-5af2-99df-190cd29d85d3")
-		)
-		(pin "4"
-			(uuid "a54691a0-3c48-5c98-8e9e-d5913625f9f0")
-		)
-		(pin "5"
-			(uuid "837cab88-f645-591b-bcba-5acc7f2983f1")
-		)
-		(instances
-			(project "usb_amp_control_pcb"
-				(path "/e5b42a10-4c91-4d30-9f00-000000000001"
-					(reference "U6")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(wire
-		(pts
-			(xy 495.3 358.14) (xy 495.3 360.68)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "f26762dd-e156-5d31-bb9d-10dc12361316")
-	)
-	(wire
-		(pts
-			(xy 495.3 360.68) (xy 490.22 360.68)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "59b2a40c-ab9e-539b-b226-865202e8c42b")
 	)
 	(junction
 		(at 495.3 360.68)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "64d9375e-7d69-5a1c-a29c-fef801ac34bb")
-	)
-	(wire
-		(pts
-			(xy 510.54 358.14) (xy 515.62 358.14)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "031527ac-88e4-582e-b3a2-e09a22eda300")
-	)
-	(wire
-		(pts
-			(xy 515.62 358.14) (xy 515.62 360.68)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "e0a0193f-5a3d-59ef-a5fe-00a65939eabe")
 	)
 	(wire
 		(pts
@@ -15954,7 +14498,7 @@
 		)
 		(uuid "971f54c4-97cb-5770-a6ce-ebd13b71590b")
 	)
-	(label "+5V_BOOST"
+	(label "+5V_PSU"
 		(at 518.16 317.5 180)
 		(effects
 			(font
@@ -15974,7 +14518,7 @@
 		)
 		(uuid "3c78f07a-d7f9-5e3a-91d4-4d3616b6900d")
 	)
-	(label "RELAY_EN"
+	(label "VBUS_EN"
 		(at 518.16 322.58 180)
 		(effects
 			(font
@@ -16594,7 +15138,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://cdn.semikey.com/upload/pdfs/e8/1c/e81c606f7a0ee404c5638ebaf15a43a8.pdf"
 			(at 490.22 215.9 0)
 			(hide yes)
 			(effects
@@ -16603,6 +15147,7 @@
 				)
 			)
 		)
+		(property "Description" "USB 2.0 Type-A horizontal THT host receptacle, Jing Extension 902-131A1011D10100 (LCSC C2345)" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(pin "1"
 			(uuid "fd86b05c-ffc1-574f-9507-18e118eea62f")
 		)
@@ -16823,7 +15368,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://docs.espressif.com/projects/esp-dev-kits/en/latest/other/esp-prog-2/user_guide.html"
 			(at 416.56 353.06 0)
 			(hide yes)
 			(effects
@@ -16832,6 +15377,7 @@
 				)
 			)
 		)
+		(property "Description" "Hanxia HX JN1.27-2x3 TP H4.9 2x3 1.27mm Keyed Shrouded SMD Header (DC3-6P, LCSC C42372553)" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(property "LCSC" "C42372553"
 			(at 416.56 353.06 0)
 			(hide yes)
@@ -16878,7 +15424,7 @@
 		)
 		(uuid "623c0aac-7677-5c67-9806-6a92c530156b")
 	)
-	(label "ESP_EN"
+	(label "ESP_EN_BTN"
 		(at 401.32 350.52 180)
 		(effects
 			(font
@@ -17486,7 +16032,7 @@
 				)
 			)
 		)
-		(property "Value" "1nF"
+		(property "Value" "10pF"
 			(at 266.7 297.18 0)
 			(effects
 				(font
@@ -17512,7 +16058,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C46653"
+		(property "LCSC" "C1785"
 			(at 261.62 294.64 0)
 			(hide yes)
 			(effects
@@ -17546,16 +16092,6 @@
 		)
 		(uuid "7b64d23b-cb3e-5eaa-8a1f-a8cf76cc4cee")
 	)
-	(label "+5V_BOOST"
-		(at 261.62 285.75 90)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "22c93695-d5d8-5234-9614-4dcb9ff3caeb")
-	)
 	(wire
 		(pts
 			(xy 261.62 298.45) (xy 261.62 303.53)
@@ -17566,7 +16102,7 @@
 		)
 		(uuid "ebb9eba0-2ab6-558a-b82a-181b575524b6")
 	)
-	(label "BOOST_FB"
+	(label "BUCK_FB"
 		(at 261.62 303.53 270)
 		(effects
 			(font
@@ -17653,62 +16189,6 @@
 		)
 		(uuid "11a65e46-1b1b-535f-a1ec-ff4c3f9ea566")
 	)
-	(symbol
-		(lib_id "power:+3V3")
-		(at 157.48 199.39 0)
-		(unit 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(dnp no)
-		(uuid "65358c2c-58ed-5ffa-8d1c-61d35829f258")
-		(property "Reference" "#PWR62"
-			(at 157.48 199.39 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "+3V3"
-			(at 157.48 195.58 0)
-			(effects
-				(font
-					(size 1.05 1.05)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 157.48 199.39 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 157.48 199.39 0)
-			(hide yes)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "7bd2897a-76d5-5d68-b59f-e1833a3ab9ee")
-		)
-		(instances
-			(project "usb_amp_control_pcb"
-				(path "/e5b42a10-4c91-4d30-9f00-000000000001"
-					(reference "#PWR62")
-					(unit 1)
-				)
-			)
-		)
-	)
 	(wire
 		(pts
 			(xy 157.48 212.09) (xy 157.48 217.17)
@@ -17774,6 +16254,376 @@
 				)
 			)
 		)
+	)
+	(symbol
+		(lib_id "usb_amp_control_local:IRM-03-5")
+		(at 124.46 152.4 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "da49140d-4773-4bcb-b6c7-f14e40fb0f71")
+		(property "Reference" "PS1" (at 128.27 151.13 0) (effects (font (size 1.27 1.27))))
+		(property "Value" "IRM-03-5" (at 128.27 153.67 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "usb_amp_control_local:Converter_ACDC_MeanWell_IRM-03-xx_THT_D1.0mm" (at 124.46 152.4 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Datasheet" "" (at 124.46 152.4 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(pin "1" (uuid "664d136f-8f1c-43c1-9cbf-4aa302902469"))
+		(pin "3" (uuid "16c1de54-c8cd-4050-8b34-d5c5bb1c528c"))
+		(pin "5" (uuid "a310afed-e6bf-4fcc-862a-12de55ba7e8a"))
+		(pin "14" (uuid "5d3c567f-b899-480f-98b3-4f42c1957441"))
+		(pin "16" (uuid "2156adb8-f218-4a72-8120-4f8a641ed2de"))
+		(instances (project "usb_amp_control_pcb" (path "/e5b42a10-4c91-4d30-9f00-000000000001" (reference "PS1") (unit 1))))
+	)
+	(wire
+		(pts (xy 111.76 147.32) (xy 109.22 147.32))
+		(stroke (width 0) (type default))
+		(uuid "1bded747-72d9-43dd-9e44-3821f141001b")
+	)
+	(wire
+		(pts (xy 109.22 147.32) (xy 109.22 149.86))
+		(stroke (width 0) (type default))
+		(uuid "41367697-f397-47c6-8434-5292e42059a1")
+	)
+	(wire
+		(pts (xy 111.76 157.48) (xy 109.22 157.48))
+		(stroke (width 0) (type default))
+		(uuid "4cb5a4ba-a7e7-4f27-910c-b605af521bc1")
+	)
+	(wire
+		(pts (xy 109.22 157.48) (xy 109.22 154.94))
+		(stroke (width 0) (type default))
+		(uuid "e209affd-f611-4ff2-bd4f-4c28ec8b8bd5")
+	)
+	(no_connect
+		(at 111.76 152.4)
+		(uuid "12c45885-9ff9-434f-b66f-8347f291454d")
+	)
+	(wire
+		(pts (xy 137.16 147.32) (xy 139.7 147.32))
+		(stroke (width 0) (type default))
+		(uuid "b904e75d-b33d-4ac0-a171-02e0e3325756")
+	)
+	(label "+5V_PSU"
+		(at 139.7 147.32 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "2707b452-f284-4e39-ae21-0f3998d738f4")
+	)
+	(wire
+		(pts (xy 137.16 157.48) (xy 139.7 157.48))
+		(stroke (width 0) (type default))
+		(uuid "4374be26-0964-47bc-8050-b3a85cebef45")
+	)
+	(wire
+		(pts (xy 139.7 157.48) (xy 139.7 154.94))
+		(stroke (width 0) (type default))
+		(uuid "df5f7f14-12d6-4dcd-98ea-a939254f127f")
+	)
+	(label "+5V_SYS"
+		(at 144.78 177.8 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "17e035a8-f2a6-4366-891e-6bf5861e67df")
+	)
+	(label "+5V_SYS"
+		(at 157.48 199.39 90)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "b2af3401-f48f-4be9-8dcb-7c1d120fb3d2")
+	)
+	(symbol
+		(lib_id "usb_amp_control_local:BZT52C10")
+		(at 104.14 287.02 270)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "0c550691-d1d4-4a7c-97ff-bf62286e83a6")
+		(property "Reference" "DZ1" (at 107.95 285.75 0) (effects (font (size 1.27 1.27))))
+		(property "Value" "BZT52C10" (at 107.95 288.29 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "Diode_SMD:D_SOD-123" (at 104.14 287.02 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Datasheet" "" (at 104.14 287.02 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "LCSC" "C2103" (at 104.14 287.02 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(pin "1" (uuid "6e8d313a-7eab-4621-97df-b561f7e29c36"))
+		(pin "2" (uuid "d60953a6-862b-4b8d-8ac5-d1fe070b3761"))
+		(instances (project "usb_amp_control_pcb" (path "/e5b42a10-4c91-4d30-9f00-000000000001" (reference "DZ1") (unit 1))))
+	)
+	(wire
+		(pts (xy 104.14 290.83) (xy 104.14 295.91))
+		(stroke (width 0) (type default))
+		(uuid "7b6fe89b-6bc2-4cb1-9206-b6399d165209")
+	)
+	(label "+5V_PSU"
+		(at 104.14 295.91 270)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "2bd2ce77-0a2a-4c27-b894-6d985b3cc42f")
+	)
+	(symbol
+		(lib_id "usb_amp_control_local:TLV62569DBVR")
+		(at 198.12 304.8 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "2d3dc9b9-b20c-4355-ad0a-77c087351853")
+		(property "Reference" "U4" (at 201.93 303.53 0) (effects (font (size 1.27 1.27))))
+		(property "Value" "TLV62569DBVR" (at 201.93 306.07 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "Package_TO_SOT_SMD:SOT-23-5" (at 198.12 304.8 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Datasheet" "" (at 198.12 304.8 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "LCSC" "C141836" (at 198.12 304.8 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(pin "1" (uuid "af2317ed-4b13-4d9a-b251-cd74ccf005a9"))
+		(pin "2" (uuid "1ad80388-040f-4450-af06-1263e0b00a06"))
+		(pin "3" (uuid "90260334-4850-44db-b2b2-08f5ee104919"))
+		(pin "4" (uuid "6aa85ad2-3514-401c-a93b-c896ee7f4cd5"))
+		(pin "5" (uuid "9973da26-c211-4b3b-ae74-e4ca0867e966"))
+		(instances (project "usb_amp_control_pcb" (path "/e5b42a10-4c91-4d30-9f00-000000000001" (reference "U4") (unit 1))))
+	)
+	(label "BUCK_SW"
+		(at 176.53 269.24 180)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "f64b1128-204d-498a-81f0-413a29daee78")
+	)
+	(symbol
+		(lib_id "power:+3V3")
+		(at 194.31 269.24 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "892224ff-4f8c-49ed-99d0-f0d80dcdbab7")
+		(property "Reference" "#PWR70" (at 194.31 271.78 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Value" "+3V3" (at 194.31 266.70 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "" (at 194.31 269.24 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Datasheet" "" (at 194.31 269.24 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(instances (project "usb_amp_control_pcb" (path "/e5b42a10-4c91-4d30-9f00-000000000001" (reference "#PWR70") (unit 1))))
+	)
+	(symbol
+		(lib_id "power:PWR_FLAG")
+		(at 194.31 269.24 270)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "7a83a0ae-dd98-4ef4-8e17-8099fae37e2a")
+		(property "Reference" "#FLG05" (at 194.31 271.78 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Value" "PWR_FLAG" (at 194.31 266.70 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "" (at 194.31 269.24 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Datasheet" "" (at 194.31 269.24 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(instances (project "usb_amp_control_pcb" (path "/e5b42a10-4c91-4d30-9f00-000000000001" (reference "#FLG05") (unit 1))))
+	)
+	(symbol
+		(lib_id "power:+3V3")
+		(at 246.38 285.75 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "4313daa3-ee85-44bb-9391-b93d91a7b001")
+		(property "Reference" "#PWR71" (at 246.38 288.29 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Value" "+3V3" (at 246.38 283.21 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "" (at 246.38 285.75 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Datasheet" "" (at 246.38 285.75 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(instances (project "usb_amp_control_pcb" (path "/e5b42a10-4c91-4d30-9f00-000000000001" (reference "#PWR71") (unit 1))))
+	)
+	(symbol
+		(lib_id "power:+3V3")
+		(at 261.62 285.75 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "78dae4b2-8598-4735-8a17-441542bd9341")
+		(property "Reference" "#PWR72" (at 261.62 288.29 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Value" "+3V3" (at 261.62 283.21 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "" (at 261.62 285.75 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Datasheet" "" (at 261.62 285.75 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(instances (project "usb_amp_control_pcb" (path "/e5b42a10-4c91-4d30-9f00-000000000001" (reference "#PWR72") (unit 1))))
+	)
+	(symbol
+		(lib_id "power:+3V3")
+		(at 106.68 346.71 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "8cfc170e-1b77-49ff-9c43-82af0d1a9edd")
+		(property "Reference" "#PWR73" (at 106.68 349.25 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Value" "+3V3" (at 106.68 344.17 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "" (at 106.68 346.71 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Datasheet" "" (at 106.68 346.71 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(instances (project "usb_amp_control_pcb" (path "/e5b42a10-4c91-4d30-9f00-000000000001" (reference "#PWR73") (unit 1))))
+	)
+	(symbol
+		(lib_id "power:+3V3")
+		(at 167.64 346.71 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "481d2fd8-d72c-4c4a-9881-d417f93081e3")
+		(property "Reference" "#PWR74" (at 167.64 349.25 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Value" "+3V3" (at 167.64 344.17 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "" (at 167.64 346.71 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Datasheet" "" (at 167.64 346.71 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(instances (project "usb_amp_control_pcb" (path "/e5b42a10-4c91-4d30-9f00-000000000001" (reference "#PWR74") (unit 1))))
+	)
+	(wire
+		(pts (xy 383.54 241.3) (xy 388.62 241.3))
+		(stroke (width 0) (type default))
+		(uuid "c36877d6-1985-417d-92cb-f6ea5a5b03f1")
+	)
+	(label "VBUS_EN"
+		(at 388.62 241.3 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "8c091e1b-f5e4-4565-884f-031fd1340520")
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 497.84 330.2 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "8506b485-a864-4de4-bb5d-633a1b5cd7d2")
+		(property "Reference" "R19" (at 501.65 328.93 0) (effects (font (size 1.27 1.27))))
+		(property "Value" "10k" (at 501.65 331.47 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "Resistor_SMD:R_0805_2012Metric" (at 497.84 330.2 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Datasheet" "" (at 497.84 330.2 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "LCSC" "C17414" (at 497.84 330.2 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(pin "1" (uuid "ddbe4fe4-3343-4b3c-b64a-1a59f0d40030"))
+		(pin "2" (uuid "7586be87-a934-4936-a3ac-4c8889902e61"))
+		(instances (project "usb_amp_control_pcb" (path "/e5b42a10-4c91-4d30-9f00-000000000001" (reference "R19") (unit 1))))
+	)
+	(wire
+		(pts (xy 497.84 326.39) (xy 497.84 322.58))
+		(stroke (width 0) (type default))
+		(uuid "4d65a477-9b3f-4c5b-a614-8e768fefaaa6")
+	)
+	(label "VBUS_EN"
+		(at 497.84 322.58 90)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "d6ab2c83-120a-4a29-992a-98269ca661fa")
+	)
+	(wire
+		(pts (xy 497.84 334.01) (xy 497.84 337.82))
+		(stroke (width 0) (type default))
+		(uuid "81a1fcfd-5b6f-4255-b287-4c0f1d5b9c2b")
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 497.84 337.82 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "a600e240-3bef-4bdf-82ea-777507d69b68")
+		(property "Reference" "#PWR75" (at 497.84 340.36 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Value" "GND" (at 497.84 335.28 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "" (at 497.84 337.82 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Datasheet" "" (at 497.84 337.82 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(instances (project "usb_amp_control_pcb" (path "/e5b42a10-4c91-4d30-9f00-000000000001" (reference "#PWR75") (unit 1))))
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 393.7 320.04 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "abf58cae-1221-4060-95f9-f198cc9e7506")
+		(property "Reference" "R18" (at 397.51 318.77 0) (effects (font (size 1.27 1.27))))
+		(property "Value" "100R" (at 397.51 321.31 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "Resistor_SMD:R_0805_2012Metric" (at 393.7 320.04 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Datasheet" "" (at 393.7 320.04 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "LCSC" "C17408" (at 393.7 320.04 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(pin "1" (uuid "54ea6da5-6812-43aa-a2c5-467e3cfb7bfa"))
+		(pin "2" (uuid "1f6e72af-166e-410b-ad3d-52159ee98df3"))
+		(instances (project "usb_amp_control_pcb" (path "/e5b42a10-4c91-4d30-9f00-000000000001" (reference "R18") (unit 1))))
+	)
+	(wire
+		(pts (xy 393.7 316.23) (xy 393.7 311.15))
+		(stroke (width 0) (type default))
+		(uuid "fd43456f-c68c-4588-93f6-f47f69fc68c7")
+	)
+	(label "ESP_EN"
+		(at 393.7 311.15 90)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "35fcb3dd-13a0-45f3-bd15-c7bcfbd63e42")
+	)
+	(wire
+		(pts (xy 393.7 323.85) (xy 393.7 328.93))
+		(stroke (width 0) (type default))
+		(uuid "a4be0c62-97ea-45be-864b-b2cdf3b0141f")
+	)
+	(label "ESP_EN_BTN"
+		(at 393.7 328.93 270)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "ed0a6fc4-315a-44de-b7ed-2c6d368e77ba")
+	)
+	(symbol
+		(lib_id "usb_amp_control_local:SW_Push_Bracket")
+		(at 347.98 353.06 90)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "52dfa948-2b5d-4acf-99bc-91fb38466fdc")
+		(property "Reference" "SW2" (at 351.79 351.79 0) (effects (font (size 1.27 1.27))))
+		(property "Value" "GT-TC101A-H055-L1 (BOOT)" (at 351.79 354.33 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "usb_amp_control_local:SW_Push_RightAngle_GSwitch_GT-TC101A-H055-L1" (at 347.98 353.06 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Datasheet" "https://web-static.partgenie.ai/component/docs/025d360a61a988da59592cd0c0d464b5_2312291743_G-Switch-GT-TC101A-H055-L1_C19725386.pdf" (at 347.98 353.06 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Description" "Right-angle THT tactile switch with grounded bracket, CH=4.0mm, H=5.5mm, G-Switch GT-TC101A-H055-L1 (LCSC C19725386)" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(pin "1" (uuid "7a532109-ef7d-4f29-a7b3-e985cfae3b09"))
+		(pin "2" (uuid "0004ca83-120a-4f91-a769-11a5f0b25c44"))
+		(pin "3" (uuid "2de15cf5-18fb-4f43-b1e4-b1105fd349e0"))
+		(pin "4" (uuid "307f1b4d-ca70-4095-84d8-efa0042a721b"))
+		(instances (project "usb_amp_control_pcb" (path "/e5b42a10-4c91-4d30-9f00-000000000001" (reference "SW2") (unit 1))))
+	)
+	(wire
+		(pts (xy 353.06 355.6) (xy 358.14 355.6))
+		(stroke (width 0) (type default))
+		(uuid "0c872582-a6b1-45fc-8724-24b0d7a753fd")
+	)
+	(wire
+		(pts (xy 353.06 350.52) (xy 358.14 350.52))
+		(stroke (width 0) (type default))
+		(uuid "76b3df43-6075-4cc5-afbb-fd5feff794c1")
+	)
+	(wire
+		(pts (xy 358.14 350.52) (xy 358.14 355.6))
+		(stroke (width 0) (type default))
+		(uuid "4cf2b868-905b-4768-a8b7-602fe89ca32e")
+	)
+	(wire
+		(pts (xy 358.14 355.6) (xy 358.14 358.14))
+		(stroke (width 0) (type default))
+		(uuid "9df3703c-e791-425e-8187-132ef541e8d0")
+	)
+	(junction (at 358.14 355.6) (diameter 0) (color 0 0 0 0) (uuid "f006a38c-354c-4601-9261-cb937af3716f"))
+	(symbol
+		(lib_id "power:GND")
+		(at 358.14 358.14 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "3bab3219-60c2-40d8-b9cd-210703f2b0cc")
+		(property "Reference" "#PWR76" (at 358.14 360.68 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Value" "GND" (at 358.14 355.60 0) (effects (font (size 1.27 1.27))))
+		(property "Footprint" "" (at 358.14 358.14 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Datasheet" "" (at 358.14 358.14 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(instances (project "usb_amp_control_pcb" (path "/e5b42a10-4c91-4d30-9f00-000000000001" (reference "#PWR76") (unit 1))))
 	)
 	(sheet_instances
 		(path "/"

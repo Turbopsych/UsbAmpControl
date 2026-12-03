@@ -19,6 +19,7 @@
 #include "hal/usb_dwc_ll.h"
 #include "hal/usb_wrap_ll.h"
 #include "hypex_codec.h"
+#include "power_control.h"
 #include "usb/usb_host.h"
 #include "utf8_sanitize.h"
 
@@ -1363,10 +1364,14 @@ static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
 
 static void cycle_root_port_power(void) {
   s_port_cycle_requested = false;
-  ESP_LOGW(TAG_HOST, "Cycling USB root port power to recover bus state...");
+  ESP_LOGW(TAG_HOST, "Cycling USB root port & VBUS power to recover bus state...");
 
   uint32_t event_flags = 0;
   (void)usb_host_lib_handle_events(0, &event_flags);
+
+  /* On Rev 2.3+, cutting GPIO 21 (/VBUS_EN) physically removes 5 V VBUS via U9
+   * without interrupting the 230 V AC mains relay. Harmless no-op on Rev 2.0-2.2. */
+  power_control_set_vbus_enabled(false);
 
   if (usb_host_lib_set_root_port_power(false) == ESP_OK) {
     for (int i = 0; i < 20; i++) {
@@ -1377,14 +1382,20 @@ static void cycle_root_port_power(void) {
         break;
       }
     }
-    vTaskDelay(ms_to_ticks_min1(60U));
+    /* Plain TPS2553DBVR (C55266) has no Quick Output Discharge (QOD). Under
+     * the Hypex DSP3-213's 50-85 mA VBUS draw, C7 (22 uF) discharges in < 2 ms;
+     * a high-Z/self-powered load may decay past 150 ms (verify on bench if changed). */
+    vTaskDelay(ms_to_ticks_min1(150U));
     if (s_host_desired_enabled) {
+      power_control_set_vbus_enabled(true);
       esp_err_t on_err = usb_host_lib_set_root_port_power(true);
       if (on_err != ESP_OK) {
         ESP_LOGE(TAG_HOST, "Failed to re-enable USB root port power: %s",
                  esp_err_to_name(on_err));
       }
     }
+  } else if (s_host_desired_enabled) {
+    power_control_set_vbus_enabled(true);
   }
 
   s_unopened_line_high_since_ms = usb_now_ms();
