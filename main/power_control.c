@@ -156,14 +156,21 @@ static void set_relay_level(bool on) {
   }
 }
 
+static int8_t s_vbus_en_cached_level = -1;
+
 static void set_vbus_en_level(bool on) {
+  int8_t target = on ? 1 : 0;
+  if (s_vbus_en_cached_level == target) {
+    return;
+  }
   /* Unlatch pad hold before toggling; re-latch low when OFF so Light Sleep
    * transitions can never glitch GPIO 21 (U9 /VBUS_EN, Rev 2.3+). */
   (void)gpio_hold_dis(POWER_VBUS_EN_PIN);
-  gpio_set_level(POWER_VBUS_EN_PIN, on ? 1 : 0);
+  gpio_set_level(POWER_VBUS_EN_PIN, (uint32_t)target);
   if (!on) {
     (void)gpio_hold_en(POWER_VBUS_EN_PIN);
   }
+  s_vbus_en_cached_level = target;
 }
 
 static bool apply_vbus_output_locked(bool relay_on) {
@@ -879,6 +886,7 @@ void power_control_early_gpio_init(void) {
     (void)gpio_sleep_sel_dis(pin);
     (void)gpio_hold_en(pin);
   }
+  s_vbus_en_cached_level = 0;
 
   esp_reset_reason_t reason = esp_reset_reason();
   bool abnormal_reset =
@@ -1048,9 +1056,9 @@ bool power_control_is_powered_on(void) {
 }
 
 void power_control_set_vbus_enabled(bool enable) {
-  bool relay_on = power_control_is_powered_on();
   if (s_power_mutex != NULL &&
       xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    bool relay_on = power_control_is_powered_on();
     s_vbus_host_inhibit = !enable;
     if (enable && relay_on && !s_vbus_fault_latched) {
       s_vbus_rearm_blanking = true;

@@ -1,12 +1,12 @@
 %TF.GenerationSoftware,KiCad,Pcbnew,10.0.8-10.0.8~ubuntu24.04.1*%
-%TF.CreationDate,2026-12-03T10:05:18+00:00*%
+%TF.CreationDate,2026-12-03T13:09:41+00:00*%
 %TF.ProjectId,usb_amp_control_pcb,7573625f-616d-4705-9f63-6f6e74726f6c,2.3*%
 %TF.SameCoordinates,Original*%
 %TF.FileFunction,Soldermask,Top*%
 %TF.FilePolarity,Negative*%
 %FSLAX46Y46*%
 G04 Gerber Fmt 4.6, Leading zero omitted, Abs format (unit mm)*
-G04 Created by KiCad (PCBNEW 10.0.8-10.0.8~ubuntu24.04.1) date 2026-12-03 10:05:18*
+G04 Created by KiCad (PCBNEW 10.0.8-10.0.8~ubuntu24.04.1) date 2026-12-03 13:09:41*
 %MOMM*%
 %LPD*%
 G01*
@@ -129,9 +129,9 @@ X134000000Y-33450000D03*
 %TD*%
 D19*
 %TO.C,C1*%
-X92000000Y-73000000D03*
+X91500000Y-73000000D03*
 D20*
-X95500000Y-73000000D03*
+X95000000Y-73000000D03*
 %TD*%
 D21*
 %TO.C,U8*%

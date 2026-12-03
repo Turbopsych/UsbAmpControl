@@ -60,7 +60,7 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 | `GPIO 1` | Input (`PULLUP_ENABLE`) | **Preset 1** 12V Trigger | Active-low (`0` = asserted, `U7` Pin 39). External 4.7 kΩ–10 kΩ pull-up to 3.3V recommended for long cable runs. |
 | `GPIO 2` | Input (`PULLUP_ENABLE`) | **Preset 2** 12V Trigger | Active-low (`0` = asserted, `U7` Pin 38). |
 | `GPIO 42` | Input (`PULLUP_ENABLE`) | **Preset 3** 12V Trigger | Active-low (`0` = asserted, `U7` Pin 35). |
-| `GPIO 13` | Input (`PULLUP_ENABLE`) | **USB VBUS Fault (`U9.FAULT`)** | Rev 2.2/2.3 active-low open-drain `/VBUS_FLT_N` (`TPS2553DBVR` + `10 kΩ` pull-up); internal pull-up keeps Rev 2.0/2.1 boards compatible. Evaluated after `250 ms` blanking + 3-sample debounce; immediately latches `GPIO 21` OFF on Rev 2.3 and alerts Web UI without cutting `GPIO 14`. |
+| `GPIO 13` | Input (`PULLUP_ENABLE`) | **USB VBUS Fault (`U9.FAULT`)** | Rev 2.2/2.3 active-low open-drain `/VBUS_FLT_N` (`TPS2553DBVR` + `10 kΩ` pull-up); internal pull-up keeps Rev 2.0/2.1 boards compatible. Evaluated after `250 ms` blanking + 3-sample debounce; immediately latches `GPIO 21` OFF on Rev 2.3 (and latches the `vbus_fault` UI alert until relay off on Rev 2.2/2.3) without cutting `GPIO 14`. |
 | `GPIO 14` | Output (`PULLDOWN_ENABLE`) | **Mains Power Relay** | Active-high (`1` = Relay ON, `0` = Relay OFF). Driven low immediately on boot with Light-Sleep pad hold. |
 | `GPIO 19` | USB-OTG `D-` | **Hypex USB Data -** | Claims internal USB PHY in Host mode. |
 | `GPIO 20` | USB-OTG `D+` | **Hypex USB Data +** | Use the board's `UART0` USB-bridge port (`J2`) for flashing & serial logs. |

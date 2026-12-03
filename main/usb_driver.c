@@ -1382,6 +1382,9 @@ static void cycle_root_port_power(void) {
         break;
       }
     }
+    /* Plain TPS2553DBVR (C55266) has no Quick Output Discharge (QOD). Under
+     * the Hypex DSP3-213's 50-85 mA VBUS draw, C7 (22 uF) discharges in < 2 ms;
+     * a high-Z/self-powered load may decay past 150 ms (verify on bench if changed). */
     vTaskDelay(ms_to_ticks_min1(150U));
     if (s_host_desired_enabled) {
       power_control_set_vbus_enabled(true);

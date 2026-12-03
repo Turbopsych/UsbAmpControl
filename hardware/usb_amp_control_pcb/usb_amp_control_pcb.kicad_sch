@@ -5,12 +5,12 @@
 	(uuid "e5b42a10-4c91-4d30-9f00-000000000001")
 	(paper "A2")
 	(title_block
-		(title "UsbAmpControl Rev 2.3 — Hybrid F.Cu PCBA + 230V DPDT Relay & 3x 12V Trigger")
+		(title "UsbAmpControl Rev 2.3 — 5V PSU, 230V DPDT Relay & 3x 12V Trigger")
 		(date "2026-04-20")
 		(rev "2.3")
 		(company "UsbAmpControl (ESP32-S3-WROOM-1-N16R8 Hypex Fusion Controller)")
 		(comment 1 "Single-Sided F.Cu Economic JLCPCB SMT + Home-Soldered HV/Connector THT")
-		(comment 2 ">= 10.95 mm Air / >= 11.4 mm Creepage 230V AC-SELV Reinforced Isolation + Dual 2.0 mm Milled Slots")
+		(comment 2 "230V AC-SELV: 10.95 mm Air / 11.27 mm B.Cu Creepage + Dual 2.0 mm Slots")
 	)
 	(lib_symbols
 		(symbol "usb_amp_control_local:Conn_01x01"
@@ -841,7 +841,7 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "Device:Varistor"
+		(symbol "usb_amp_control_local:TMOV14RP275E"
 			(pin_numbers
 				(hide yes)
 			)
@@ -983,7 +983,7 @@
 					)
 				)
 			)
-			(symbol "Varistor_0_0"
+			(symbol "TMOV14RP275E_0_0"
 				(text "U"
 					(at -1.778 -2.032 0)
 					(effects
@@ -993,7 +993,7 @@
 					)
 				)
 			)
-			(symbol "Varistor_0_1"
+			(symbol "TMOV14RP275E_0_1"
 				(polyline
 					(pts
 						(xy -1.905 2.54) (xy -1.905 1.27) (xy 1.905 -1.27)
@@ -1018,7 +1018,7 @@
 					)
 				)
 			)
-			(symbol "Varistor_1_1"
+			(symbol "TMOV14RP275E_1_1"
 				(pin passive line
 					(at 0 3.81 270)
 					(length 1.27)
@@ -1899,7 +1899,7 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "Transistor_BJT:SS8050"
+		(symbol "usb_amp_control_local:SS8050"
 			(pin_names
 				(offset 0)
 				(hide yes)
@@ -6048,7 +6048,7 @@
 		)
 		(uuid "373866c6-b0d8-5b22-8908-79de66e0b0c8")
 	)
-	(text "SAFETY: TRU COMPONENTS TC-10088388 fused C14/C13 inlet+outlet (T6.3AH250V, internal PE bridge) + 4.8x0.8mm Faston tabs.\nF1 (T1AH250V) protects Mean Well IRM-03-3.3 (3W SELV). K1 (G2RL-2-DC3, AgNi, 1-amp outlet limit) disconnects BOTH L & N\n(>= 10.95 mm clearance / >= 11.1 mm creepage from K1 NC pads 12/22 + dual 2.0 mm slots). Non-conductive enclosure."
+	(text "SAFETY: TRU COMPONENTS TC-10088388 fused C14/C13 inlet+outlet (T6.3AH250V, internal PE bridge) + 4.8x0.8mm Faston tabs.\nF1 (T1AH250V) protects Mean Well IRM-03-5 (5V/600mA SELV) + TMOV14RP275E. K1 (G2RL-2-ASI-DC5, AgSnIn) switches BOTH L & N\n(>= 10.95 mm air / >= 11.27 mm B.Cu & 11.41 mm F.Cu creepage from K1 NC pads 12/22 + dual 2.0 mm slots). Non-conductive enclosure."
 		(exclude_from_sim no)
 		(at 17.78 96.52 0)
 		(effects
@@ -6071,7 +6071,7 @@
 		)
 		(uuid "f5cae245-e114-5e4b-96e3-46b1438d30e5")
 	)
-	(text "2. 24/7 Auxiliary 3.3V PSU (IRM-03-3.3) & LM66200DRLR Ideal-Diode Mux"
+	(text "2. 24/7 Auxiliary 5V PSU (IRM-03-5) & LM66200DRLR 5V Ideal-Diode Mux"
 		(exclude_from_sim no)
 		(at 17.78 123.19 0)
 		(effects
@@ -6095,7 +6095,7 @@
 		)
 		(uuid "5b614be6-f54b-57c3-b685-bca1c28dbfff")
 	)
-	(text "3. GPIO14 Relay Driver (SS8050) & TPS61023DRLR 5.06V True-Disconnect Boost (F.Cu SMT)"
+	(text "3. GPIO14 Relay Driver (SS8050 + BZT52C10/M7 Clamp) & TLV62569DBVR 3.33V Sync Buck"
 		(exclude_from_sim no)
 		(at 17.78 250.19 0)
 		(effects
@@ -6107,7 +6107,7 @@
 		)
 		(uuid "67324ab5-d0d7-5a5b-98e4-085d2ae3028f")
 	)
-	(text "Boost VOUT = 0.595V * (1 + 150k / 20k) = 5.058V (C21 = 1 nF C_FF across R14)\nTrue load disconnect when EN (GPIO14) = LOW (< 1 uA standby); U9 TPS2553DBVR limits VBUS <= 209 mA (R16=150k)."
+	(text "Buck VOUT = 0.60V * (1 + 150k / 33k) = 3.327V (C21 = 10 pF C_FF across R14, L1 = 2.2 uH, 44.2 uF total +3V3).\nU9 TPS2553DBVR (fed from /+5V_PSU, EN = GPIO21, FAULT# = GPIO13) limits VBUS <= 209 mA (R16 = 150k) with latched shutoff."
 		(exclude_from_sim no)
 		(at 200.66 355.6 0)
 		(effects
@@ -6178,7 +6178,7 @@
 		)
 		(uuid "d39618f9-01e5-5751-8840-11bab3fd74c0")
 	)
-	(text "6. USB-A Host, USBLC6 ESD, TPS2553 Switch, ESP-Prog-2 & AP2112K LDO"
+	(text "6. USB-A Host, USBLC6 ESD, TPS2553 Switch (GPIO21 EN / GPIO13 FLT) & ESP-Prog-2"
 		(exclude_from_sim no)
 		(at 447.04 163.83 0)
 		(effects
@@ -8869,7 +8869,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Device:Varistor")
+		(lib_id "usb_amp_control_local:TMOV14RP275E")
 		(at 76.2 152.4 0)
 		(unit 1)
 		(exclude_from_sim no)
@@ -8902,7 +8902,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.littelfuse.com/assetdocs/varistors-tmov-datasheet?assetguid=bd475732-1071-4352-b8aa-f78b0007eb05"
 			(at 76.2 152.4 0)
 			(hide yes)
 			(effects
@@ -8911,6 +8911,7 @@
 				)
 			)
 		)
+		(property "Description" "Littelfuse TMOV14RP275E thermally protected 14mm 275VAC MOV (17.0x9.5mm max, P7.5mm, 1.2mm drill)" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(pin "1"
 			(uuid "e5b41763-2f9d-5475-a0ee-b96f3d6ade42")
 		)
@@ -10182,7 +10183,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Transistor_BJT:SS8050")
+		(lib_id "usb_amp_control_local:SS8050")
 		(at 73.66 289.56 0)
 		(unit 1)
 		(exclude_from_sim no)
@@ -15137,7 +15138,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://cdn.semikey.com/upload/pdfs/e8/1c/e81c606f7a0ee404c5638ebaf15a43a8.pdf"
 			(at 490.22 215.9 0)
 			(hide yes)
 			(effects
@@ -15146,6 +15147,7 @@
 				)
 			)
 		)
+		(property "Description" "USB 2.0 Type-A horizontal THT host receptacle, Jing Extension 902-131A1011D10100 (LCSC C2345)" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(pin "1"
 			(uuid "fd86b05c-ffc1-574f-9507-18e118eea62f")
 		)
@@ -15366,7 +15368,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://docs.espressif.com/projects/esp-dev-kits/en/latest/other/esp-prog-2/user_guide.html"
 			(at 416.56 353.06 0)
 			(hide yes)
 			(effects
@@ -15375,6 +15377,7 @@
 				)
 			)
 		)
+		(property "Description" "Hanxia HX JN1.27-2x3 TP H4.9 2x3 1.27mm Keyed Shrouded SMD Header (DC3-6P, LCSC C42372553)" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(property "LCSC" "C42372553"
 			(at 416.56 353.06 0)
 			(hide yes)
@@ -16578,7 +16581,8 @@
 		(property "Reference" "SW2" (at 351.79 351.79 0) (effects (font (size 1.27 1.27))))
 		(property "Value" "GT-TC101A-H055-L1 (BOOT)" (at 351.79 354.33 0) (effects (font (size 1.27 1.27))))
 		(property "Footprint" "usb_amp_control_local:SW_Push_RightAngle_GSwitch_GT-TC101A-H055-L1" (at 347.98 353.06 0) (effects (font (size 1.27 1.27)) (hide yes)))
-		(property "Datasheet" "" (at 347.98 353.06 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Datasheet" "https://web-static.partgenie.ai/component/docs/025d360a61a988da59592cd0c0d464b5_2312291743_G-Switch-GT-TC101A-H055-L1_C19725386.pdf" (at 347.98 353.06 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Description" "Right-angle THT tactile switch with grounded bracket, CH=4.0mm, H=5.5mm, G-Switch GT-TC101A-H055-L1 (LCSC C19725386)" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(pin "1" (uuid "7a532109-ef7d-4f29-a7b3-e985cfae3b09"))
 		(pin "2" (uuid "0004ca83-120a-4f91-a769-11a5f0b25c44"))
 		(pin "3" (uuid "2de15cf5-18fb-4f43-b1e4-b1105fd349e0"))
