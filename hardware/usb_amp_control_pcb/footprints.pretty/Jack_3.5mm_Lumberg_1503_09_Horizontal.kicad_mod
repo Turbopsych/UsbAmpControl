@@ -212,13 +212,13 @@
 	(embedded_fonts no)
 	(model "${KIPRJMOD}/3dmodels/Jack_3.5mm_Lumberg_1503_09_Horizontal.step"
 		(offset
-			(xyz 0 0 0)
+			(xyz 3.5 0 3)
 		)
 		(scale
 			(xyz 1 1 1)
 		)
 		(rotate
-			(xyz 0 0 0)
+			(xyz -90 0 90)
 		)
 	)
 )

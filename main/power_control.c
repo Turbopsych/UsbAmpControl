@@ -27,12 +27,13 @@
 #include "wifi_manager.h"
 
 /* Timing constants */
-#define POWER_OFF_COOLDOWN_MS 20000U
+#define POWER_OFF_COOLDOWN_MS 45000U
 #define POWER_OFF_DELAY_MS 10000U
 #define USB_CONNECT_TIMEOUT_MS 10000U
 #define TRIGGER_POLL_INTERVAL_MS 25U
 #define TRIGGER_DEBOUNCE_SAMPLES 3U
 #define ECO_SLEEP_IDLE_GRACE_MS 60000U
+#define VBUS_ENABLE_STAGGER_MS 50U
 #define VBUS_FAULT_BLANKING_MS 250U
 #define VBUS_FAULT_DEBOUNCE_SAMPLES 3U
 
@@ -73,6 +74,12 @@ static power_state_change_cb_t s_on_change_cb = NULL;
 static void *s_on_change_ctx = NULL;
 static int64_t s_last_activity_ms = 0;
 static uint32_t s_activity_seq = 0U;
+
+/* Rev 2.3 dedicated VBUS switch (GPIO 21 / U9.EN) coordination state (mutex-guarded) */
+static bool s_vbus_host_inhibit = false;
+static bool s_vbus_fault_latched = false;
+static bool s_vbus_stagger_ready = false;
+static bool s_vbus_rearm_blanking = false;
 
 static power_status_t s_status = {
     .mode = POWER_MODE_AUTO,
@@ -147,6 +154,24 @@ static void set_relay_level(bool on) {
   if (!on) {
     (void)gpio_hold_en(POWER_RELAY_PIN);
   }
+}
+
+static void set_vbus_en_level(bool on) {
+  /* Unlatch pad hold before toggling; re-latch low when OFF so Light Sleep
+   * transitions can never glitch GPIO 21 (U9 /VBUS_EN, Rev 2.3+). */
+  (void)gpio_hold_dis(POWER_VBUS_EN_PIN);
+  gpio_set_level(POWER_VBUS_EN_PIN, on ? 1 : 0);
+  if (!on) {
+    (void)gpio_hold_en(POWER_VBUS_EN_PIN);
+  }
+}
+
+static bool apply_vbus_output_locked(bool relay_on) {
+  bool enable = power_vbus_should_enable(relay_on, s_vbus_fault_latched,
+                                         s_vbus_host_inhibit,
+                                         s_vbus_stagger_ready);
+  set_vbus_en_level(enable);
+  return enable;
 }
 
 static uint8_t sample_raw_trigger_preset(bool *out_multi_active) {
@@ -299,15 +324,29 @@ static uint32_t get_activity_seq(void) {
   return seq;
 }
 
-static void energize_relay(int64_t now, bool *relay_on, bool *usb_wait_active,
+static void energize_relay(int64_t now, bool *relay_on,
+                           int64_t *relay_energized_ms, bool *usb_wait_active,
                            int64_t *usb_wait_end_ms, bool *usb_timeout_logged) {
   set_active_pm_locks(true);
   wifi_manager_set_low_power_standby(false);
   wifi_manager_exit_eco_sleep();
 
+  if (s_power_mutex != NULL &&
+      xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    s_vbus_fault_latched = false;
+    s_vbus_host_inhibit = false;
+    s_vbus_stagger_ready = false;
+    s_vbus_rearm_blanking = false;
+    set_vbus_en_level(false);
+    xSemaphoreGive(s_power_mutex);
+  } else {
+    set_vbus_en_level(false);
+  }
+
   set_relay_level(true);
   usb_driver_set_host_enabled(true);
   *relay_on = true;
+  *relay_energized_ms = now;
   *usb_wait_active = true;
   *usb_wait_end_ms = now + (int64_t)USB_CONNECT_TIMEOUT_MS;
   *usb_timeout_logged = false;
@@ -318,6 +357,19 @@ static void deenergize_relay(int64_t now, bool *relay_on,
                              bool *off_delay_active, bool *cooldown_active,
                              int64_t *cooldown_end_ms, bool *usb_wait_active,
                              uint8_t *pending_preset) {
+  /* Cut dedicated VBUS switch (GPIO 21) before opening mains relay (GPIO 14) */
+  if (s_power_mutex != NULL &&
+      xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    s_vbus_fault_latched = false;
+    s_vbus_host_inhibit = false;
+    s_vbus_stagger_ready = false;
+    s_vbus_rearm_blanking = false;
+    set_vbus_en_level(false);
+    xSemaphoreGive(s_power_mutex);
+  } else {
+    set_vbus_en_level(false);
+  }
+
   set_relay_level(false);
   usb_driver_set_host_enabled(false);
   *relay_on = false;
@@ -364,6 +416,7 @@ static void trigger_monitor_task(void *arg) {
   bool multi_trigger_logged = false;
 
   bool relay_on = power_control_is_powered_on();
+  int64_t relay_energized_ms = relay_on ? start_ms : 0;
   usb_driver_set_host_enabled(relay_on);
   bool cooldown_active = s_boot_force_cooldown;
   int64_t cooldown_end_ms =
@@ -398,7 +451,7 @@ static void trigger_monitor_task(void *arg) {
 
   if (cooldown_active) {
     ESP_LOGW(TAG, "Reset detected after active power/cooldown; enforcing "
-                  "20 s SMPS/Vaux cooldown.");
+                  "45 s SMPS/Vaux cooldown.");
   }
 
   while (1) {
@@ -484,8 +537,8 @@ static void trigger_monitor_task(void *arg) {
           }
         } else {
           ESP_LOGI(TAG, "Force-on active; enabling amplifier mains relay.");
-          energize_relay(now, &relay_on, &usb_wait_active, &usb_wait_end_ms,
-                         &usb_timeout_logged);
+          energize_relay(now, &relay_on, &relay_energized_ms, &usb_wait_active,
+                         &usb_wait_end_ms, &usb_timeout_logged);
           eco_sleep_active = false;
         }
       }
@@ -529,7 +582,8 @@ static void trigger_monitor_task(void *arg) {
           } else {
             ESP_LOGI(TAG, "Powering on amplifier (12V trigger %u active).",
                      (unsigned)debounced_trigger);
-            energize_relay(now, &relay_on, &usb_wait_active, &usb_wait_end_ms,
+            energize_relay(now, &relay_on, &relay_energized_ms,
+                           &usb_wait_active, &usb_wait_end_ms,
                            &usb_timeout_logged);
             eco_sleep_active = false;
             last_acted_trigger = debounced_trigger;
@@ -551,23 +605,55 @@ static void trigger_monitor_task(void *arg) {
       }
     }
 
-    /* Monitor U9 (TPS2553DBVR) active-low /VBUS_FLT_N on GPIO 13 only while
-     * the relay (and boost/U9 VBUS stage) is energized. Never cut GPIO 14 on
-     * VBUS fault: TPS2553 already limits VBUS to 154-209 mA safely. */
-    if (sample_tick || relay_on != vbus_fault_state.relay_was_on) {
+    /* Drive Rev 2.3 dedicated VBUS switch (GPIO 21 / U9.EN) with a 50 ms
+     * post-relay stagger to separate K1 coil inrush from USB VBUS C7 charge,
+     * and monitor active-low /VBUS_FLT_N on GPIO 13. On a debounced fault,
+     * latch GPIO 21 LOW immediately without cutting the 230 V AC mains relay. */
+    bool vbus_monitor_active = false;
+    bool rearm_blanking = false;
+    if (s_power_mutex != NULL &&
+        xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+      if (relay_on && !s_vbus_stagger_ready &&
+          (now - relay_energized_ms) >= (int64_t)VBUS_ENABLE_STAGGER_MS) {
+        s_vbus_stagger_ready = true;
+        s_vbus_rearm_blanking = true;
+      }
+      if (s_vbus_rearm_blanking) {
+        rearm_blanking = true;
+        s_vbus_rearm_blanking = false;
+      }
+      bool vbus_en_now = apply_vbus_output_locked(relay_on);
+      vbus_monitor_active = relay_on && (vbus_en_now || s_vbus_fault_latched);
+      xSemaphoreGive(s_power_mutex);
+    } else {
+      vbus_monitor_active = relay_on;
+    }
+
+    if (rearm_blanking) {
+      power_vbus_fault_rearm_blanking(&vbus_fault_state, now);
+    }
+
+    if (sample_tick || vbus_monitor_active != vbus_fault_state.relay_was_on) {
       bool raw_vbus_fault =
-          relay_on && (gpio_get_level(POWER_VBUS_FAULT_PIN) == 0);
-      power_vbus_fault_event_t fault_ev = power_vbus_fault_step(
-          &vbus_fault_state, relay_on, raw_vbus_fault, now,
-          VBUS_FAULT_BLANKING_MS, VBUS_FAULT_DEBOUNCE_SAMPLES);
+          vbus_monitor_active && (gpio_get_level(POWER_VBUS_FAULT_PIN) == 0);
+      power_vbus_fault_event_t fault_ev = power_vbus_fault_step_ex(
+          &vbus_fault_state, vbus_monitor_active, raw_vbus_fault, now,
+          VBUS_FAULT_BLANKING_MS, VBUS_FAULT_DEBOUNCE_SAMPLES, true);
       if (fault_ev == POWER_VBUS_FAULT_EVENT_ASSERTED) {
-        ESP_LOGW(TAG,
+        if (s_power_mutex != NULL &&
+            xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+          s_vbus_fault_latched = true;
+          (void)apply_vbus_output_locked(relay_on);
+          xSemaphoreGive(s_power_mutex);
+        } else {
+          set_vbus_en_level(false);
+        }
+        ESP_LOGE(TAG,
                  "USB VBUS overcurrent/thermal fault detected (GPIO %d low); "
-                 "TPS2553 current limit active.",
-                 (int)POWER_VBUS_FAULT_PIN);
+                 "latching GPIO %d (U9 VBUS_EN) OFF until relay power-cycle.",
+                 (int)POWER_VBUS_FAULT_PIN, (int)POWER_VBUS_EN_PIN);
       } else if (fault_ev == POWER_VBUS_FAULT_EVENT_CLEARED) {
-        ESP_LOGI(TAG, "USB VBUS fault cleared%s.",
-                 relay_on ? "" : " (relay off)");
+        ESP_LOGI(TAG, "USB VBUS fault latch cleared (relay off).");
       }
     }
 
@@ -769,23 +855,30 @@ static void trigger_monitor_task(void *arg) {
 }
 
 void power_control_early_gpio_init(void) {
-  /* Pre-set output register low and enable GPIO 14 output driver BEFORE
-   * releasing any warm-reset pad hold so GPIO 14 transitions directly from
-   * held-low to actively driven-low without ever floating. */
+  /* Pre-set output registers low and enable GPIO 14 (relay) and GPIO 21
+   * (VBUS_EN, Rev 2.3+) output drivers BEFORE releasing any warm-reset pad
+   * hold so both outputs transition directly from held-low to driven-low
+   * without ever floating. */
   gpio_set_level(POWER_RELAY_PIN, 0);
-  gpio_config_t relay_io_conf = {
-      .pin_bit_mask = (1ULL << POWER_RELAY_PIN),
+  gpio_set_level(POWER_VBUS_EN_PIN, 0);
+  gpio_config_t out_io_conf = {
+      .pin_bit_mask =
+          (1ULL << POWER_RELAY_PIN) | (1ULL << POWER_VBUS_EN_PIN),
       .mode = GPIO_MODE_INPUT_OUTPUT,
       .pull_up_en = GPIO_PULLUP_DISABLE,
       .pull_down_en = GPIO_PULLDOWN_ENABLE,
       .intr_type = GPIO_INTR_DISABLE,
   };
-  ESP_ERROR_CHECK(gpio_config(&relay_io_conf));
-  gpio_set_level(POWER_RELAY_PIN, 0);
-  (void)gpio_hold_dis(POWER_RELAY_PIN);
-  gpio_set_level(POWER_RELAY_PIN, 0);
-  (void)gpio_sleep_sel_dis(POWER_RELAY_PIN);
-  (void)gpio_hold_en(POWER_RELAY_PIN);
+  ESP_ERROR_CHECK(gpio_config(&out_io_conf));
+  const gpio_num_t safe_low_pins[2] = {POWER_RELAY_PIN, POWER_VBUS_EN_PIN};
+  for (size_t i = 0; i < 2U; i++) {
+    gpio_num_t pin = safe_low_pins[i];
+    gpio_set_level(pin, 0);
+    (void)gpio_hold_dis(pin);
+    gpio_set_level(pin, 0);
+    (void)gpio_sleep_sel_dis(pin);
+    (void)gpio_hold_en(pin);
+  }
 
   esp_reset_reason_t reason = esp_reset_reason();
   bool abnormal_reset =
@@ -795,7 +888,7 @@ void power_control_early_gpio_init(void) {
        reason == ESP_RST_CPU_LOCKUP);
   /* Honor integrity-checked noinit state even when reason == ESP_RST_POWERON so
    * external EN/RTS resets (e.g. idf.py flash while 3.3V stays powered) still
-   * enforce the 20 s SMPS/Vaux discharge cooldown instead of brown-out cycling
+   * enforce the 45 s SMPS/Vaux discharge cooldown instead of brown-out cycling
    * the Hypex front-panel PIC18 OLED controller. */
   bool persisted_active =
       power_rtc_should_enforce_boot_cooldown(&s_rtc_state, false) ||
@@ -952,4 +1045,22 @@ void power_control_get_status(power_status_t *out_status) {
 
 bool power_control_is_powered_on(void) {
   return gpio_get_level(POWER_RELAY_PIN) != 0;
+}
+
+void power_control_set_vbus_enabled(bool enable) {
+  bool relay_on = power_control_is_powered_on();
+  if (s_power_mutex != NULL &&
+      xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    s_vbus_host_inhibit = !enable;
+    if (enable && relay_on && !s_vbus_fault_latched) {
+      s_vbus_rearm_blanking = true;
+    }
+    (void)apply_vbus_output_locked(relay_on);
+    xSemaphoreGive(s_power_mutex);
+  } else if (!enable) {
+    set_vbus_en_level(false);
+  }
+  if (s_trigger_task_hdl != NULL) {
+    xTaskNotifyGive(s_trigger_task_hdl);
+  }
 }

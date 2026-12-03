@@ -5,13 +5,13 @@
       "Application": "Pcbnew",
       "Version": "10.0.8-10.0.8~ubuntu24.04.1"
     },
-    "CreationDate": "2026-12-02T16:50:02+00:00"
+    "CreationDate": "2026-12-03T10:05:18+00:00"
   },
   "GeneralSpecs": {
     "ProjectId": {
       "Name": "usb_amp_control_pcb",
       "GUID": "7573625f-616d-4705-9f63-6f6e74726f6c",
-      "Revision": "2.2"
+      "Revision": "2.3"
     },
     "Size": {
       "X": 130.15,
@@ -27,7 +27,7 @@
       "PadToPad": 0.2,
       "PadToTrack": 0.2,
       "TrackToTrack": 0.2,
-      "MinLineWidth": 0.22,
+      "MinLineWidth": 0.25,
       "TrackToRegion": 0.25,
       "RegionToRegion": 0.25
     }

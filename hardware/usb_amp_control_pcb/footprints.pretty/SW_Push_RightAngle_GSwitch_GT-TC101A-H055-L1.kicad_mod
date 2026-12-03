@@ -3,21 +3,21 @@
 	(generator "pcbnew")
 	(generator_version "10.0")
 	(layer "F.Cu")
-	(descr "G-Switch GT-TC101A-H055-L1 (LCSC C19725386) right-angle THT tactile switch with metal bracket, CH=4.0mm, body 7.5x6.0mm, H=5.5mm. Signal pins 4.5mm pitch (drill 1.05mm), bracket legs 7.0mm pitch 2.5mm behind signal pins (drill 1.35mm). Actuator faces +Y.")
+	(descr "G-Switch GT-TC101A-H055-L1 (LCSC C19725386) right-angle THT tactile switch with grounded metal bracket, CH=4.0mm, body 7.5x6.3mm (+2.45mm front, -3.85mm rear from signal pins), H=5.5mm (stem tip +4.35mm). Signal pins 1-2 4.5mm pitch (drill 1.05mm), grounded bracket legs 3-4 7.0mm pitch 2.5mm behind signal pins (drill 1.35mm). Actuator faces +Y.")
 	(tags "switch tactile right-angle THT bracket G-Switch GT-TC101A-H055-L1 C19725386")
 	(property "Reference" "REF**"
-		(at 0 -4.8 0)
+		(at 0 -5.2 0)
 		(layer "F.SilkS")
 		(uuid "19725386-0001-4000-8000-000000000001")
 		(effects
 			(font
-				(size 1 1)
-				(thickness 0.15)
+				(size 0.8 0.8)
+				(thickness 0.12)
 			)
 		)
 	)
 	(property "Value" "GT-TC101A-H055-L1"
-		(at 0 4.8 0)
+		(at 0 5.3 0)
 		(layer "F.Fab")
 		(uuid "19725386-0002-4000-8000-000000000002")
 		(effects
@@ -40,7 +40,7 @@
 			)
 		)
 	)
-	(property "Description" "Right-angle THT tactile switch with bracket, CH=4.0mm, H=5.5mm, G-Switch GT-TC101A-H055-L1 (LCSC C19725386)"
+	(property "Description" "Right-angle THT tactile switch with grounded bracket, CH=4.0mm, H=5.5mm, G-Switch GT-TC101A-H055-L1 (LCSC C19725386)"
 		(at 0 0 0)
 		(unlocked yes)
 		(layer "F.Fab")
@@ -56,8 +56,8 @@
 	(attr through_hole exclude_from_pos_files)
 	(duplicate_pad_numbers_are_jumpers no)
 	(fp_rect
-		(start -3.75 -1.75)
-		(end 3.75 1.75)
+		(start -3.75 -3.85)
+		(end 3.75 2.45)
 		(stroke
 			(width 0.1)
 			(type solid)
@@ -67,8 +67,8 @@
 		(uuid "19725386-0010-4000-8000-000000000010")
 	)
 	(fp_rect
-		(start -1.75 1.75)
-		(end 1.75 3.75)
+		(start -1.75 2.45)
+		(end 1.75 4.35)
 		(stroke
 			(width 0.1)
 			(type solid)
@@ -78,8 +78,8 @@
 		(uuid "19725386-0011-4000-8000-000000000011")
 	)
 	(fp_line
-		(start -3.85 1.85)
-		(end 3.85 1.85)
+		(start -3.85 2.55)
+		(end 3.85 2.55)
 		(stroke
 			(width 0.12)
 			(type solid)
@@ -88,8 +88,8 @@
 		(uuid "19725386-0012-4000-8000-000000000012")
 	)
 	(fp_line
-		(start -3.85 1.85)
-		(end -3.85 -1.0)
+		(start -3.85 2.55)
+		(end -3.85 -1.05)
 		(stroke
 			(width 0.12)
 			(type solid)
@@ -98,8 +98,8 @@
 		(uuid "19725386-0013-4000-8000-000000000013")
 	)
 	(fp_line
-		(start 3.85 1.85)
-		(end 3.85 -1.0)
+		(start 3.85 2.55)
+		(end 3.85 -1.05)
 		(stroke
 			(width 0.12)
 			(type solid)
@@ -108,8 +108,8 @@
 		(uuid "19725386-0014-4000-8000-000000000014")
 	)
 	(fp_line
-		(start -2.0 -1.85)
-		(end 2.0 -1.85)
+		(start -2.0 -3.95)
+		(end 2.0 -3.95)
 		(stroke
 			(width 0.12)
 			(type solid)
@@ -118,8 +118,8 @@
 		(uuid "19725386-0015-4000-8000-000000000015")
 	)
 	(fp_rect
-		(start -4.9 -3.9)
-		(end 4.9 4.0)
+		(start -4.9 -4.1)
+		(end 4.9 4.6)
 		(stroke
 			(width 0.05)
 			(type solid)
@@ -129,7 +129,7 @@
 		(uuid "19725386-0020-4000-8000-000000000020")
 	)
 	(fp_text user "${REFERENCE}"
-		(at 0 0 0)
+		(at 0 -0.7 0)
 		(layer "F.Fab")
 		(uuid "19725386-0021-4000-8000-000000000021")
 		(effects
@@ -155,7 +155,7 @@
 		(remove_unused_layers no)
 		(uuid "19725386-0032-4000-8000-000000000032")
 	)
-	(pad "" thru_hole circle
+	(pad "3" thru_hole circle
 		(at -3.5 -2.5)
 		(size 2.3 2.3)
 		(drill 1.35)
@@ -163,7 +163,7 @@
 		(remove_unused_layers no)
 		(uuid "19725386-0033-4000-8000-000000000033")
 	)
-	(pad "" thru_hole circle
+	(pad "4" thru_hole circle
 		(at 3.5 -2.5)
 		(size 2.3 2.3)
 		(drill 1.35)

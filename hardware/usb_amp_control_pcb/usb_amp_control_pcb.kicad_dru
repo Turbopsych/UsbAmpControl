@@ -1,5 +1,1 @@
 (version 1)
-(rule "SOT563_PadClearance"
-	(condition "A.Type == 'Pad' && B.Type == 'Pad' && A.memberOfFootprint('Package_TO_SOT_SMD:SOT-563') && B.memberOfFootprint('Package_TO_SOT_SMD:SOT-563')")
-	(constraint clearance (min 0.15mm))
-)

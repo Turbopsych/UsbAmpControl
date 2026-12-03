@@ -60,7 +60,7 @@ static inline uint8_t power_debounce_step(uint8_t raw_trigger,
   return *inout_debounced;
 }
 
-/* Integrity-checked noinit state to preserve the 20 s SMPS/Vaux cooldown across
+/* Integrity-checked noinit state to preserve the 45 s SMPS/Vaux cooldown across
  * software, WDT, panic, USB-JTAG, and external EN/RTS (ESP_RST_POWERON) resets
  * while rejecting uninitialized cold-boot SRAM with 2^-94 false-positive rate. */
 #define POWER_RTC_MAGIC 0x55414350UL
@@ -145,16 +145,34 @@ static inline void power_vbus_fault_init(power_vbus_fault_state_t *st) {
 }
 
 /**
+ * @brief Re-arm the post-enable blanking window (e.g. after a USB VBUS power-cycle).
+ */
+static inline void power_vbus_fault_rearm_blanking(power_vbus_fault_state_t *st,
+                                                   int64_t now_ms) {
+  if (st == NULL) {
+    return;
+  }
+  st->relay_on_since_ms = now_ms;
+  st->candidate = false;
+  st->stable_samples = 0U;
+}
+
+/**
  * @brief Advance the VBUS fault monitor by one poll sample.
  *
- * Evaluates faults only while @p relay_on is true (U4/U9 are unpowered when
- * GPIO 14 is low), applies a post-relay-on @p blanking_ms window to ignore
- * boost/VBUS startup inrush, and requires @p required_samples consecutive
- * matching samples to assert or clear a fault.
+ * Evaluates faults only while @p relay_on is true, applies a post-enable
+ * @p blanking_ms window to ignore VBUS startup inrush, and requires
+ * @p required_samples consecutive matching samples to assert (or clear when
+ * @p latch_until_relay_off is false). When @p latch_until_relay_off is true
+ * (Rev 2.3 GPIO 21 latched shutoff), once asserted the fault stays latched
+ * while @p relay_on remains true — preventing hiccup oscillation after U9.EN
+ * is driven low and U9 releases /VBUS_FLT_N back high — and clears only when
+ * @p relay_on becomes false.
  */
-static inline power_vbus_fault_event_t power_vbus_fault_step(
+static inline power_vbus_fault_event_t power_vbus_fault_step_ex(
     power_vbus_fault_state_t *st, bool relay_on, bool raw_fault_active,
-    int64_t now_ms, uint32_t blanking_ms, uint8_t required_samples) {
+    int64_t now_ms, uint32_t blanking_ms, uint8_t required_samples,
+    bool latch_until_relay_off) {
   if (st == NULL) {
     return POWER_VBUS_FAULT_EVENT_NONE;
   }
@@ -174,6 +192,10 @@ static inline power_vbus_fault_event_t power_vbus_fault_step(
     st->relay_on_since_ms = now_ms;
     st->candidate = false;
     st->stable_samples = 0U;
+  }
+
+  if (latch_until_relay_off && st->active) {
+    return POWER_VBUS_FAULT_EVENT_NONE;
   }
 
   if (blanking_ms > 0U &&
@@ -199,6 +221,25 @@ static inline power_vbus_fault_event_t power_vbus_fault_step(
                       : POWER_VBUS_FAULT_EVENT_CLEARED;
   }
   return POWER_VBUS_FAULT_EVENT_NONE;
+}
+
+/**
+ * @brief Non-latching convenience wrapper preserving original API semantics.
+ */
+static inline power_vbus_fault_event_t power_vbus_fault_step(
+    power_vbus_fault_state_t *st, bool relay_on, bool raw_fault_active,
+    int64_t now_ms, uint32_t blanking_ms, uint8_t required_samples) {
+  return power_vbus_fault_step_ex(st, relay_on, raw_fault_active, now_ms,
+                                  blanking_ms, required_samples, false);
+}
+
+/**
+ * @brief Determine whether GPIO 21 (U9 /VBUS_EN) should be driven HIGH.
+ */
+static inline bool power_vbus_should_enable(bool relay_on, bool fault_latched,
+                                            bool host_inhibit,
+                                            bool stagger_complete) {
+  return relay_on && !fault_latched && !host_inhibit && stagger_complete;
 }
 
 #endif  // POWER_LOGIC_H

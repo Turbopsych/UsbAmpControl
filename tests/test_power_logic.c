@@ -207,10 +207,64 @@ static void test_vbus_fault_blanking_debounce_and_relay_gating(void) {
   TEST_ASSERT(!st.active);
 }
 
+static void test_vbus_fault_latched_shutoff_and_vbus_enable_gate(void) {
+  /* Exhaustive check of GPIO 21 (/VBUS_EN) enable gate */
+  TEST_ASSERT(power_vbus_should_enable(true, false, false, true));
+  TEST_ASSERT(!power_vbus_should_enable(false, false, false, true));
+  TEST_ASSERT(!power_vbus_should_enable(true, true, false, true));
+  TEST_ASSERT(!power_vbus_should_enable(true, false, true, true));
+  TEST_ASSERT(!power_vbus_should_enable(true, false, false, false));
+
+  power_vbus_fault_state_t st;
+  power_vbus_fault_init(&st);
+
+  /* Relay turns ON at t=1000; blanking re-armed at t=1050 (after 50 ms stagger) */
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, true, false, 1000, 250U, 3U, true),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  power_vbus_fault_rearm_blanking(&st, 1050);
+
+  /* Fault at t=1275 (< 1050 + 250) is still blanked */
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, true, true, 1275, 250U, 3U, true),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT(!st.active);
+
+  /* 3 consecutive samples after t=1300 assert and latch the fault */
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, true, true, 1300, 250U, 3U, true),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, true, true, 1325, 250U, 3U, true),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, true, true, 1350, 250U, 3U, true),
+      POWER_VBUS_FAULT_EVENT_ASSERTED);
+  TEST_ASSERT(st.active);
+
+  /* Once GPIO 21 is driven LOW, U9 releases /VBUS_FLT_N back HIGH (raw=false).
+   * In latched mode, the fault MUST stay active while relay_on remains true so
+   * GPIO 21 cannot oscillate back on! */
+  for (int i = 0; i < 10; i++) {
+    TEST_ASSERT_EQ_INT(
+        power_vbus_fault_step_ex(&st, true, false, 1375 + i * 25, 250U, 3U, true),
+        POWER_VBUS_FAULT_EVENT_NONE);
+    TEST_ASSERT(st.active);
+    TEST_ASSERT(!power_vbus_should_enable(true, st.active, false, true));
+  }
+
+  /* Turning relay OFF clears the latch cleanly */
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, false, false, 1700, 250U, 3U, true),
+      POWER_VBUS_FAULT_EVENT_CLEARED);
+  TEST_ASSERT(!st.active);
+}
+
 int main(void) {
   RUN_TEST(test_trigger_priority_truth_table);
   RUN_TEST(test_debounce_glitch_rejection_and_1_to_3_fallback);
   RUN_TEST(test_rtc_cooldown_guard_integrity_and_en_reset_survival);
   RUN_TEST(test_vbus_fault_blanking_debounce_and_relay_gating);
+  RUN_TEST(test_vbus_fault_latched_shutoff_and_vbus_enable_gate);
   TEST_MAIN_END("test_power_logic");
 }

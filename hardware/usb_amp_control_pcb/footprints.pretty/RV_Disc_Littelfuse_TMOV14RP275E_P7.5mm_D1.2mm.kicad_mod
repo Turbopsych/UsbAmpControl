@@ -1,0 +1,130 @@
+(footprint "RV_Disc_Littelfuse_TMOV14RP275E_P7.5mm_D1.2mm"
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(layer "F.Cu")
+	(descr "Littelfuse TMOV14RP275E (RoHS lead-free TMOV14R275E) 14mm thermally protected radial varistor, 275VAC RMS, 110J, 6kA, Dia D=17.0mm max, thickness E=9.5mm max, pitch 7.5mm, 1.20mm drills / 2.40mm pads.")
+	(tags "varistor TMOV thermally protected Littelfuse TMOV14RP275E TMOV14R275E 275VAC 14mm P7.5mm")
+	(property "Reference" "REF**"
+		(at 0 -5.9 0)
+		(layer "F.SilkS")
+		(uuid "14275000-0001-4000-8000-000000000001")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "TMOV14RP275E"
+		(at 0 5.9 0)
+		(layer "F.Fab")
+		(uuid "14275000-0002-4000-8000-000000000002")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Datasheet" "https://www.littelfuse.com/assetdocs/varistors-tmov-datasheet?assetguid=bd475732-1071-4352-b8aa-f78b0007eb05"
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "14275000-0003-4000-8000-000000000003")
+		(effects
+			(font
+				(size 1.27 1.27)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Description" "Littelfuse TMOV14RP275E thermally protected 14mm 275VAC MOV (17.0x9.5mm max, P7.5mm, 1.2mm drill)"
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "14275000-0004-4000-8000-000000000004")
+		(effects
+			(font
+				(size 1.27 1.27)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr through_hole exclude_from_pos_files)
+	(duplicate_pad_numbers_are_jumpers no)
+	(fp_rect
+		(start -8.5 -4.75)
+		(end 8.5 4.75)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(fill no)
+		(layer "F.Fab")
+		(uuid "14275000-0010-4000-8000-000000000010")
+	)
+	(fp_rect
+		(start -8.65 -4.9)
+		(end 8.65 4.9)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(fill no)
+		(layer "F.SilkS")
+		(uuid "14275000-0011-4000-8000-000000000011")
+	)
+	(fp_rect
+		(start -8.9 -5.15)
+		(end 8.9 5.15)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(fill no)
+		(layer "F.CrtYd")
+		(uuid "14275000-0012-4000-8000-000000000012")
+	)
+	(fp_text user "${REFERENCE}"
+		(at 0 -2.6 0)
+		(layer "F.Fab")
+		(uuid "14275000-0013-4000-8000-000000000013")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(pad "1" thru_hole circle
+		(at -3.75 0)
+		(size 2.4 2.4)
+		(drill 1.2)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "14275000-0021-4000-8000-000000000021")
+	)
+	(pad "2" thru_hole circle
+		(at 3.75 0)
+		(size 2.4 2.4)
+		(drill 1.2)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "14275000-0022-4000-8000-000000000022")
+	)
+	(embedded_fonts no)
+	(model "${KIPRJMOD}/3dmodels/RV_Disc_Littelfuse_TMOV14RP275E.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
+)
