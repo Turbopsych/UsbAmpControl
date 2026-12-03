@@ -177,7 +177,7 @@
 		(remove_unused_layers no)
 		(uuid "15030900-0041-4000-8000-000000000041")
 	)
-	(pad "R" thru_hole oval
+	(pad "T" thru_hole oval
 		(at -5.4 -4.55)
 		(size 2.65 1.95)
 		(drill oval 1.65 0.95)
@@ -185,7 +185,7 @@
 		(remove_unused_layers no)
 		(uuid "15030900-0042-4000-8000-000000000042")
 	)
-	(pad "TN" thru_hole oval
+	(pad "RN" thru_hole oval
 		(at -8.5 2.65)
 		(size 2.65 1.95)
 		(drill oval 1.65 0.95)
@@ -193,7 +193,7 @@
 		(remove_unused_layers no)
 		(uuid "15030900-0043-4000-8000-000000000043")
 	)
-	(pad "T" thru_hole oval
+	(pad "R" thru_hole oval
 		(at -9.9 5.05)
 		(size 2.65 1.95)
 		(drill oval 1.65 0.95)
@@ -201,7 +201,7 @@
 		(remove_unused_layers no)
 		(uuid "15030900-0044-4000-8000-000000000044")
 	)
-	(pad "RN" thru_hole oval
+	(pad "TN" thru_hole oval
 		(at -13.1 -4.0)
 		(size 1.95 2.65)
 		(drill oval 0.95 1.65)

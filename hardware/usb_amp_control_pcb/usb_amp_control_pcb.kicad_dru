@@ -1,1 +1,9 @@
 (version 1)
+
+(rule "mains_to_selv_clearance"
+  (condition "A.NetClass == 'HV_MAINS' && B.NetClass != 'HV_MAINS'")
+  (constraint clearance (min 6.5mm)))
+
+(rule "mains_to_selv_creepage"
+  (condition "A.NetClass == 'HV_MAINS' && B.NetClass != 'HV_MAINS'")
+  (constraint creepage (min 8mm)))

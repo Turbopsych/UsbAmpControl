@@ -591,7 +591,16 @@
         "HV_MAINS"
       ]
     },
-    "netclass_patterns": []
+    "netclass_patterns": [
+      {
+        "netclass": "HV_MAINS",
+        "pattern": "unconnected-(K1-Pad12)"
+      },
+      {
+        "netclass": "HV_MAINS",
+        "pattern": "unconnected-(K1-Pad22)"
+      }
+    ]
   },
   "pcbnew": {
     "last_paths": {
