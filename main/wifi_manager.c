@@ -1775,11 +1775,13 @@ static void wifi_worker_task(void *arg) {
 
     if ((bits & WIFI_EVT_RECONNECT_STA) != 0U) {
       bool can_connect = false;
+      bool eco_suspended = false;
       xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
       can_connect =
           !s_sta_connected && !s_scan_in_progress && !s_unprov_ap_off &&
           (s_active_provision_attempt ||
            (s_has_saved_creds && (!s_ap_active || s_ap_sta_count == 0U)));
+      eco_suspended = s_eco_suspended;
       xSemaphoreGive(s_wifi_mutex);
 
       if (can_connect) {
@@ -1798,7 +1800,7 @@ static void wifi_worker_task(void *arg) {
             }
           }
           xSemaphoreGive(s_scan_mutex);
-        } else if (s_reconnect_timer != NULL) {
+        } else if (!eco_suspended && s_reconnect_timer != NULL) {
           (void)esp_timer_stop(s_reconnect_timer);
           (void)esp_timer_start_once(
               s_reconnect_timer, (uint64_t)WIFI_RECONNECT_INITIAL_MS * 1000ULL);
