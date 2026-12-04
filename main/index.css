@@ -166,6 +166,23 @@ label > span:first-child {
     line-height: 1.35;
 }
 
+.crash-lockout-notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.crash-lockout-notice[hidden] {
+    display: none;
+}
+
+.crash-clear-btn {
+    flex-shrink: 0;
+    padding: 5px 12px;
+    font-size: 0.82rem;
+}
+
 .status-item {
     display: flex;
     justify-content: space-between;

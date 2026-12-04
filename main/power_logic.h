@@ -301,4 +301,72 @@ static inline uint8_t power_mode_from_stored_byte(uint8_t raw) {
   return (raw <= 2U) ? raw : 0U;
 }
 
+/* Integrity-checked noinit crash-streak counter for relay lockout after
+ * repeated consecutive crash resets (threshold: 3). */
+#define POWER_CRASH_MAGIC 0x5541434CUL
+#define POWER_CRASH_XOR_KEY 0x5AA5A55AUL
+#define POWER_CRASH_LOCKOUT_THRESHOLD 3U
+#define POWER_CRASH_WORD_LOCKOUT_BIT (1UL << 8)
+#define POWER_CRASH_WORD_VALID_MASK (0xFFUL | POWER_CRASH_WORD_LOCKOUT_BIT)
+
+typedef struct {
+  uint32_t magic;
+  uint32_t word;
+  uint32_t word_xor;
+} power_crash_guard_t;
+
+static inline void power_crash_guard_store(power_crash_guard_t *guard,
+                                           uint8_t streak, bool lockout) {
+  if (guard == NULL) {
+    return;
+  }
+  uint32_t word = (uint32_t)streak | (lockout ? POWER_CRASH_WORD_LOCKOUT_BIT : 0UL);
+  guard->magic = POWER_CRASH_MAGIC;
+  guard->word = word;
+  guard->word_xor = word ^ POWER_CRASH_XOR_KEY;
+}
+
+static inline bool power_crash_guard_is_valid(const power_crash_guard_t *guard) {
+  if (guard == NULL) {
+    return false;
+  }
+  if (guard->magic != POWER_CRASH_MAGIC) {
+    return false;
+  }
+  if ((guard->word & ~POWER_CRASH_WORD_VALID_MASK) != 0UL) {
+    return false;
+  }
+  return guard->word_xor == (guard->word ^ POWER_CRASH_XOR_KEY);
+}
+
+static inline void power_crash_evaluate_boot(
+    const power_crash_guard_t *rtc_guard, const power_crash_guard_t *dram_guard,
+    bool crash_reset, uint8_t *out_streak, bool *out_lockout) {
+  uint8_t stored_streak = 0U;
+  bool stored_lockout = false;
+
+  if (power_crash_guard_is_valid(rtc_guard)) {
+    stored_streak = (uint8_t)(rtc_guard->word & 0xFFUL);
+    stored_lockout = (rtc_guard->word & POWER_CRASH_WORD_LOCKOUT_BIT) != 0UL;
+  } else if (power_crash_guard_is_valid(dram_guard)) {
+    stored_streak = (uint8_t)(dram_guard->word & 0xFFUL);
+    stored_lockout = (dram_guard->word & POWER_CRASH_WORD_LOCKOUT_BIT) != 0UL;
+  }
+
+  uint8_t next_streak = 0U;
+  bool next_lockout = false;
+  if (crash_reset) {
+    next_streak = (stored_streak < 255U) ? (uint8_t)(stored_streak + 1U) : 255U;
+    next_lockout =
+        stored_lockout || (next_streak >= POWER_CRASH_LOCKOUT_THRESHOLD);
+  }
+
+  if (out_streak != NULL) {
+    *out_streak = next_streak;
+  }
+  if (out_lockout != NULL) {
+    *out_lockout = next_lockout;
+  }
+}
+
 #endif  // POWER_LOGIC_H

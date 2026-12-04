@@ -32,6 +32,11 @@
                 USB VBUS fault — port current-limited; check USB cable or device.
             </p>
 
+            <div id="crashLockoutNotice" class="vbus-fault-notice crash-lockout-notice" role="alert" hidden>
+                <span>Relay locked out after repeated crash resets.</span>
+                <button id="clearCrashLockoutBtn" type="button" class="btn-secondary crash-clear-btn">Clear</button>
+            </div>
+
             <div class="device-info-box" aria-label="Device info">
                 <span class="field-caption device-info-heading">Device info</span>
                 <dl class="device-info-grid">

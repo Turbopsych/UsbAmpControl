@@ -486,6 +486,7 @@ static cJSON *build_power_status_json(const power_status_t *power) {
   cJSON_AddNumberToObject(power_json, "state", power->state);
   cJSON_AddBoolToObject(power_json, "relay_on", power->relay_on);
   cJSON_AddBoolToObject(power_json, "vbus_fault", power->vbus_fault);
+  cJSON_AddBoolToObject(power_json, "crash_lockout", power->crash_lockout);
   cJSON_AddBoolToObject(power_json, "eco_sleep", power->eco_sleep_enabled);
   cJSON_AddBoolToObject(power_json, "eco_sleeping", power->eco_sleep_active);
   cJSON_AddNumberToObject(power_json, "active_trigger_preset",
@@ -710,6 +711,11 @@ static void dispatch_ws_command(httpd_req_t *req, const char *action,
     } else {
       ESP_LOGW(TAG, "Rejected invalid set_power_mode payload.");
     }
+    return;
+  }
+
+  if (strcmp(action, "clear_crash_lockout") == 0) {
+    power_control_clear_crash_lockout();
     return;
   }
 

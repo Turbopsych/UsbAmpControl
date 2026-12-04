@@ -334,6 +334,63 @@ static void test_wifi_ps_policy_table(void) {
                      WIFI_PS_POLICY_MIN_MODEM);
 }
 
+static void test_crash_lockout_boot_table(void) {
+  power_crash_guard_t inv, g;
+  uint8_t streak = 99U;
+  bool lockout = true;
+
+  memset(&inv, 0x00, sizeof(inv));
+  TEST_ASSERT(!power_crash_guard_is_valid(&inv));
+
+  /* invalid, not a crash -> 0, no */
+  power_crash_evaluate_boot(&inv, &inv, false, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 0);
+  TEST_ASSERT(!lockout);
+
+  /* invalid, crash -> 1, no */
+  power_crash_evaluate_boot(&inv, &inv, true, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 1);
+  TEST_ASSERT(!lockout);
+
+  /* streak 1, no lockout, crash -> 2, no */
+  power_crash_guard_store(&g, 1U, false);
+  TEST_ASSERT(power_crash_guard_is_valid(&g));
+  power_crash_evaluate_boot(&g, &inv, true, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 2);
+  TEST_ASSERT(!lockout);
+
+  /* streak 2, no lockout, crash -> 3, yes (also verify DRAM fallback) */
+  power_crash_guard_store(&g, 2U, false);
+  power_crash_evaluate_boot(&inv, &g, true, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 3);
+  TEST_ASSERT(lockout);
+
+  /* streak 3, lockout, crash -> 4, yes */
+  power_crash_guard_store(&g, 3U, true);
+  power_crash_evaluate_boot(&g, &g, true, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 4);
+  TEST_ASSERT(lockout);
+
+  /* streak 255, lockout, crash -> 255, yes (saturating) */
+  power_crash_guard_store(&g, 255U, true);
+  power_crash_evaluate_boot(&g, &g, true, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 255);
+  TEST_ASSERT(lockout);
+
+  /* any (streak 3, lockout), not a crash -> 0, no */
+  power_crash_guard_store(&g, 3U, true);
+  power_crash_evaluate_boot(&g, &g, false, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 0);
+  TEST_ASSERT(!lockout);
+
+  /* corrupted guard -> treated as invalid (streak 0 -> 1 on crash) */
+  g.word_xor ^= 1UL;
+  TEST_ASSERT(!power_crash_guard_is_valid(&g));
+  power_crash_evaluate_boot(&g, &inv, true, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 1);
+  TEST_ASSERT(!lockout);
+}
+
 int main(void) {
   RUN_TEST(test_trigger_priority_truth_table);
   RUN_TEST(test_debounce_glitch_rejection_and_1_to_3_fallback);
@@ -343,5 +400,6 @@ int main(void) {
   RUN_TEST(test_standby_wakeup_expected_levels_and_race_abort);
   RUN_TEST(test_stored_power_mode_mapping);
   RUN_TEST(test_wifi_ps_policy_table);
+  RUN_TEST(test_crash_lockout_boot_table);
   TEST_MAIN_END("test_power_logic");
 }

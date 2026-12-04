@@ -269,6 +269,10 @@ cJSON *diag_build_json(bool include_pm) {
   if (power != NULL) {
     cJSON_AddNumberToObject(power, "relay_cycles",
                             (double)power_control_get_relay_cycles());
+    cJSON_AddNumberToObject(power, "crash_streak",
+                            (double)power_control_get_crash_streak());
+    cJSON_AddBoolToObject(power, "crash_lockout",
+                          power_control_is_crash_locked_out());
   }
 
   cJSON *net = cJSON_AddObjectToObject(root, "net");

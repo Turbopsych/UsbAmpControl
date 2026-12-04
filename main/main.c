@@ -68,7 +68,9 @@ static void on_wifi_network_ready(void *ctx) {
 
 static void on_boot_btn_event(wifi_boot_btn_event_t event, void *ctx) {
   (void)ctx;
-  if (event == WIFI_BOOT_BTN_EVENT_HOLD_5S) {
+  if (event == WIFI_BOOT_BTN_EVENT_PRESS) {
+    power_control_clear_crash_lockout();
+  } else if (event == WIFI_BOOT_BTN_EVENT_HOLD_5S) {
     (void)power_control_set_mode(POWER_MODE_AUTO);
   }
 }

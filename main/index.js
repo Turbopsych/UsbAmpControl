@@ -125,6 +125,7 @@
             state: POWER_STATE.OFF,
             relayOn: false,
             vbusFault: false,
+            crashLockout: false,
             ecoSleep: false,
             ecoSleeping: false,
             activeTriggerPreset: 0,
@@ -325,6 +326,12 @@
                     }, OPTIMISTIC_REVERT_MS);
                 });
             }
+            const clearLockoutBtn = document.getElementById('clearCrashLockoutBtn');
+            if (clearLockoutBtn) {
+                clearLockoutBtn.addEventListener('click', () => {
+                    WsClient.sendCommand('clear_crash_lockout', 1);
+                });
+            }
         },
 
         render(power) {
@@ -332,6 +339,7 @@
             AppState.power.state = Number(power.state) || 0;
             AppState.power.relayOn = Boolean(power.relay_on);
             AppState.power.vbusFault = Boolean(power.vbus_fault);
+            AppState.power.crashLockout = Boolean(power.crash_lockout);
             if (typeof power.eco_sleep === 'boolean') {
                 AppState.power.ecoSleep = power.eco_sleep;
             }
@@ -364,6 +372,7 @@
             this.syncCountdownTimer();
             this.renderStatusBadge();
             this.renderVbusFault();
+            this.renderCrashLockout();
             OtaController.syncUi();
         },
 
@@ -371,6 +380,13 @@
             const faultEl = document.getElementById('vbusFaultNotice');
             if (faultEl) {
                 faultEl.hidden = !(AppState.wsConnected && AppState.power.vbusFault);
+            }
+        },
+
+        renderCrashLockout() {
+            const el = document.getElementById('crashLockoutNotice');
+            if (el) {
+                el.hidden = !(AppState.wsConnected && AppState.power.crashLockout);
             }
         },
 
@@ -1812,8 +1828,10 @@
 
             PowerControls.stopCountdownTimer();
             AppState.power.vbusFault = false;
+            AppState.power.crashLockout = false;
             PowerControls.renderStatusBadge();
             PowerControls.renderVbusFault();
+            PowerControls.renderCrashLockout();
             document.getElementById('deviceName').textContent = '--';
             document.getElementById('productCode').textContent = '--';
             document.getElementById('fwVersion').textContent = '--';
@@ -1931,6 +1949,7 @@
             state: POWER_STATE.ON,
             relay_on: true,
             vbus_fault: false,
+            crash_lockout: false,
             eco_sleep: false,
             eco_sleeping: false,
             active_trigger_preset: 1,
@@ -2024,6 +2043,9 @@
                     this.power.relay_on = value !== POWER_MODE.FORCE_OFF;
                     this.power.state = this.power.relay_on ? POWER_STATE.ON : POWER_STATE.OFF;
                     this.amp.usb_connected = this.power.relay_on;
+                    break;
+                case 'clear_crash_lockout':
+                    this.power.crash_lockout = false;
                     break;
                 case 'set_eco_sleep':
                     this.power.eco_sleep = Boolean(value);
