@@ -61,7 +61,15 @@ void wifi_manager_exit_eco_sleep(void);
 bool wifi_manager_is_connected(void);
 bool wifi_manager_is_ap_active(void);
 esp_err_t wifi_manager_get_ip_str(char *buf, size_t buf_size);
+typedef struct {
+  uint32_t disconnects;
+  uint8_t last_disconnect_reason;
+  uint32_t connect_errors;
+  uint32_t restarts;
+} wifi_diag_stats_t;
+
 void wifi_manager_get_status(wifi_manager_status_t *out_status);
+void wifi_manager_get_diag_stats(wifi_diag_stats_t *out_stats);
 esp_err_t wifi_manager_scan_networks(wifi_scan_item_t *out_items,
                                      size_t max_items, size_t *out_count);
 esp_err_t wifi_manager_save_and_connect(const char *ssid,
