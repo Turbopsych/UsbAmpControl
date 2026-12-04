@@ -287,6 +287,8 @@ static esp_err_t apply_sta_config(const char *ssid, const char *password) {
   } else {
     sta_cfg.sta.threshold.authmode = WIFI_AUTH_OPEN;
   }
+  sta_cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+  sta_cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
   sta_cfg.sta.listen_interval = WIFI_STA_LISTEN_INTERVAL;
   sta_cfg.sta.pmf_cfg.capable = true;
   sta_cfg.sta.pmf_cfg.required = false;
