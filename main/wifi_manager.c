@@ -43,6 +43,7 @@
 #define WIFI_RECONNECT_MAX_MS 30000U
 #define WIFI_AP_IDLE_STA_RETRY_MS 30000U
 #define WIFI_AP_SAVED_CREDS_EXPIRE_MS 600000U /* 10 min idle recovery */
+#define WIFI_AP_UNPROV_EXPIRE_MS 600000U      /* 10 min unprovisioned AP off */
 #define WIFI_PROVISION_TIMEOUT_MS 15000U
 #define WIFI_AP_GRACE_SHUTDOWN_MS 8000U
 #define WIFI_RESET_DEFER_MS 250U
@@ -66,6 +67,8 @@
 #define WIFI_EVT_EXPIRE_SAVED_AP (1UL << 8)
 #define WIFI_EVT_COMMIT_NVS (1UL << 9)
 #define WIFI_EVT_RESTORE_SAVED_STA (1UL << 10)
+#define WIFI_EVT_EXPIRE_UNPROV_AP (1UL << 11)
+#define WIFI_EVT_REOPEN_UNPROV_AP (1UL << 12)
 
 static const char *TAG = "WIFI_MGR";
 
@@ -97,6 +100,7 @@ static void *s_boot_btn_ctx = NULL;
 
 static esp_timer_handle_t s_reconnect_timer = NULL;
 static esp_timer_handle_t s_ap_idle_timer = NULL;
+static esp_timer_handle_t s_unprov_ap_timer = NULL;
 static esp_timer_handle_t s_ap_shutdown_timer = NULL;
 static esp_timer_handle_t s_provision_timer = NULL;
 static esp_timer_handle_t s_reset_defer_timer = NULL;
@@ -104,6 +108,7 @@ static esp_timer_handle_t s_client_ps_timer = NULL;
 
 /* Protected by s_wifi_mutex */
 static bool s_ap_active = false;
+static bool s_unprov_ap_off = false;
 static bool s_sta_connected = false;
 static bool s_has_saved_creds = false;
 static bool s_active_provision_attempt = false;
@@ -294,6 +299,7 @@ static void sync_wifi_pm_and_ps(void) {
   bool need_no_ls = false;
   bool ap_active = false;
   bool eco_suspended = false;
+  bool unprov_ap_off = false;
   bool amp_standby = false;
   bool client_active = false;
 
@@ -304,6 +310,7 @@ static void sync_wifi_pm_and_ps(void) {
   xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
   ap_active = s_ap_active;
   eco_suspended = s_eco_suspended;
+  unprov_ap_off = s_unprov_ap_off;
   amp_standby = s_amp_standby;
   client_active = s_client_recently_active;
   /* Hold ESP_PM_NO_LIGHT_SLEEP while SoftAP/Captive-DNS is serving clients or
@@ -320,7 +327,7 @@ static void sync_wifi_pm_and_ps(void) {
   }
   xSemaphoreGive(s_wifi_mutex);
 
-  if (!eco_suspended) {
+  if (!eco_suspended && !unprov_ap_off) {
     wifi_ps_type_t ps_mode = WIFI_PS_NONE;
     if (!ap_active && amp_standby) {
       /* While a mobile/desktop browser is actively viewing the UI, use DTIM-1
@@ -521,6 +528,19 @@ static void ap_idle_timer_cb(void *arg) {
   notify_worker(WIFI_EVT_EXPIRE_SAVED_AP);
 }
 
+static void unprov_ap_timer_cb(void *arg) {
+  (void)arg;
+  notify_worker(WIFI_EVT_EXPIRE_UNPROV_AP);
+}
+
+static void restart_unprov_ap_timer(void) {
+  if (s_unprov_ap_timer != NULL) {
+    (void)esp_timer_stop(s_unprov_ap_timer);
+    (void)esp_timer_start_once(
+        s_unprov_ap_timer, (uint64_t)WIFI_AP_UNPROV_EXPIRE_MS * 1000ULL);
+  }
+}
+
 static void ap_shutdown_timer_cb(void *arg) {
   (void)arg;
   notify_worker(WIFI_EVT_DISABLE_AP);
@@ -566,10 +586,14 @@ static void enable_setup_ap(void) {
   }
   xSemaphoreGive(s_wifi_mutex);
 
-  if (has_saved_creds && s_ap_idle_timer != NULL) {
-    (void)esp_timer_stop(s_ap_idle_timer);
-    (void)esp_timer_start_once(
-        s_ap_idle_timer, (uint64_t)WIFI_AP_SAVED_CREDS_EXPIRE_MS * 1000ULL);
+  if (has_saved_creds) {
+    if (s_ap_idle_timer != NULL) {
+      (void)esp_timer_stop(s_ap_idle_timer);
+      (void)esp_timer_start_once(
+          s_ap_idle_timer, (uint64_t)WIFI_AP_SAVED_CREDS_EXPIRE_MS * 1000ULL);
+    }
+  } else {
+    restart_unprov_ap_timer();
   }
 
   if (already_active) {
@@ -628,6 +652,9 @@ static void disable_setup_ap_if_connected(void) {
 
   if (s_ap_idle_timer != NULL) {
     (void)esp_timer_stop(s_ap_idle_timer);
+  }
+  if (s_unprov_ap_timer != NULL) {
+    (void)esp_timer_stop(s_unprov_ap_timer);
   }
   stop_captive_dns();
   esp_err_t err = esp_wifi_set_mode(WIFI_MODE_STA);
@@ -718,7 +745,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
     s_sta_connected = false;
     s_sta_ip[0] = '\0';
 
-    if (s_scan_in_progress || s_eco_suspended) {
+    if (s_scan_in_progress || s_eco_suspended || s_unprov_ap_off) {
       if (reason == WIFI_REASON_ASSOC_LEAVE) {
         s_ignoring_intentional_disc = false;
       }
@@ -909,6 +936,9 @@ static void execute_credential_reset_hw(void) {
   if (s_ap_idle_timer != NULL) {
     (void)esp_timer_stop(s_ap_idle_timer);
   }
+  if (s_unprov_ap_timer != NULL) {
+    (void)esp_timer_stop(s_unprov_ap_timer);
+  }
   if (s_ap_shutdown_timer != NULL) {
     (void)esp_timer_stop(s_ap_shutdown_timer);
   }
@@ -916,15 +946,16 @@ static void execute_credential_reset_hw(void) {
     (void)esp_timer_stop(s_provision_timer);
   }
 
-  bool was_eco_suspended = false;
+  bool was_radio_stopped = false;
   xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-  was_eco_suspended = s_eco_suspended;
+  was_radio_stopped = s_eco_suspended || s_unprov_ap_off;
   s_eco_desired = false;
   s_eco_suspended = false;
+  s_unprov_ap_off = false;
   s_ignoring_intentional_disc = true;
   xSemaphoreGive(s_wifi_mutex);
 
-  if (was_eco_suspended) {
+  if (was_radio_stopped) {
     (void)esp_wifi_start();
     (void)start_mdns_service();
   }
@@ -1068,6 +1099,92 @@ static void handle_eco_power_transition(void) {
   sync_wifi_pm_and_ps();
 }
 
+static void handle_unprov_ap_expire(void) {
+  if (xSemaphoreTake(s_scan_mutex, pdMS_TO_TICKS(2000)) != pdTRUE) {
+    restart_unprov_ap_timer();
+    return;
+  }
+
+  bool do_close = false;
+  bool do_restart = false;
+  xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+  if (s_ap_active && !s_has_saved_creds && !s_unprov_ap_off) {
+    if (s_ap_sta_count > 0U || s_active_provision_attempt ||
+        s_boot_btn_pressed) {
+      do_restart = true;
+    } else {
+      s_ap_active = false;
+      s_ap_sta_count = 0;
+      s_unprov_ap_off = true;
+      s_state = WIFI_ONBOARD_STATE_IDLE;
+      do_close = true;
+    }
+  }
+  xSemaphoreGive(s_wifi_mutex);
+
+  if (do_close) {
+    if (s_unprov_ap_timer != NULL) {
+      (void)esp_timer_stop(s_unprov_ap_timer);
+    }
+    if (s_ap_idle_timer != NULL) {
+      (void)esp_timer_stop(s_ap_idle_timer);
+    }
+    if (s_ap_shutdown_timer != NULL) {
+      (void)esp_timer_stop(s_ap_shutdown_timer);
+    }
+    if (s_reconnect_timer != NULL) {
+      (void)esp_timer_stop(s_reconnect_timer);
+    }
+    if (s_client_ps_timer != NULL) {
+      (void)esp_timer_stop(s_client_ps_timer);
+    }
+    stop_captive_dns();
+    stop_mdns_service();
+    esp_err_t stop_err = esp_wifi_stop();
+    if (stop_err != ESP_OK) {
+      ESP_LOGW(TAG, "esp_wifi_stop() for unprovisioned AP idle returned %s",
+               esp_err_to_name(stop_err));
+    } else {
+      ESP_LOGI(TAG, "Setup SoftAP idle for 10 min with no saved credentials; "
+                    "radio stopped (tap BOOT to reopen).");
+    }
+    sync_wifi_pm_and_ps();
+  } else if (do_restart) {
+    restart_unprov_ap_timer();
+  }
+
+  xSemaphoreGive(s_scan_mutex);
+}
+
+static void handle_unprov_ap_reopen(void) {
+  if (xSemaphoreTake(s_scan_mutex, pdMS_TO_TICKS(5000)) != pdTRUE) {
+    return;
+  }
+
+  bool do_reopen = false;
+  xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+  do_reopen = (s_unprov_ap_off && !s_has_saved_creds);
+  xSemaphoreGive(s_wifi_mutex);
+
+  if (do_reopen) {
+    esp_err_t start_err = esp_wifi_start();
+    if (start_err != ESP_OK) {
+      ESP_LOGW(TAG, "esp_wifi_start() on unprovisioned AP reopen returned %s",
+               esp_err_to_name(start_err));
+    } else {
+      (void)start_mdns_service();
+      enable_setup_ap();
+      xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+      s_unprov_ap_off = false;
+      xSemaphoreGive(s_wifi_mutex);
+      sync_wifi_pm_and_ps();
+      restart_unprov_ap_timer();
+    }
+  }
+
+  xSemaphoreGive(s_scan_mutex);
+}
+
 static void wifi_worker_task(void *arg) {
   (void)arg;
 
@@ -1099,6 +1216,7 @@ static void wifi_worker_task(void *arg) {
 
     /* Event-driven GPIO 0 (BOOT button, active-low):
      * - Short press (< 5 s): wakes Wi-Fi from Eco Trigger Sleep for 60 s
+     *   or reopens/refreshes the unprovisioned Setup SoftAP
      * - 5-second hold (measured via esp_timer_get_time): resets Wi-Fi creds */
     if (gpio_get_level(WIFI_RESET_BUTTON_GPIO) == 0) {
       disarm_boot_btn_wakeup();
@@ -1110,6 +1228,8 @@ static void wifi_worker_task(void *arg) {
 
       xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
       s_boot_btn_pressed = true;
+      bool need_reopen_unprov = (s_unprov_ap_off && !s_has_saved_creds);
+      bool need_refresh_unprov = (s_ap_active && !s_has_saved_creds);
       xSemaphoreGive(s_wifi_mutex);
       sync_wifi_pm_and_ps();
 
@@ -1120,6 +1240,11 @@ static void wifi_worker_task(void *arg) {
         }
         if (s_boot_btn_cb != NULL) {
           s_boot_btn_cb(WIFI_BOOT_BTN_EVENT_PRESS, s_boot_btn_ctx);
+        }
+        if (need_reopen_unprov) {
+          bits |= WIFI_EVT_REOPEN_UNPROV_AP;
+        } else if (need_refresh_unprov) {
+          restart_unprov_ap_timer();
         }
       }
 
@@ -1364,6 +1489,14 @@ static void wifi_worker_task(void *arg) {
       }
     }
 
+    if ((bits & WIFI_EVT_EXPIRE_UNPROV_AP) != 0U) {
+      handle_unprov_ap_expire();
+    }
+
+    if ((bits & WIFI_EVT_REOPEN_UNPROV_AP) != 0U) {
+      handle_unprov_ap_reopen();
+    }
+
     if ((bits & WIFI_EVT_DISABLE_AP) != 0U) {
       disable_setup_ap_if_connected();
     }
@@ -1491,6 +1624,11 @@ esp_err_t wifi_manager_init_and_start(void) {
       .dispatch_method = ESP_TIMER_TASK,
       .name = "wifi_ap_idl",
   };
+  const esp_timer_create_args_t unprov_ap_args = {
+      .callback = &unprov_ap_timer_cb,
+      .dispatch_method = ESP_TIMER_TASK,
+      .name = "wifi_ap_unp",
+  };
   const esp_timer_create_args_t shutdown_args = {
       .callback = &ap_shutdown_timer_cb,
       .dispatch_method = ESP_TIMER_TASK,
@@ -1513,6 +1651,7 @@ esp_err_t wifi_manager_init_and_start(void) {
   };
   ESP_ERROR_CHECK(esp_timer_create(&reconn_args, &s_reconnect_timer));
   ESP_ERROR_CHECK(esp_timer_create(&ap_idle_args, &s_ap_idle_timer));
+  ESP_ERROR_CHECK(esp_timer_create(&unprov_ap_args, &s_unprov_ap_timer));
   ESP_ERROR_CHECK(esp_timer_create(&shutdown_args, &s_ap_shutdown_timer));
   ESP_ERROR_CHECK(esp_timer_create(&prov_args, &s_provision_timer));
   ESP_ERROR_CHECK(esp_timer_create(&reset_args, &s_reset_defer_timer));
@@ -1570,6 +1709,7 @@ esp_err_t wifi_manager_init_and_start(void) {
     ESP_ERROR_CHECK(esp_wifi_start());
     sync_wifi_pm_and_ps();
     start_captive_dns();
+    restart_unprov_ap_timer();
     notify_network_ready();
 
     ESP_LOGI(TAG, "Setup SoftAP active: SSID=\"%s\" Portal=http://%s/setup",
@@ -1596,18 +1736,24 @@ void wifi_manager_register_boot_btn_cb(wifi_boot_btn_cb_t cb, void *ctx) {
 }
 
 void wifi_manager_notify_portal_activity(void) {
-  if (s_wifi_mutex == NULL || s_ap_idle_timer == NULL) {
+  if (s_wifi_mutex == NULL) {
     return;
   }
-  bool refresh = false;
+  bool refresh_saved = false;
+  bool refresh_unprov = false;
   if (xSemaphoreTake(s_wifi_mutex, portMAX_DELAY) == pdTRUE) {
-    refresh = s_ap_active && s_has_saved_creds && !s_active_provision_attempt;
+    if (s_ap_active && !s_active_provision_attempt) {
+      refresh_saved = s_has_saved_creds;
+      refresh_unprov = !s_has_saved_creds;
+    }
     xSemaphoreGive(s_wifi_mutex);
   }
-  if (refresh) {
+  if (refresh_saved && s_ap_idle_timer != NULL) {
     (void)esp_timer_stop(s_ap_idle_timer);
     (void)esp_timer_start_once(
         s_ap_idle_timer, (uint64_t)WIFI_AP_SAVED_CREDS_EXPIRE_MS * 1000ULL);
+  } else if (refresh_unprov) {
+    restart_unprov_ap_timer();
   }
 }
 
@@ -1809,7 +1955,7 @@ esp_err_t wifi_manager_scan_networks(wifi_scan_item_t *out_items,
   char own_ap_ssid[33] = {0};
 
   xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-  if (s_active_provision_attempt || s_eco_suspended) {
+  if (s_active_provision_attempt || s_eco_suspended || s_unprov_ap_off) {
     xSemaphoreGive(s_wifi_mutex);
     xSemaphoreGive(s_scan_mutex);
     return ESP_ERR_WIFI_STATE;
