@@ -21,6 +21,7 @@ add_library(amp_pure_logic STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/../main/hypex_codec.c
   ${CMAKE_CURRENT_SOURCE_DIR}/../main/utf8_sanitize.c
   ${CMAKE_CURRENT_SOURCE_DIR}/../main/web_security.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/../main/webhook_http.c
 )
 target_include_directories(amp_pure_logic PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/../main
@@ -43,3 +44,4 @@ add_amp_unit_test(test_hypex_codec test_hypex_codec.c)
 add_amp_unit_test(test_blind_test_math test_blind_test_math.c)
 add_amp_unit_test(test_utf8_and_security test_utf8_and_security.c)
 add_amp_unit_test(test_power_logic test_power_logic.c)
+add_amp_unit_test(test_webhook_http test_webhook_http.c)
