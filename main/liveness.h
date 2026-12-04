@@ -30,7 +30,8 @@ const char *liveness_task_name(liveness_task_id_t id);
  *        Must be called after all supervised tasks have started.
  */
 esp_err_t liveness_start(void (*main_wake_fn)(void),
-                         uint32_t (*main_count_fn)(void));
+                         uint32_t (*main_count_fn)(void),
+                         void (*httpd_wake_request_fn)(void));
 
 /**
  * @brief Snapshot completed liveness round count and per-task max answer latency.

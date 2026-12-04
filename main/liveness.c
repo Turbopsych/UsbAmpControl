@@ -31,57 +31,45 @@
 #define LIVENESS_LIMIT_USB_HOST_MS 15000U
 #define LIVENESS_LIMIT_WIFI_MGR_MS 60000U
 #define LIVENESS_LIMIT_HTTPD_MS 300000U
+#define LIVENESS_RESEND_HTTPD_MS 60000U
 
 _Static_assert(LIVENESS_LIMIT_HTTPD_MS > WEB_SERVER_OTA_UPLOAD_DEADLINE_MS,
                "httpd liveness limit must exceed OTA upload deadline");
 
 static const char *TAG = "LIVENESS";
 
-typedef bool (*liveness_wake_fn_t)(void);
+typedef void (*liveness_wake_fn_t)(void);
 typedef uint32_t (*liveness_count_fn_t)(void);
 
 typedef struct {
   const char *name;
   uint32_t limit_ms;
+  uint32_t resend_ms;
   liveness_wake_fn_t wake;
   liveness_count_fn_t get_count;
 } liveness_entry_t;
 
 static void (*s_main_wake_fn)(void) = NULL;
 static uint32_t (*s_main_count_fn)(void) = NULL;
+static void (*s_httpd_wake_request_fn)(void) = NULL;
 
 static portMUX_TYPE s_stats_mux = portMUX_INITIALIZER_UNLOCKED;
 static liveness_diag_stats_t s_stats = {0};
 
-static bool wake_main_adapter(void) {
+static void wake_main_adapter(void) {
   if (s_main_wake_fn != NULL) {
     s_main_wake_fn();
   }
-  return true;
 }
 
 static uint32_t count_main_adapter(void) {
   return (s_main_count_fn != NULL) ? s_main_count_fn() : 0U;
 }
 
-static bool wake_trigger_adapter(void) {
-  power_control_liveness_wake();
-  return true;
-}
-
-static bool wake_usb_driver_adapter(void) {
-  usb_driver_liveness_wake_driver();
-  return true;
-}
-
-static bool wake_usb_host_adapter(void) {
-  usb_driver_liveness_wake_host();
-  return true;
-}
-
-static bool wake_wifi_mgr_adapter(void) {
-  wifi_manager_liveness_wake();
-  return true;
+static void wake_httpd_adapter(void) {
+  if (s_httpd_wake_request_fn != NULL) {
+    s_httpd_wake_request_fn();
+  }
 }
 
 static const liveness_entry_t k_entries[LIVENESS_TASK_COUNT] = {
@@ -89,6 +77,7 @@ static const liveness_entry_t k_entries[LIVENESS_TASK_COUNT] = {
         {
             .name = "main",
             .limit_ms = LIVENESS_LIMIT_MAIN_MS,
+            .resend_ms = 0U,
             .wake = wake_main_adapter,
             .get_count = count_main_adapter,
         },
@@ -96,35 +85,40 @@ static const liveness_entry_t k_entries[LIVENESS_TASK_COUNT] = {
         {
             .name = "trigger_monitor",
             .limit_ms = LIVENESS_LIMIT_TRIGGER_MS,
-            .wake = wake_trigger_adapter,
+            .resend_ms = 0U,
+            .wake = power_control_liveness_wake,
             .get_count = power_control_get_liveness_count,
         },
     [LIVENESS_TASK_USB_DRIVER] =
         {
             .name = "usb_driver",
             .limit_ms = LIVENESS_LIMIT_USB_DRIVER_MS,
-            .wake = wake_usb_driver_adapter,
+            .resend_ms = 0U,
+            .wake = usb_driver_liveness_wake_driver,
             .get_count = usb_driver_get_driver_liveness_count,
         },
     [LIVENESS_TASK_USB_HOST] =
         {
             .name = "usb_host",
             .limit_ms = LIVENESS_LIMIT_USB_HOST_MS,
-            .wake = wake_usb_host_adapter,
+            .resend_ms = 0U,
+            .wake = usb_driver_liveness_wake_host,
             .get_count = usb_driver_get_host_liveness_count,
         },
     [LIVENESS_TASK_WIFI_MGR] =
         {
             .name = "wifi_mgr",
             .limit_ms = LIVENESS_LIMIT_WIFI_MGR_MS,
-            .wake = wake_wifi_mgr_adapter,
+            .resend_ms = 0U,
+            .wake = wifi_manager_liveness_wake,
             .get_count = wifi_manager_get_liveness_count,
         },
     [LIVENESS_TASK_HTTPD] =
         {
             .name = "httpd",
             .limit_ms = LIVENESS_LIMIT_HTTPD_MS,
-            .wake = web_server_liveness_wake,
+            .resend_ms = LIVENESS_RESEND_HTTPD_MS,
+            .wake = wake_httpd_adapter,
             .get_count = web_server_get_liveness_count,
         },
 };
@@ -139,16 +133,17 @@ const char *liveness_task_name(liveness_task_id_t id) {
 static void run_liveness_round(void) {
   uint32_t baseline[LIVENESS_TASK_COUNT] = {0};
   uint32_t answer_ms[LIVENESS_TASK_COUNT] = {0};
+  uint32_t next_resend_ms[LIVENESS_TASK_COUNT] = {0};
   bool answered[LIVENESS_TASK_COUNT] = {false};
-  bool wake_ok[LIVENESS_TASK_COUNT] = {false};
 
   int64_t round_start_us = esp_timer_get_time();
 
   for (size_t i = 0; i < (size_t)LIVENESS_TASK_COUNT; i++) {
     baseline[i] = k_entries[i].get_count();
+    next_resend_ms[i] = k_entries[i].resend_ms;
   }
   for (size_t i = 0; i < (size_t)LIVENESS_TASK_COUNT; i++) {
-    wake_ok[i] = k_entries[i].wake();
+    k_entries[i].wake();
   }
 
   size_t remaining = (size_t)LIVENESS_TASK_COUNT;
@@ -178,15 +173,18 @@ static void run_liveness_round(void) {
         remaining--;
         continue;
       }
-      if (!wake_ok[i]) {
-        wake_ok[i] = k_entries[i].wake();
-      }
       if (elapsed_ms >= k_entries[i].limit_ms) {
         ESP_LOGE(TAG,
                  "Liveness check failed: task '%s' did not answer within "
                  "%" PRIu32 " ms (elapsed %" PRIu32 " ms); aborting!",
                  k_entries[i].name, k_entries[i].limit_ms, elapsed_ms);
         abort();
+      }
+      if (k_entries[i].resend_ms > 0U && elapsed_ms >= next_resend_ms[i]) {
+        k_entries[i].wake();
+        while (next_resend_ms[i] <= elapsed_ms) {
+          next_resend_ms[i] += k_entries[i].resend_ms;
+        }
       }
     }
   }
@@ -221,12 +219,15 @@ static void liveness_task(void *arg) {
 }
 
 esp_err_t liveness_start(void (*main_wake_fn)(void),
-                         uint32_t (*main_count_fn)(void)) {
-  if (main_wake_fn == NULL || main_count_fn == NULL) {
+                         uint32_t (*main_count_fn)(void),
+                         void (*httpd_wake_request_fn)(void)) {
+  if (main_wake_fn == NULL || main_count_fn == NULL ||
+      httpd_wake_request_fn == NULL) {
     return ESP_ERR_INVALID_ARG;
   }
   s_main_wake_fn = main_wake_fn;
   s_main_count_fn = main_count_fn;
+  s_httpd_wake_request_fn = httpd_wake_request_fn;
 
   BaseType_t ok = xTaskCreatePinnedToCore(
       liveness_task, "liveness", LIVENESS_TASK_STACK_BYTES, NULL,
