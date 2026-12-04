@@ -1,5 +1,6 @@
 #include "usb_driver.h"
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -148,6 +149,8 @@ static SemaphoreHandle_t s_usb_pm_mutex = NULL;
 static portMUX_TYPE s_usb_pm_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool s_usb_pm_lock_held = false;
 static volatile bool s_host_installed = false;
+static _Atomic uint32_t s_driver_liveness_count = 0U;
+static _Atomic uint32_t s_host_liveness_count = 0U;
 static volatile bool s_host_desired_enabled = false;
 static volatile bool s_host_active = false;
 static bool s_host_transitioning = false;
@@ -1468,6 +1471,7 @@ static void usb_host_lib_task(void *arg) {
   vTaskDelay(ms_to_ticks_min1(10U));
 
   while (1) {
+    atomic_fetch_add_explicit(&s_host_liveness_count, 1U, memory_order_relaxed);
     while (1) {
       bool desired = false;
       bool active = false;
@@ -1643,6 +1647,8 @@ static void usb_driver_task(void *arg) {
 
     TickType_t wait_ticks = compute_client_wait_ticks(&driver_obj);
     (void)usb_host_client_handle_events(driver_obj.client_hdl, wait_ticks);
+    atomic_fetch_add_explicit(&s_driver_liveness_count, 1U,
+                              memory_order_relaxed);
 
     if (!s_host_desired_enabled) {
       driver_obj.reopen_addr = 0U;
@@ -1973,4 +1979,25 @@ void usb_driver_get_diag_stats(usb_diag_stats_t *out_stats) {
   out_stats->reopens = s_diag_reopens;
   out_stats->ep_recoveries = s_diag_ep_recoveries;
   portEXIT_CRITICAL(&s_usb_pm_mux);
+}
+
+void usb_driver_liveness_wake_driver(void) {
+  usb_host_client_handle_t client = s_client_hdl;
+  if (client != NULL) {
+    (void)usb_host_client_unblock(client);
+  }
+}
+
+uint32_t usb_driver_get_driver_liveness_count(void) {
+  return atomic_load_explicit(&s_driver_liveness_count, memory_order_relaxed);
+}
+
+void usb_driver_liveness_wake_host(void) {
+  if (s_host_installed) {
+    (void)usb_host_lib_unblock();
+  }
+}
+
+uint32_t usb_driver_get_host_liveness_count(void) {
+  return atomic_load_explicit(&s_host_liveness_count, memory_order_relaxed);
 }

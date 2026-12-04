@@ -155,4 +155,10 @@ bool power_control_get_eco_sleep(void);
  */
 void power_control_notify_activity(void);
 
+/**
+ * @brief Lock-free liveness probe wake-up and loop counter for trigger_monitor.
+ */
+void power_control_liveness_wake(void);
+uint32_t power_control_get_liveness_count(void);
+
 #endif  // POWER_CONTROL_H

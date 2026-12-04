@@ -79,5 +79,7 @@ void wifi_manager_get_hostname(char *buf, size_t buf_size);
 esp_err_t wifi_manager_set_hostname(const char *hostname, char *out_normalized,
                                     size_t out_size);
 esp_err_t wifi_manager_reset_credentials(void);
+void wifi_manager_liveness_wake(void);
+uint32_t wifi_manager_get_liveness_count(void);
 
 #endif  // WIFI_MANAGER_H

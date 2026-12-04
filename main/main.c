@@ -1,3 +1,4 @@
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -12,6 +13,7 @@
 #include "sdkconfig.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "liveness.h"
 #include "nvs_flash.h"
 #include "power_control.h"
 #include "usb_driver.h"
@@ -29,9 +31,22 @@
 #define EVENT_BIT_POWER_STATE (1UL << 1)
 #define EVENT_BIT_BLIND_TEST (1UL << 2)
 #define EVENT_BIT_NET_READY (1UL << 3)
+#define EVENT_BIT_LIVENESS (1UL << 4)
 
 static const char *TAG = "APP_MAIN";
 static TaskHandle_t s_main_task_hdl = NULL;
+static _Atomic uint32_t s_main_liveness_count = 0U;
+
+static void main_liveness_wake(void) {
+  TaskHandle_t hdl = s_main_task_hdl;
+  if (hdl != NULL) {
+    (void)xTaskNotify(hdl, EVENT_BIT_LIVENESS, eSetBits);
+  }
+}
+
+static uint32_t main_liveness_count(void) {
+  return atomic_load_explicit(&s_main_liveness_count, memory_order_relaxed);
+}
 
 static void on_amp_state_changed(void *ctx) {
   (void)ctx;
@@ -162,6 +177,7 @@ void app_main(void) {
   ESP_ERROR_CHECK(usb_driver_start(USB_LIB_TASK_PRIORITY,
                                    USB_CLASS_TASK_PRIORITY, USB_CORE_ID));
   ESP_ERROR_CHECK(power_control_start(TRIGGER_TASK_PRIORITY, CONTROL_CORE_ID));
+  ESP_ERROR_CHECK(liveness_start(main_liveness_wake, main_liveness_count));
 
   ESP_LOGI(TAG, "All subsystems started (Tickless Light Sleep enabled).");
 
@@ -171,6 +187,8 @@ void app_main(void) {
     uint32_t notified_bits = 0;
     if (xTaskNotifyWait(0, UINT32_MAX, &notified_bits, portMAX_DELAY) ==
         pdTRUE) {
+      atomic_fetch_add_explicit(&s_main_liveness_count, 1U,
+                                memory_order_relaxed);
       if ((notified_bits & EVENT_BIT_NET_READY) != 0) {
         confirm_ota_image_valid_once();
       }

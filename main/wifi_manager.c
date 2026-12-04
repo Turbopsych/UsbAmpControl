@@ -3,6 +3,7 @@
 #include "wifi_ps_logic.h"
 
 #include <inttypes.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -76,6 +77,7 @@
 #define WIFI_EVT_REOPEN_UNPROV_AP (1UL << 12)
 #define WIFI_EVT_NO_IP_RESTART (1UL << 13)
 #define WIFI_EVT_UPDATE_HOSTNAME (1UL << 14)
+#define WIFI_EVT_LIVENESS (1UL << 15)
 
 static const char *TAG = "WIFI_MGR";
 
@@ -92,6 +94,7 @@ static esp_netif_t *s_sta_netif = NULL;
 static esp_netif_t *s_ap_netif = NULL;
 
 static TaskHandle_t s_worker_task_hdl = NULL;
+static _Atomic uint32_t s_wifi_liveness_count = 0U;
 static TaskHandle_t s_dns_task_hdl = NULL;
 static volatile bool s_dns_running = false;
 
@@ -1452,6 +1455,7 @@ static void wifi_worker_task(void *arg) {
                                 : portMAX_DELAY;
     uint32_t bits = 0U;
     (void)xTaskNotifyWait(0U, UINT32_MAX, &bits, wait_ticks);
+    atomic_fetch_add_explicit(&s_wifi_liveness_count, 1U, memory_order_relaxed);
 
     /* Event-driven GPIO 0 (BOOT button, active-low):
      * - Short press (< 5 s): wakes Wi-Fi from Eco Trigger Sleep for 60 s
@@ -2520,4 +2524,12 @@ esp_err_t wifi_manager_set_hostname(const char *hostname, char *out_normalized,
     strlcpy(out_normalized, norm, out_size);
   }
   return ESP_OK;
+}
+
+void wifi_manager_liveness_wake(void) {
+  notify_worker(WIFI_EVT_LIVENESS);
+}
+
+uint32_t wifi_manager_get_liveness_count(void) {
+  return atomic_load_explicit(&s_wifi_liveness_count, memory_order_relaxed);
 }

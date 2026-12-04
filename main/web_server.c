@@ -1,6 +1,7 @@
 #include "web_server.h"
 
 #include <math.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,7 +37,7 @@
 #define RECV_BODY_MAX_TIMEOUTS 2U
 #define RECV_BODY_DEADLINE_US (10LL * 1000000LL)
 #define OTA_RX_BUF_SIZE 4096U
-#define OTA_UPLOAD_DEADLINE_US (120LL * 1000000LL)
+#define OTA_UPLOAD_DEADLINE_US ((int64_t)WEB_SERVER_OTA_UPLOAD_DEADLINE_MS * 1000LL)
 #define OTA_MAX_CONSECUTIVE_TIMEOUTS 6U
 #define OTA_REBOOT_DELAY_US (800LL * 1000LL)
 
@@ -52,6 +53,7 @@
 static const char *TAG = "WEB_SERVER";
 
 static httpd_handle_t s_server = NULL;
+static _Atomic uint32_t s_httpd_liveness_count = 0U;
 
 /* Coalesced HTTPD work-queue broadcast slot (prevents UDP ctrl_sock overflow,
  * preserves include_amp_state across rapid multi-source updates, and runs all
@@ -2146,4 +2148,21 @@ esp_err_t web_server_start(void) {
            config.server_port, (unsigned)config.max_open_sockets,
            MAX_WS_CLIENTS);
   return ESP_OK;
+}
+
+static void httpd_liveness_work_cb(void *arg) {
+  (void)arg;
+  atomic_fetch_add_explicit(&s_httpd_liveness_count, 1U, memory_order_relaxed);
+}
+
+bool web_server_liveness_wake(void) {
+  httpd_handle_t srv = s_server;
+  if (srv == NULL) {
+    return false;
+  }
+  return httpd_queue_work(srv, httpd_liveness_work_cb, NULL) == ESP_OK;
+}
+
+uint32_t web_server_get_liveness_count(void) {
+  return atomic_load_explicit(&s_httpd_liveness_count, memory_order_relaxed);
 }

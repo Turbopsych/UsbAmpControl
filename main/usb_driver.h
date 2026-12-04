@@ -97,4 +97,13 @@ typedef struct {
  */
 void usb_driver_get_diag_stats(usb_diag_stats_t *out_stats);
 
+/**
+ * @brief Lock-free liveness probe wake-ups and loop counters for usb_driver
+ *        and usb_host tasks.
+ */
+void usb_driver_liveness_wake_driver(void);
+uint32_t usb_driver_get_driver_liveness_count(void);
+void usb_driver_liveness_wake_host(void);
+uint32_t usb_driver_get_host_liveness_count(void);
+
 #endif  // USB_DRIVER_H

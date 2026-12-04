@@ -17,6 +17,7 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "liveness.h"
 #include "nvs.h"
 #include "power_control.h"
 #include "sdkconfig.h"
@@ -280,6 +281,21 @@ cJSON *diag_build_json(bool include_pm) {
     char hostname[WIFI_HOSTNAME_MAX_LEN + 1U] = {0};
     wifi_manager_get_hostname(hostname, sizeof(hostname));
     cJSON_AddStringToObject(net, "hostname", hostname);
+  }
+
+  cJSON *liveness = cJSON_AddObjectToObject(root, "liveness");
+  if (liveness != NULL) {
+    liveness_diag_stats_t lstats;
+    liveness_get_diag_stats(&lstats);
+    cJSON_AddNumberToObject(liveness, "rounds", (double)lstats.rounds);
+    cJSON *max_ms = cJSON_AddObjectToObject(liveness, "max_answer_ms");
+    if (max_ms != NULL) {
+      for (int i = 0; i < (int)LIVENESS_TASK_COUNT; i++) {
+        cJSON_AddNumberToObject(max_ms,
+                                liveness_task_name((liveness_task_id_t)i),
+                                (double)lstats.max_answer_ms[i]);
+      }
+    }
   }
 
   cJSON *coredump = cJSON_AddObjectToObject(root, "coredump");

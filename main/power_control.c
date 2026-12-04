@@ -2,6 +2,7 @@
 #include "power_logic.h"
 
 #include <inttypes.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -72,6 +73,7 @@ static const gpio_num_t k_trigger_pins[3] = {
 static SemaphoreHandle_t s_power_mutex = NULL;
 static StaticSemaphore_t s_power_mutex_buf;
 static TaskHandle_t s_trigger_task_hdl = NULL;
+static _Atomic uint32_t s_liveness_count = 0U;
 static gpio_glitch_filter_handle_t s_glitch_filters[3] = {NULL, NULL, NULL};
 static bool s_glitch_filters_enabled = false;
 static esp_pm_lock_handle_t s_no_ls_lock = NULL;
@@ -543,6 +545,8 @@ static void trigger_monitor_task(void *arg) {
       (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(TRIGGER_POLL_INTERVAL_MS));
     }
     immediate_rescan = false;
+
+    atomic_fetch_add_explicit(&s_liveness_count, 1U, memory_order_relaxed);
 
     if (wdt_subscribed) {
       (void)esp_task_wdt_reset();
@@ -1358,4 +1362,15 @@ void power_control_set_vbus_enabled(bool enable) {
   if (s_trigger_task_hdl != NULL) {
     xTaskNotifyGive(s_trigger_task_hdl);
   }
+}
+
+void power_control_liveness_wake(void) {
+  TaskHandle_t hdl = s_trigger_task_hdl;
+  if (hdl != NULL) {
+    xTaskNotifyGive(hdl);
+  }
+}
+
+uint32_t power_control_get_liveness_count(void) {
+  return atomic_load_explicit(&s_liveness_count, memory_order_relaxed);
 }
