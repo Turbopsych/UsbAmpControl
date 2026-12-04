@@ -40,6 +40,7 @@
 #define OTA_UPLOAD_DEADLINE_US ((int64_t)WEB_SERVER_OTA_UPLOAD_DEADLINE_MS * 1000LL)
 #define OTA_MAX_CONSECUTIVE_TIMEOUTS 6U
 #define OTA_REBOOT_DELAY_US (800LL * 1000LL)
+#define BCAST_REQUEUE_AFTER_US (30LL * 1000000LL)
 
 #define CAPTIVE_PORTAL_SETUP_URL "http://" WIFI_SETUP_AP_IP_STR "/setup"
 
@@ -63,6 +64,7 @@ static StaticSemaphore_t s_bcast_mutex_buf;
 static system_state_snapshot_t s_pending_snapshot = {0};
 static bool s_has_pending_bcast = false;
 static bool s_bcast_work_queued = false;
+static int64_t s_bcast_queued_at_us = 0;
 static bool s_prev_masked_state = false;
 static bool s_ota_in_progress = false;
 static esp_pm_lock_handle_t s_ota_no_ls_lock = NULL;
@@ -354,6 +356,7 @@ static void queue_snapshot_broadcast(const system_state_snapshot_t *snapshot) {
   }
 
   bool schedule_work = false;
+  int64_t now_us = esp_timer_get_time();
   xSemaphoreTake(s_bcast_mutex, portMAX_DELAY);
   if (snapshot->include_amp_state) {
     s_pending_snapshot.amp = snapshot->amp;
@@ -362,8 +365,10 @@ static void queue_snapshot_broadcast(const system_state_snapshot_t *snapshot) {
   s_pending_snapshot.power = snapshot->power;
   s_pending_snapshot.blind_test = snapshot->blind_test;
   s_has_pending_bcast = true;
-  if (!s_bcast_work_queued) {
+  if (!s_bcast_work_queued ||
+      (now_us - s_bcast_queued_at_us) >= BCAST_REQUEUE_AFTER_US) {
     s_bcast_work_queued = true;
+    s_bcast_queued_at_us = now_us;
     schedule_work = true;
   }
   xSemaphoreGive(s_bcast_mutex);
