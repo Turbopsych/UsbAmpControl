@@ -1,4 +1,5 @@
 #include "wifi_manager.h"
+#include "wifi_ps_logic.h"
 
 #include <inttypes.h>
 #include <stdbool.h>
@@ -328,12 +329,13 @@ static void sync_wifi_pm_and_ps(void) {
   xSemaphoreGive(s_wifi_mutex);
 
   if (!eco_suspended && !unprov_ap_off) {
+    wifi_ps_policy_t policy =
+        wifi_select_ps_policy(ap_active, amp_standby, client_active);
     wifi_ps_type_t ps_mode = WIFI_PS_NONE;
-    if (!ap_active && amp_standby) {
-      /* While a mobile/desktop browser is actively viewing the UI, use DTIM-1
-       * WIFI_PS_MIN_MODEM (~30 ms RTT, zero dropped ACKs, still Light Sleeping
-       * between beacons); drop to DTIM-3 WIFI_PS_MAX_MODEM once idle. */
-      ps_mode = client_active ? WIFI_PS_MIN_MODEM : WIFI_PS_MAX_MODEM;
+    if (policy == WIFI_PS_POLICY_MIN_MODEM) {
+      ps_mode = WIFI_PS_MIN_MODEM;
+    } else if (policy == WIFI_PS_POLICY_MAX_MODEM) {
+      ps_mode = WIFI_PS_MAX_MODEM;
     }
     (void)esp_wifi_set_ps(ps_mode);
   }
@@ -1765,7 +1767,7 @@ void wifi_manager_notify_client_activity(void) {
   if (xSemaphoreTake(s_wifi_mutex, portMAX_DELAY) == pdTRUE) {
     if (!s_client_recently_active) {
       s_client_recently_active = true;
-      need_sync = s_amp_standby && !s_eco_suspended && !s_ap_active;
+      need_sync = !s_eco_suspended && !s_unprov_ap_off && !s_ap_active;
     }
     xSemaphoreGive(s_wifi_mutex);
   }

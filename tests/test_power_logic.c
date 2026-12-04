@@ -2,6 +2,7 @@
 
 #include "power_logic.h"
 #include "test_harness.h"
+#include "wifi_ps_logic.h"
 
 static void test_trigger_priority_truth_table(void) {
   /* Exhaustive check of all 8 optocoupler input combinations (Preset 1 > 2 > 3) */
@@ -309,6 +310,30 @@ static void test_stored_power_mode_mapping(void) {
   TEST_ASSERT_EQ_INT(power_mode_from_stored_byte(255U), 0);
 }
 
+static void test_wifi_ps_policy_table(void) {
+  /* Setup AP active: always NONE regardless of standby or client activity */
+  TEST_ASSERT_EQ_INT(wifi_select_ps_policy(true, true, true),
+                     WIFI_PS_POLICY_NONE);
+  TEST_ASSERT_EQ_INT(wifi_select_ps_policy(true, true, false),
+                     WIFI_PS_POLICY_NONE);
+  TEST_ASSERT_EQ_INT(wifi_select_ps_policy(true, false, true),
+                     WIFI_PS_POLICY_NONE);
+  TEST_ASSERT_EQ_INT(wifi_select_ps_policy(true, false, false),
+                     WIFI_PS_POLICY_NONE);
+
+  /* STA, amp in standby: MIN_MODEM while client active, MAX_MODEM when idle */
+  TEST_ASSERT_EQ_INT(wifi_select_ps_policy(false, true, true),
+                     WIFI_PS_POLICY_MIN_MODEM);
+  TEST_ASSERT_EQ_INT(wifi_select_ps_policy(false, true, false),
+                     WIFI_PS_POLICY_MAX_MODEM);
+
+  /* STA, amp active: NONE while client active, MIN_MODEM when idle */
+  TEST_ASSERT_EQ_INT(wifi_select_ps_policy(false, false, true),
+                     WIFI_PS_POLICY_NONE);
+  TEST_ASSERT_EQ_INT(wifi_select_ps_policy(false, false, false),
+                     WIFI_PS_POLICY_MIN_MODEM);
+}
+
 int main(void) {
   RUN_TEST(test_trigger_priority_truth_table);
   RUN_TEST(test_debounce_glitch_rejection_and_1_to_3_fallback);
@@ -317,5 +342,6 @@ int main(void) {
   RUN_TEST(test_vbus_fault_latched_shutoff_and_vbus_enable_gate);
   RUN_TEST(test_standby_wakeup_expected_levels_and_race_abort);
   RUN_TEST(test_stored_power_mode_mapping);
+  RUN_TEST(test_wifi_ps_policy_table);
   TEST_MAIN_END("test_power_logic");
 }
