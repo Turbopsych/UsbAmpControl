@@ -2596,6 +2596,7 @@
         redirectTimer: null,
         copyResetTimer: null,
         lastBacktraceText: '',
+        reportedHostname: '',
 
         init() {
             const openBtn = document.getElementById('openDiagViewBtn');
@@ -2746,8 +2747,9 @@
             /* Hostname */
             const net = data.net && typeof data.net === 'object' ? data.net : {};
             const hostInput = document.getElementById('diagHostnameInput');
-            if (hostInput && typeof net.hostname === 'string' && net.hostname.length > 0) {
-                if (document.activeElement !== hostInput) {
+            if (typeof net.hostname === 'string' && net.hostname.length > 0) {
+                this.reportedHostname = net.hostname;
+                if (hostInput && document.activeElement !== hostInput) {
                     hostInput.value = net.hostname;
                 }
             }
@@ -3032,10 +3034,22 @@
                         typeof body.url === 'string' && body.url.startsWith('http://')
                             ? body.url
                             : `http://${newHost}.local/`;
+                    const prevHost = this.reportedHostname;
+                    this.reportedHostname = newHost;
                     input.value = newHost;
 
+                    const isMdnsPage = window.location.hostname
+                        .toLowerCase()
+                        .endsWith('.local');
+                    const shouldRedirect =
+                        isMdnsPage &&
+                        prevHost !== '' &&
+                        newHost.toLowerCase() !== prevHost.toLowerCase();
+
                     if (okText) {
-                        okText.textContent = 'Hostname saved. Redirecting in 3 s to';
+                        okText.textContent = shouldRedirect
+                            ? 'Hostname saved. Redirecting in 3 s to'
+                            : 'Hostname saved. Address:';
                     }
                     if (okLink) {
                         okLink.href = newUrl;
@@ -3045,10 +3059,12 @@
                         okEl.hidden = false;
                     }
 
-                    this.redirectTimer = setTimeout(() => {
-                        this.redirectTimer = null;
-                        window.location.href = newUrl;
-                    }, 3000);
+                    if (shouldRedirect) {
+                        this.redirectTimer = setTimeout(() => {
+                            this.redirectTimer = null;
+                            window.location.href = newUrl;
+                        }, 3000);
+                    }
                 })
                 .catch((err) => {
                     clearTimeout(timer);
