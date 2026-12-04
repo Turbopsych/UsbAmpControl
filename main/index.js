@@ -2485,9 +2485,21 @@
             }
 
             this.rebootVerifyInFlight = true;
-            fetch('/api/ota/info', { cache: 'no-store' })
+            const ctrl =
+                typeof AbortController === 'function' ? new AbortController() : null;
+            const fetchTimer = setTimeout(() => {
+                if (ctrl) {
+                    ctrl.abort();
+                }
+            }, 4000);
+            const fetchOpts = ctrl
+                ? { cache: 'no-store', signal: ctrl.signal }
+                : { cache: 'no-store' };
+
+            fetch('/api/ota/info', fetchOpts)
                 .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
                 .then((info) => {
+                    clearTimeout(fetchTimer);
                     this.rebootVerifyInFlight = false;
                     if (!this.awaitingReboot) {
                         return;
@@ -2533,6 +2545,7 @@
                     this.syncUi();
                 })
                 .catch(() => {
+                    clearTimeout(fetchTimer);
                     this.rebootVerifyInFlight = false;
                     if (this.awaitingReboot) {
                         this.scheduleRebootRecheck(1200);

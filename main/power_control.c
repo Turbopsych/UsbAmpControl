@@ -80,6 +80,7 @@ static bool s_vbus_host_inhibit = false;
 static bool s_vbus_fault_latched = false;
 static bool s_vbus_stagger_ready = false;
 static bool s_vbus_rearm_blanking = false;
+static bool s_ota_relay_inhibit = false;
 
 static power_status_t s_status = {
     .mode = POWER_MODE_AUTO,
@@ -343,26 +344,30 @@ static uint32_t get_activity_seq(void) {
   return seq;
 }
 
-static void energize_relay(int64_t now, bool *relay_on,
+static bool energize_relay(int64_t now, bool *relay_on,
                            int64_t *relay_energized_ms, bool *usb_wait_active,
                            int64_t *usb_wait_end_ms, bool *usb_timeout_logged) {
-  set_active_pm_locks(true);
-  wifi_manager_set_low_power_standby(false);
-  wifi_manager_exit_eco_sleep();
-
   if (s_power_mutex != NULL &&
       xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    if (s_ota_relay_inhibit) {
+      xSemaphoreGive(s_power_mutex);
+      return false;
+    }
     s_vbus_fault_latched = false;
     s_vbus_host_inhibit = false;
     s_vbus_stagger_ready = false;
     s_vbus_rearm_blanking = false;
     set_vbus_en_level(false);
+    set_relay_level(true);
     xSemaphoreGive(s_power_mutex);
   } else {
     set_vbus_en_level(false);
+    set_relay_level(true);
   }
 
-  set_relay_level(true);
+  set_active_pm_locks(true);
+  wifi_manager_set_low_power_standby(false);
+  wifi_manager_exit_eco_sleep();
   usb_driver_set_host_enabled(true);
   *relay_on = true;
   *relay_energized_ms = now;
@@ -370,6 +375,7 @@ static void energize_relay(int64_t now, bool *relay_on,
   *usb_wait_end_ms = now + (int64_t)USB_CONNECT_TIMEOUT_MS;
   *usb_timeout_logged = false;
   set_persisted_power_guard(true, false);
+  return true;
 }
 
 static void deenergize_relay(int64_t now, bool *relay_on,
@@ -567,10 +573,15 @@ static void trigger_monitor_task(void *arg) {
             cooldown_suppressed_logged = true;
           }
         } else {
-          ESP_LOGI(TAG, "Force-on active; enabling amplifier mains relay.");
-          energize_relay(now, &relay_on, &relay_energized_ms, &usb_wait_active,
-                         &usb_wait_end_ms, &usb_timeout_logged);
-          eco_sleep_active = false;
+          if (energize_relay(now, &relay_on, &relay_energized_ms,
+                             &usb_wait_active, &usb_wait_end_ms,
+                             &usb_timeout_logged)) {
+            ESP_LOGI(TAG, "Force-on active; enabling amplifier mains relay.");
+            eco_sleep_active = false;
+          } else if (!ota_suppressed_logged) {
+            ESP_LOGW(TAG, "Force-on deferred while OTA update is in progress.");
+            ota_suppressed_logged = true;
+          }
         }
       }
     } else {
@@ -618,15 +629,21 @@ static void trigger_monitor_task(void *arg) {
               cooldown_suppressed_logged = true;
             }
           } else {
-            ESP_LOGI(TAG, "Powering on amplifier (12V trigger %u active).",
-                     (unsigned)debounced_trigger);
-            energize_relay(now, &relay_on, &relay_energized_ms,
-                           &usb_wait_active, &usb_wait_end_ms,
-                           &usb_timeout_logged);
-            eco_sleep_active = false;
-            last_acted_trigger = debounced_trigger;
-            if (!blind_test_is_active()) {
-              pending_preset = debounced_trigger;
+            if (energize_relay(now, &relay_on, &relay_energized_ms,
+                               &usb_wait_active, &usb_wait_end_ms,
+                               &usb_timeout_logged)) {
+              ESP_LOGI(TAG, "Powering on amplifier (12V trigger %u active).",
+                       (unsigned)debounced_trigger);
+              eco_sleep_active = false;
+              last_acted_trigger = debounced_trigger;
+              if (!blind_test_is_active()) {
+                pending_preset = debounced_trigger;
+              }
+            } else if (!ota_suppressed_logged) {
+              ESP_LOGW(TAG,
+                       "Trigger %u deferred while OTA update is in progress.",
+                       (unsigned)debounced_trigger);
+              ota_suppressed_logged = true;
             }
           }
         } else if (debounced_trigger != last_acted_trigger) {
@@ -854,7 +871,12 @@ static void trigger_monitor_task(void *arg) {
                               wifi_manager_can_eco_sleep();
           if (still_eco_ok) {
             web_server_close_all_clients();
-            if (get_activity_seq() != eco_activity_seq ||
+            bool post_close_trigger =
+                (gpio_get_level(k_trigger_pins[0]) == 0) ||
+                (gpio_get_level(k_trigger_pins[1]) == 0) ||
+                (gpio_get_level(k_trigger_pins[2]) == 0);
+            if (post_close_trigger || web_server_is_ota_in_progress() ||
+                get_activity_seq() != eco_activity_seq ||
                 wifi_manager_enter_eco_sleep() != ESP_OK) {
               still_eco_ok = false;
             }
@@ -1136,6 +1158,32 @@ bool power_control_has_vbus_fault(void) {
     xSemaphoreGive(s_power_mutex);
   }
   return fault;
+}
+
+bool power_control_try_acquire_ota_lock(void) {
+  if (s_power_mutex == NULL) {
+    return false;
+  }
+  bool acquired = false;
+  if (xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    if (!power_control_is_powered_on() && !s_ota_relay_inhibit) {
+      s_ota_relay_inhibit = true;
+      acquired = true;
+    }
+    xSemaphoreGive(s_power_mutex);
+  }
+  return acquired;
+}
+
+void power_control_release_ota_lock(void) {
+  if (s_power_mutex != NULL &&
+      xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    s_ota_relay_inhibit = false;
+    xSemaphoreGive(s_power_mutex);
+  }
+  if (s_trigger_task_hdl != NULL) {
+    xTaskNotifyGive(s_trigger_task_hdl);
+  }
 }
 
 void power_control_set_vbus_enabled(bool enable) {

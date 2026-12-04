@@ -1569,18 +1569,20 @@ static esp_err_t ota_upload_post_handler(httpd_req_t *req) {
   const char *http_status = "500 Internal Server Error";
   const char *err_msg = "Firmware update failed.";
   bool pm_locked = false;
+  bool power_ota_locked = false;
   bool ota_started = false;
   esp_ota_handle_t ota_hdl = 0;
   uint8_t *rx_buf = NULL;
   char new_version[32] = {0};
 
-  /* Re-check after latching s_ota_in_progress so power_control cannot have
-   * energized the mains relay in the narrow window before acquisition. */
-  if (power_control_is_powered_on()) {
+  /* Atomically confirm relay is OFF and inhibit energize_relay() under
+   * s_power_mutex to eliminate any TOCTOU window with trigger_monitor_task. */
+  if (!power_control_try_acquire_ota_lock()) {
     http_status = "409 Conflict";
     err_msg = "Turn amplifier OFF before starting a firmware update.";
     goto fail;
   }
+  power_ota_locked = true;
 
   const esp_partition_t *update_part = esp_ota_get_next_update_partition(NULL);
   const esp_app_desc_t *running_desc = esp_app_get_description();
@@ -1801,13 +1803,14 @@ static esp_err_t ota_upload_post_handler(httpd_req_t *req) {
                           HTTPD_RESP_USE_STRLEN);
   }
 
-  /* Keep s_ota_in_progress = true until reboot completes */
+  /* Keep s_ota_in_progress and power_control OTA lock latched until reboot */
   if (s_ota_reboot_timer != NULL &&
       esp_timer_start_once(s_ota_reboot_timer, OTA_REBOOT_DELAY_US) == ESP_OK) {
     return ESP_OK;
   }
+  /* Fallback runs on the httpd task where httpd_sess_trigger_close() cannot
+   * execute before restart; pause briefly for the HTTP response to flush. */
   vTaskDelay(pdMS_TO_TICKS(500));
-  web_server_close_all_clients();
   esp_restart();
   return ESP_OK;
 
@@ -1828,6 +1831,9 @@ fail:
       xSemaphoreTake(s_bcast_mutex, portMAX_DELAY) == pdTRUE) {
     s_ota_in_progress = false;
     xSemaphoreGive(s_bcast_mutex);
+  }
+  if (power_ota_locked) {
+    power_control_release_ota_lock();
   }
   return send_json_error_closing(req, http_status, err_msg);
 }

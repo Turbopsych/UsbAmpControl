@@ -97,6 +97,19 @@ bool power_control_is_powered_on(void);
 bool power_control_has_vbus_fault(void);
 
 /**
+ * @brief Atomically inhibit mains relay energize for an OTA update if the relay is OFF.
+ *
+ * Returns true if the OTA relay-inhibit lock was acquired (caller must call
+ * power_control_release_ota_lock() on abort/error, or leave it latched through reboot).
+ */
+bool power_control_try_acquire_ota_lock(void);
+
+/**
+ * @brief Release a previously acquired OTA relay-inhibit lock and wake trigger_monitor.
+ */
+void power_control_release_ota_lock(void);
+
+/**
  * @brief Enable or inhibit the dedicated USB VBUS switch (GPIO 21, Rev 2.3+).
  *
  * Used by usb_driver during root-port power-cycle recovery so VBUS can be

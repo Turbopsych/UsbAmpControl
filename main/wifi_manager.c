@@ -275,7 +275,7 @@ static esp_err_t apply_sta_config(const char *ssid, const char *password) {
   if (pass_len > 0U) {
     strlcpy((char *)sta_cfg.sta.password, password,
             sizeof(sta_cfg.sta.password));
-    sta_cfg.sta.threshold.authmode = WIFI_AUTH_WPA_WPA2_PSK;
+    sta_cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
   } else {
     sta_cfg.sta.threshold.authmode = WIFI_AUTH_OPEN;
   }
@@ -717,12 +717,14 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
     s_sta_ip[0] = '\0';
 
     if (s_scan_in_progress || s_eco_suspended) {
+      if (reason == WIFI_REASON_ASSOC_LEAVE) {
+        s_ignoring_intentional_disc = false;
+      }
       xSemaphoreGive(s_wifi_mutex);
       return;
     }
 
-    if (reason == WIFI_REASON_ASSOC_LEAVE &&
-        (s_ignoring_intentional_disc || s_active_provision_attempt)) {
+    if (reason == WIFI_REASON_ASSOC_LEAVE && s_ignoring_intentional_disc) {
       /* Intentional disconnect from provisioning, timeout, credential reset,
        * or scan abort; consume the async ASSOC_LEAVE without clobbering
        * s_fail_reason or arming a competing reconnect. */
@@ -1851,6 +1853,9 @@ esp_err_t wifi_manager_scan_networks(wifi_scan_item_t *out_items,
   uint32_t retry_ms = WIFI_AP_IDLE_STA_RETRY_MS;
   xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
   s_scan_in_progress = false;
+  if (err == ESP_OK) {
+    s_ignoring_intentional_disc = false;
+  }
   if (s_has_saved_creds && !s_sta_connected && !s_active_provision_attempt) {
     if (!s_ap_active) {
       resume_idle_retry = true;
