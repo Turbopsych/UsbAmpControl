@@ -196,11 +196,11 @@ void app_main(void) {
     uint32_t notified_bits = 0;
     if (xTaskNotifyWait(0, UINT32_MAX, &notified_bits, portMAX_DELAY) ==
         pdTRUE) {
-      atomic_fetch_add_explicit(&s_main_liveness_count, 1U,
-                                memory_order_relaxed);
       if ((notified_bits & EVENT_BIT_LIVENESS_HTTPD) != 0) {
         (void)web_server_liveness_wake();
       }
+      atomic_fetch_add_explicit(&s_main_liveness_count, 1U,
+                                memory_order_relaxed);
       if ((notified_bits & EVENT_BIT_NET_READY) != 0) {
         confirm_ota_image_valid_once();
       }
