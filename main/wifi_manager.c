@@ -1368,11 +1368,26 @@ static void handle_unprov_ap_reopen(void) {
     } else {
       (void)start_mdns_service();
       enable_setup_ap();
+      bool ap_active = false;
       xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-      s_unprov_ap_off = false;
+      ap_active = s_ap_active;
+      if (ap_active) {
+        s_unprov_ap_off = false;
+      }
       xSemaphoreGive(s_wifi_mutex);
-      sync_wifi_pm_and_ps();
-      restart_unprov_ap_timer();
+      if (ap_active) {
+        sync_wifi_pm_and_ps();
+        restart_unprov_ap_timer();
+      } else {
+        if (s_unprov_ap_timer != NULL) {
+          (void)esp_timer_stop(s_unprov_ap_timer);
+        }
+        stop_mdns_service();
+        (void)esp_wifi_stop();
+        sync_wifi_pm_and_ps();
+        ESP_LOGW(TAG, "Unprovisioned Setup AP reopen failed; keeping radio off "
+                      "for next BOOT press.");
+      }
     }
   }
 
