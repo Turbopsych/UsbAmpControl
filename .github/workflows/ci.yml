@@ -32,7 +32,7 @@ jobs:
                   tmp.flush()
                   subprocess.run(["node", "--check", tmp.name], check=True)
           '
-          python3 -m py_compile tools/analyze_hypex_pcap.py
+          python3 -m py_compile tools/analyze_hypex_pcap.py tools/diag_poll.py
 
   esp32s3-firmware-build:
     name: ESP32-S3 Firmware Build (ESP-IDF v5.4.4)

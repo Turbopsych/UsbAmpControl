@@ -83,4 +83,27 @@ bool usb_driver_is_connected(void);
  */
 bool usb_driver_has_valid_state(void);
 
+/**
+ * @brief Diagnostic counters for USB recovery events since boot.
+ */
+typedef struct {
+  uint32_t port_cycles;
+  uint32_t reopens;
+  uint32_t ep_recoveries;
+} usb_diag_stats_t;
+
+/**
+ * @brief Copy USB recovery counters since boot into @p out_stats.
+ */
+void usb_driver_get_diag_stats(usb_diag_stats_t *out_stats);
+
+/**
+ * @brief Lock-free liveness probe wake-ups and loop counters for usb_driver
+ *        and usb_host tasks.
+ */
+void usb_driver_liveness_wake_driver(void);
+uint32_t usb_driver_get_driver_liveness_count(void);
+void usb_driver_liveness_wake_host(void);
+uint32_t usb_driver_get_host_liveness_count(void);
+
 #endif  // USB_DRIVER_H

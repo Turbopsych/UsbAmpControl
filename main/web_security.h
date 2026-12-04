@@ -6,9 +6,18 @@
 #include <stdint.h>
 
 #define WEB_OTA_MIN_HEADER_LEN 288U /* 24B image_hdr + 8B seg_hdr + 256B app_desc */
+#define WEB_HOSTNAME_MAX_LEN 32U
 
 /**
- * @brief Validate an HTTP Host / Origin authority against mDNS hostname,
+ * @brief Normalize (lowercase) and validate a user-configured mDNS hostname.
+ *        Valid hostnames are 1..32 ASCII characters from [a-z0-9-] and must not
+ *        start or end with '-'.
+ */
+bool web_normalize_hostname(const char *input, char *out, size_t out_size);
+
+/**
+ * @brief Validate an HTTP Host / Origin authority against mDNS hostname
+ *        (including mDNS collision-mangled B-<1..3 digits> forms),
  *        optional active SoftAP IP, or current STA IPv4 to block DNS-rebinding
  *        and cross-origin attacks (bracketed IPv6 literals are rejected).
  */

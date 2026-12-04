@@ -166,6 +166,23 @@ label > span:first-child {
     line-height: 1.35;
 }
 
+.crash-lockout-notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.crash-lockout-notice[hidden] {
+    display: none;
+}
+
+.crash-clear-btn {
+    flex-shrink: 0;
+    padding: 5px 12px;
+    font-size: 0.82rem;
+}
+
 .status-item {
     display: flex;
     justify-content: space-between;
@@ -716,6 +733,81 @@ body.connected .presets-grid .fir-btn.fir-empty:disabled {
 
 .wifi-icon {
     flex-shrink: 0;
+}
+
+.diag-top-actions {
+    margin-bottom: 12px;
+}
+
+.diag-hostname-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.diag-hostname-row input[type="text"] {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 9px 10px;
+    border-radius: 6px;
+    border: 1px solid #444;
+    background-color: #191919;
+    color: #e8e8e8;
+    font-size: 0.95rem;
+}
+
+.diag-hostname-suffix {
+    color: #9e9e9e;
+    font-size: 0.92rem;
+    font-family: monospace;
+    flex-shrink: 0;
+}
+
+.diag-save-btn {
+    width: auto;
+    padding: 9px 14px;
+    flex-shrink: 0;
+}
+
+.diag-inline-msg {
+    margin-top: 8px;
+    margin-bottom: 0;
+}
+
+.diag-host-link {
+    color: #03dac6;
+    font-weight: 700;
+    margin-left: 6px;
+    word-break: break-all;
+}
+
+.diag-subheading {
+    display: block;
+    margin: 10px 0 6px;
+}
+
+.diag-coredump-grid {
+    margin-top: 8px;
+}
+
+.diag-bt-pre {
+    margin: 0 0 8px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background-color: #161616;
+    border: 1px solid #333;
+    color: #d8d8d8;
+    font-family: monospace;
+    font-size: 0.8rem;
+    white-space: pre-wrap;
+    word-break: break-all;
+    overflow-x: auto;
+}
+
+.diag-copy-btn {
+    width: auto;
+    padding: 8px 12px;
+    font-size: 0.88rem;
 }
 
 /* ========================================================================== *

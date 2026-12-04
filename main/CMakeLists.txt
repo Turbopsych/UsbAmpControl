@@ -8,6 +8,8 @@ idf_component_register(
     "usb_driver.c"
     "wifi_manager.c"
     "blind_test.c"
+    "diag.c"
+    "liveness.c"
     "web_server.c"
   INCLUDE_DIRS "."
   EMBED_TXTFILES
@@ -29,6 +31,7 @@ idf_component_register(
     esp_system
     esp_timer
     esp_wifi
+    espcoredump
     hal
     json
     lwip

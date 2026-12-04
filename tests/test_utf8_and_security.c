@@ -192,10 +192,68 @@ static void test_ota_image_header_validation(void) {
                                              "usb_amp_control", NULL, 0U));
 }
 
+static void test_hostname_validation_and_mangled_allowlist(void) {
+  char out[WEB_HOSTNAME_MAX_LEN + 1U];
+
+  /* Valid inputs (including uppercase normalization and 32-char boundary) */
+  TEST_ASSERT(web_normalize_hostname("amp", out, sizeof(out)));
+  TEST_ASSERT_STR_EQ(out, "amp");
+  TEST_ASSERT(web_normalize_hostname("Sub-Left-1", out, sizeof(out)));
+  TEST_ASSERT_STR_EQ(out, "sub-left-1");
+  TEST_ASSERT(web_normalize_hostname("a", out, sizeof(out)));
+  TEST_ASSERT_STR_EQ(out, "a");
+  TEST_ASSERT(web_normalize_hostname("a2345678901234567890123456789012", out,
+                                     sizeof(out)));
+  TEST_ASSERT_STR_EQ(out, "a2345678901234567890123456789012");
+
+  /* Rejected inputs: empty, 33 chars, leading/trailing '-', '_', '.', space */
+  TEST_ASSERT(!web_normalize_hostname("", out, sizeof(out)));
+  TEST_ASSERT(!web_normalize_hostname("a23456789012345678901234567890123", out,
+                                      sizeof(out)));
+  TEST_ASSERT(!web_normalize_hostname("-amp", out, sizeof(out)));
+  TEST_ASSERT(!web_normalize_hostname("amp-", out, sizeof(out)));
+  TEST_ASSERT(!web_normalize_hostname("-", out, sizeof(out)));
+  TEST_ASSERT(!web_normalize_hostname("amp_1", out, sizeof(out)));
+  TEST_ASSERT(!web_normalize_hostname("amp.local", out, sizeof(out)));
+  TEST_ASSERT(!web_normalize_hostname("amp 1", out, sizeof(out)));
+  TEST_ASSERT(!web_normalize_hostname(NULL, out, sizeof(out)));
+
+  /* Allowlist with H = "amp": mangled B-<1..3 digits>[.local] accepted */
+  const char *sta_ip = "192.0.2.42";
+  const char *ap_ip = "192.168.4.1";
+  TEST_ASSERT(web_is_allowed_host_authority("amp-2.local", "amp", ap_ip, false,
+                                            sta_ip));
+  TEST_ASSERT(web_is_allowed_host_authority("AMP-12.LOCAL", "amp", ap_ip, false,
+                                            sta_ip));
+  TEST_ASSERT(web_is_allowed_host_authority("amp-999", "amp", ap_ip, false,
+                                            sta_ip));
+  TEST_ASSERT(!web_is_allowed_host_authority("amp-1000.local", "amp", ap_ip,
+                                             false, sta_ip));
+  TEST_ASSERT(!web_is_allowed_host_authority("amp-.local", "amp", ap_ip, false,
+                                             sta_ip));
+  TEST_ASSERT(!web_is_allowed_host_authority("amp-2x.local", "amp", ap_ip,
+                                             false, sta_ip));
+  TEST_ASSERT(!web_is_allowed_host_authority("ampx.local", "amp", ap_ip, false,
+                                             sta_ip));
+
+  /* Allowlist with H = "amp-2": base B = "amp", so amp-3.local accepted */
+  TEST_ASSERT(web_is_allowed_host_authority("amp-2.local", "amp-2", ap_ip,
+                                            false, sta_ip));
+  TEST_ASSERT(web_is_allowed_host_authority("amp-3.local", "amp-2", ap_ip,
+                                            false, sta_ip));
+  TEST_ASSERT(web_is_allowed_host_authority("amp-3", "amp-2", ap_ip, false,
+                                            sta_ip));
+  TEST_ASSERT(!web_is_allowed_host_authority("amp.local", "amp-2", ap_ip, false,
+                                             sta_ip));
+  TEST_ASSERT(!web_is_allowed_host_authority("amp-3x.local", "amp-2", ap_ip,
+                                             false, sta_ip));
+}
+
 int main(void) {
   RUN_TEST(test_utf8_valid_and_malformed_sequences);
   RUN_TEST(test_host_and_origin_validation);
   RUN_TEST(test_bounded_double_int_parser);
   RUN_TEST(test_ota_image_header_validation);
+  RUN_TEST(test_hostname_validation_and_mangled_allowlist);
   TEST_MAIN_END("test_utf8_and_security");
 }

@@ -1,6 +1,7 @@
 #include "web_server.h"
 
 #include <math.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +9,7 @@
 #include <sys/socket.h>
 
 #include "cJSON.h"
+#include "diag.h"
 #include "esp_app_desc.h"
 #include "esp_app_format.h"
 #include "esp_http_server.h"
@@ -35,9 +37,10 @@
 #define RECV_BODY_MAX_TIMEOUTS 2U
 #define RECV_BODY_DEADLINE_US (10LL * 1000000LL)
 #define OTA_RX_BUF_SIZE 4096U
-#define OTA_UPLOAD_DEADLINE_US (120LL * 1000000LL)
+#define OTA_UPLOAD_DEADLINE_US ((int64_t)WEB_SERVER_OTA_UPLOAD_DEADLINE_MS * 1000LL)
 #define OTA_MAX_CONSECUTIVE_TIMEOUTS 6U
 #define OTA_REBOOT_DELAY_US (800LL * 1000LL)
+#define BCAST_STALE_US (10LL * 1000000LL)
 
 #define CAPTIVE_PORTAL_SETUP_URL "http://" WIFI_SETUP_AP_IP_STR "/setup"
 
@@ -51,6 +54,7 @@
 static const char *TAG = "WEB_SERVER";
 
 static httpd_handle_t s_server = NULL;
+static _Atomic uint32_t s_httpd_liveness_count = 0U;
 
 /* Coalesced HTTPD work-queue broadcast slot (prevents UDP ctrl_sock overflow,
  * preserves include_amp_state across rapid multi-source updates, and runs all
@@ -60,6 +64,7 @@ static StaticSemaphore_t s_bcast_mutex_buf;
 static system_state_snapshot_t s_pending_snapshot = {0};
 static bool s_has_pending_bcast = false;
 static bool s_bcast_work_queued = false;
+static int64_t s_bcast_queued_at_us = 0;
 static bool s_prev_masked_state = false;
 static bool s_ota_in_progress = false;
 static esp_pm_lock_handle_t s_ota_no_ls_lock = NULL;
@@ -107,8 +112,10 @@ static bool is_allowed_host_authority(const char *authority) {
       sta_ip[0] != '\0') {
     sta_ip_ptr = sta_ip;
   }
+  char hostname[WIFI_HOSTNAME_MAX_LEN + 1U] = {0};
+  wifi_manager_get_hostname(hostname, sizeof(hostname));
   return web_is_allowed_host_authority(
-      authority, WIFI_MDNS_HOSTNAME, WIFI_SETUP_AP_IP_STR,
+      authority, hostname, WIFI_SETUP_AP_IP_STR,
       wifi_manager_is_ap_active(), sta_ip_ptr);
 }
 
@@ -119,8 +126,10 @@ static bool is_allowed_origin_header(const char *origin_hdr) {
       sta_ip[0] != '\0') {
     sta_ip_ptr = sta_ip;
   }
+  char hostname[WIFI_HOSTNAME_MAX_LEN + 1U] = {0};
+  wifi_manager_get_hostname(hostname, sizeof(hostname));
   return web_is_allowed_origin_header(
-      origin_hdr, WIFI_MDNS_HOSTNAME, WIFI_SETUP_AP_IP_STR,
+      origin_hdr, hostname, WIFI_SETUP_AP_IP_STR,
       wifi_manager_is_ap_active(), sta_ip_ptr);
 }
 
@@ -168,14 +177,16 @@ static bool check_lan_only_access(httpd_req_t *req, const char **out_reason) {
       sta_ip[0] != '\0') {
     sta_ip_ptr = sta_ip;
   }
+  char hostname[WIFI_HOSTNAME_MAX_LEN + 1U] = {0};
+  wifi_manager_get_hostname(hostname, sizeof(hostname));
 
-  if (!web_is_allowed_lan_only_request(host_hdr, origin_ptr, WIFI_MDNS_HOSTNAME,
+  if (!web_is_allowed_lan_only_request(host_hdr, origin_ptr, hostname,
                                        WIFI_SETUP_AP_IP_STR, ap_active,
                                        sta_connected, sta_ip_ptr)) {
     if (out_reason != NULL) {
       *out_reason = (origin_ptr != NULL &&
                      web_is_allowed_lan_only_request(
-                         host_hdr, NULL, WIFI_MDNS_HOSTNAME,
+                         host_hdr, NULL, hostname,
                          WIFI_SETUP_AP_IP_STR, ap_active, sta_connected,
                          sta_ip_ptr))
                         ? "Forbidden Origin"
@@ -345,6 +356,7 @@ static void queue_snapshot_broadcast(const system_state_snapshot_t *snapshot) {
   }
 
   bool schedule_work = false;
+  int64_t now_us = esp_timer_get_time();
   xSemaphoreTake(s_bcast_mutex, portMAX_DELAY);
   if (snapshot->include_amp_state) {
     s_pending_snapshot.amp = snapshot->amp;
@@ -355,6 +367,7 @@ static void queue_snapshot_broadcast(const system_state_snapshot_t *snapshot) {
   s_has_pending_bcast = true;
   if (!s_bcast_work_queued) {
     s_bcast_work_queued = true;
+    s_bcast_queued_at_us = now_us;
     schedule_work = true;
   }
   xSemaphoreGive(s_bcast_mutex);
@@ -365,11 +378,29 @@ static void queue_snapshot_broadcast(const system_state_snapshot_t *snapshot) {
       ESP_LOGW(TAG, "Failed to queue WS broadcast work: %s",
                esp_err_to_name(err));
       xSemaphoreTake(s_bcast_mutex, portMAX_DELAY);
-      s_has_pending_bcast = false;
-      s_pending_snapshot.include_amp_state = false;
       s_bcast_work_queued = false;
       xSemaphoreGive(s_bcast_mutex);
     }
+  }
+}
+
+void web_server_kick_stale_broadcast(void) {
+  if (s_server == NULL || s_bcast_mutex == NULL) {
+    return;
+  }
+
+  bool schedule_work = false;
+  int64_t now_us = esp_timer_get_time();
+  xSemaphoreTake(s_bcast_mutex, portMAX_DELAY);
+  if (s_has_pending_bcast && (now_us - s_bcast_queued_at_us) >= BCAST_STALE_US) {
+    s_bcast_work_queued = true;
+    s_bcast_queued_at_us = now_us;
+    schedule_work = true;
+  }
+  xSemaphoreGive(s_bcast_mutex);
+
+  if (schedule_work) {
+    (void)httpd_queue_work(s_server, ws_broadcast_work_cb, NULL);
   }
 }
 
@@ -485,6 +516,7 @@ static cJSON *build_power_status_json(const power_status_t *power) {
   cJSON_AddNumberToObject(power_json, "state", power->state);
   cJSON_AddBoolToObject(power_json, "relay_on", power->relay_on);
   cJSON_AddBoolToObject(power_json, "vbus_fault", power->vbus_fault);
+  cJSON_AddBoolToObject(power_json, "crash_lockout", power->crash_lockout);
   cJSON_AddBoolToObject(power_json, "eco_sleep", power->eco_sleep_enabled);
   cJSON_AddBoolToObject(power_json, "eco_sleeping", power->eco_sleep_active);
   cJSON_AddNumberToObject(power_json, "active_trigger_preset",
@@ -709,6 +741,11 @@ static void dispatch_ws_command(httpd_req_t *req, const char *action,
     } else {
       ESP_LOGW(TAG, "Rejected invalid set_power_mode payload.");
     }
+    return;
+  }
+
+  if (strcmp(action, "clear_crash_lockout") == 0) {
+    power_control_clear_crash_lockout();
     return;
   }
 
@@ -1272,7 +1309,11 @@ static esp_err_t wifi_status_get_handler(httpd_req_t *req) {
   cJSON_AddStringToObject(root, "ap_ssid", safe_ap_ssid);
   cJSON_AddStringToObject(root, "configured_ssid", safe_cfg_ssid);
   cJSON_AddStringToObject(root, "sta_ip", safe_sta_ip);
-  cJSON_AddStringToObject(root, "mdns_host", WIFI_MDNS_HOSTNAME ".local");
+  char hostname[WIFI_HOSTNAME_MAX_LEN + 1U] = {0};
+  char mdns_host[WIFI_HOSTNAME_MAX_LEN + 8U] = {0};
+  wifi_manager_get_hostname(hostname, sizeof(hostname));
+  snprintf(mdns_host, sizeof(mdns_host), "%s.local", hostname);
+  cJSON_AddStringToObject(root, "mdns_host", mdns_host);
   cJSON_AddStringToObject(root, "fail_reason", safe_fail);
 
   return send_json_response(req, "200 OK", root);
@@ -1523,6 +1564,102 @@ static esp_err_t ota_info_get_handler(httpd_req_t *req) {
   cJSON_AddBoolToObject(root, "ota_in_progress",
                         web_server_is_ota_in_progress());
   return send_json_response(req, "200 OK", root);
+}
+
+static esp_err_t diag_get_handler(httpd_req_t *req) {
+  if (validate_lan_http_api_request(req, false) != ESP_OK) {
+    return ESP_FAIL;
+  }
+
+  /* Intentionally does NOT call power_control_notify_activity() so periodic
+   * /api/diag polling never inhibits Eco Trigger Sleep. */
+  bool include_pm = false;
+  char query[64] = {0};
+  char pm_val[8] = {0};
+  if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
+      httpd_query_key_value(query, "pm", pm_val, sizeof(pm_val)) == ESP_OK &&
+      strcmp(pm_val, "1") == 0) {
+    include_pm = true;
+  }
+
+  cJSON *root = diag_build_json(include_pm);
+  if (root == NULL) {
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Out of memory");
+  }
+  return send_json_response(req, "200 OK", root);
+}
+
+static esp_err_t hostname_post_handler(httpd_req_t *req) {
+  if (validate_lan_http_api_request(req, true) != ESP_OK) {
+    return ESP_FAIL;
+  }
+
+  char content_type[64] = {0};
+  if (httpd_req_get_hdr_value_str(req, "Content-Type", content_type,
+                                  sizeof(content_type)) != ESP_OK ||
+      strncasecmp(content_type, "application/json", 16) != 0) {
+    return send_json_error_closing(req, "400 Bad Request",
+                                   "Content-Type must be application/json.");
+  }
+
+  if (req->content_len == 0 || req->content_len > 128U) {
+    return send_json_error_closing(req, "400 Bad Request",
+                                   "Invalid hostname request size.");
+  }
+
+  char body[129];
+  esp_err_t recv_err = recv_bounded_body(req, body, 128U);
+  if (recv_err != ESP_OK) {
+    return send_json_error_closing(
+        req,
+        (recv_err == ESP_ERR_TIMEOUT) ? "408 Request Timeout"
+                                      : "400 Bad Request",
+        "Failed to read request body.");
+  }
+
+  cJSON *root = cJSON_Parse(body);
+  if (!cJSON_IsObject(root)) {
+    cJSON_Delete(root);
+    return send_json_error(req, "400 Bad Request", "Malformed JSON body.");
+  }
+
+  const cJSON *host_item = cJSON_GetObjectItem(root, "hostname");
+  if (!cJSON_IsString(host_item) || host_item->valuestring == NULL) {
+    cJSON_Delete(root);
+    return send_json_error(req, "400 Bad Request", "Missing hostname field.");
+  }
+
+  char normalized[WIFI_HOSTNAME_MAX_LEN + 1U] = {0};
+  esp_err_t err = wifi_manager_set_hostname(host_item->valuestring, normalized,
+                                            sizeof(normalized));
+  cJSON_Delete(root);
+
+  if (err == ESP_ERR_INVALID_ARG) {
+    return send_json_error(
+        req, "400 Bad Request",
+        "Hostname must be 1-32 characters (a-z, 0-9, '-') and cannot start or "
+        "end with '-'.");
+  }
+  if (err != ESP_OK) {
+    return send_json_error(req, "500 Internal Server Error",
+                           "Failed to persist hostname.");
+  }
+
+  power_control_notify_activity();
+  wifi_manager_notify_client_activity();
+
+  cJSON *resp = cJSON_CreateObject();
+  if (resp == NULL) {
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Out of memory");
+  }
+  char url[WIFI_HOSTNAME_MAX_LEN + 20U] = {0};
+  snprintf(url, sizeof(url), "http://%s.local/", normalized);
+  cJSON_AddBoolToObject(resp, "ok", true);
+  cJSON_AddStringToObject(resp, "hostname", normalized);
+  cJSON_AddStringToObject(resp, "url", url);
+  return send_json_response(req, "200 OK", resp);
 }
 
 static esp_err_t ota_upload_post_handler(httpd_req_t *req) {
@@ -1989,6 +2126,12 @@ esp_err_t web_server_start(void) {
       {.uri = "/api/ota/info",
        .method = HTTP_GET,
        .handler = ota_info_get_handler},
+      {.uri = "/api/diag",
+       .method = HTTP_GET,
+       .handler = diag_get_handler},
+      {.uri = "/api/hostname",
+       .method = HTTP_POST,
+       .handler = hostname_post_handler},
       {.uri = "/api/ota/upload",
        .method = HTTP_POST,
        .handler = ota_upload_post_handler},
@@ -2027,4 +2170,21 @@ esp_err_t web_server_start(void) {
            config.server_port, (unsigned)config.max_open_sockets,
            MAX_WS_CLIENTS);
   return ESP_OK;
+}
+
+static void httpd_liveness_work_cb(void *arg) {
+  (void)arg;
+  atomic_fetch_add_explicit(&s_httpd_liveness_count, 1U, memory_order_relaxed);
+}
+
+bool web_server_liveness_wake(void) {
+  httpd_handle_t srv = s_server;
+  if (srv == NULL) {
+    return false;
+  }
+  return httpd_queue_work(srv, httpd_liveness_work_cb, NULL) == ESP_OK;
+}
+
+uint32_t web_server_get_liveness_count(void) {
+  return atomic_load_explicit(&s_httpd_liveness_count, memory_order_relaxed);
 }

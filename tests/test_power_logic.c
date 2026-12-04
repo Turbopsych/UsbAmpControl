@@ -2,6 +2,7 @@
 
 #include "power_logic.h"
 #include "test_harness.h"
+#include "wifi_ps_logic.h"
 
 static void test_trigger_priority_truth_table(void) {
   /* Exhaustive check of all 8 optocoupler input combinations (Preset 1 > 2 > 3) */
@@ -70,44 +71,47 @@ static void test_debounce_glitch_rejection_and_1_to_3_fallback(void) {
 }
 
 static void test_rtc_cooldown_guard_integrity_and_en_reset_survival(void) {
-  power_rtc_guard_t g;
+  power_rtc_guard_t inv, idle, relay_on, cooldown, bad_magic, bad_xor, bad_bit;
 
-  /* Uninitialized cold-boot SRAM patterns (0x00, 0xFF, arbitrary noise) must
-   * never trigger a spurious boot cooldown unless abnormal_reset is true. */
-  memset(&g, 0x00, sizeof(g));
-  TEST_ASSERT(!power_rtc_guard_is_valid(&g));
-  TEST_ASSERT(!power_rtc_should_enforce_boot_cooldown(&g, false));
-  TEST_ASSERT(power_rtc_should_enforce_boot_cooldown(&g, true));
+  memset(&inv, 0x00, sizeof(inv));
+  TEST_ASSERT(!power_rtc_guard_is_valid(&inv));
 
-  memset(&g, 0xFF, sizeof(g));
-  TEST_ASSERT(!power_rtc_guard_is_valid(&g));
-  TEST_ASSERT(!power_rtc_should_enforce_boot_cooldown(&g, false));
+  power_rtc_guard_store(&idle, false, false);
+  TEST_ASSERT(power_rtc_guard_is_valid(&idle));
 
-  g.magic = POWER_RTC_MAGIC;
-  g.flags = POWER_RTC_FLAG_RELAY_ON;
-  g.flags_xor = 0x12345678UL; /* Mismatched XOR check word rejected */
-  TEST_ASSERT(!power_rtc_guard_is_valid(&g));
-  TEST_ASSERT(!power_rtc_should_enforce_boot_cooldown(&g, false));
+  power_rtc_guard_store(&relay_on, true, false);
+  TEST_ASSERT(power_rtc_guard_is_valid(&relay_on));
 
-  g.flags = 0x04UL; /* Out-of-range flag bit rejected even with matching XOR */
-  g.flags_xor = g.flags ^ POWER_RTC_XOR_KEY;
-  TEST_ASSERT(!power_rtc_guard_is_valid(&g));
-  TEST_ASSERT(!power_rtc_should_enforce_boot_cooldown(&g, false));
+  power_rtc_guard_store(&cooldown, false, true);
+  TEST_ASSERT(power_rtc_guard_is_valid(&cooldown));
 
-  /* Idle standby state: valid guard, no cooldown needed on clean reset */
-  power_rtc_guard_store(&g, false, false);
-  TEST_ASSERT(power_rtc_guard_is_valid(&g));
-  TEST_ASSERT(!power_rtc_should_enforce_boot_cooldown(&g, false));
+  /* Corrupt guard variants: bad magic, bad XOR, unknown flag bit */
+  bad_magic = idle;
+  bad_magic.magic ^= 1UL;
+  TEST_ASSERT(!power_rtc_guard_is_valid(&bad_magic));
 
-  /* Active relay or mid-cooldown before EN/RTS reset (ESP_RST_POWERON ->
-   * abnormal_reset == false) MUST enforce the 45 s SMPS/Vaux cooldown. */
-  power_rtc_guard_store(&g, true, false);
-  TEST_ASSERT(power_rtc_guard_is_valid(&g));
-  TEST_ASSERT(power_rtc_should_enforce_boot_cooldown(&g, false));
+  bad_xor = idle;
+  bad_xor.flags_xor = 0x12345678UL;
+  TEST_ASSERT(!power_rtc_guard_is_valid(&bad_xor));
 
-  power_rtc_guard_store(&g, false, true);
-  TEST_ASSERT(power_rtc_guard_is_valid(&g));
-  TEST_ASSERT(power_rtc_should_enforce_boot_cooldown(&g, false));
+  bad_bit = idle;
+  bad_bit.flags = 0x04UL;
+  bad_bit.flags_xor = bad_bit.flags ^ POWER_RTC_XOR_KEY;
+  TEST_ASSERT(!power_rtc_guard_is_valid(&bad_bit));
+
+  /* T1 truth table: boot enforces 45 s cooldown unless an intact guard proves
+   * the relay was off with no cooldown pending and the reset was not abnormal. */
+  TEST_ASSERT(power_boot_cooldown_required(&inv, &inv, false));
+  TEST_ASSERT(power_boot_cooldown_required(&idle, &idle, true));
+  TEST_ASSERT(power_boot_cooldown_required(&inv, &inv, true));
+  TEST_ASSERT(!power_boot_cooldown_required(&idle, &inv, false));
+  TEST_ASSERT(!power_boot_cooldown_required(&inv, &idle, false));
+  TEST_ASSERT(!power_boot_cooldown_required(&idle, &idle, false));
+  TEST_ASSERT(power_boot_cooldown_required(&idle, &relay_on, false));
+  TEST_ASSERT(power_boot_cooldown_required(&cooldown, &cooldown, false));
+  TEST_ASSERT(power_boot_cooldown_required(&bad_magic, &inv, false));
+  TEST_ASSERT(power_boot_cooldown_required(&bad_xor, &inv, false));
+  TEST_ASSERT(power_boot_cooldown_required(&bad_bit, &inv, false));
 }
 
 static void test_vbus_fault_blanking_debounce_and_relay_gating(void) {
@@ -298,6 +302,95 @@ static void test_standby_wakeup_expected_levels_and_race_abort(void) {
                                                      p1_low, expected));
 }
 
+static void test_stored_power_mode_mapping(void) {
+  TEST_ASSERT_EQ_INT(power_mode_from_stored_byte(0U), 0);
+  TEST_ASSERT_EQ_INT(power_mode_from_stored_byte(1U), 1);
+  TEST_ASSERT_EQ_INT(power_mode_from_stored_byte(2U), 2);
+  TEST_ASSERT_EQ_INT(power_mode_from_stored_byte(3U), 0);
+  TEST_ASSERT_EQ_INT(power_mode_from_stored_byte(255U), 0);
+}
+
+static void test_wifi_ps_policy_table(void) {
+  /* Setup AP active: always NONE regardless of standby or client activity */
+  TEST_ASSERT_EQ_INT(wifi_select_ps_policy(true, true, true),
+                     WIFI_PS_POLICY_NONE);
+  TEST_ASSERT_EQ_INT(wifi_select_ps_policy(true, true, false),
+                     WIFI_PS_POLICY_NONE);
+  TEST_ASSERT_EQ_INT(wifi_select_ps_policy(true, false, true),
+                     WIFI_PS_POLICY_NONE);
+  TEST_ASSERT_EQ_INT(wifi_select_ps_policy(true, false, false),
+                     WIFI_PS_POLICY_NONE);
+
+  /* STA, amp in standby: MIN_MODEM while client active, MAX_MODEM when idle */
+  TEST_ASSERT_EQ_INT(wifi_select_ps_policy(false, true, true),
+                     WIFI_PS_POLICY_MIN_MODEM);
+  TEST_ASSERT_EQ_INT(wifi_select_ps_policy(false, true, false),
+                     WIFI_PS_POLICY_MAX_MODEM);
+
+  /* STA, amp active: NONE while client active, MIN_MODEM when idle */
+  TEST_ASSERT_EQ_INT(wifi_select_ps_policy(false, false, true),
+                     WIFI_PS_POLICY_NONE);
+  TEST_ASSERT_EQ_INT(wifi_select_ps_policy(false, false, false),
+                     WIFI_PS_POLICY_MIN_MODEM);
+}
+
+static void test_crash_lockout_boot_table(void) {
+  power_crash_guard_t inv, g;
+  uint8_t streak = 99U;
+  bool lockout = true;
+
+  memset(&inv, 0x00, sizeof(inv));
+  TEST_ASSERT(!power_crash_guard_is_valid(&inv));
+
+  /* invalid, not a crash -> 0, no */
+  power_crash_evaluate_boot(&inv, &inv, false, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 0);
+  TEST_ASSERT(!lockout);
+
+  /* invalid, crash -> 1, no */
+  power_crash_evaluate_boot(&inv, &inv, true, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 1);
+  TEST_ASSERT(!lockout);
+
+  /* streak 1, no lockout, crash -> 2, no */
+  power_crash_guard_store(&g, 1U, false);
+  TEST_ASSERT(power_crash_guard_is_valid(&g));
+  power_crash_evaluate_boot(&g, &inv, true, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 2);
+  TEST_ASSERT(!lockout);
+
+  /* streak 2, no lockout, crash -> 3, yes (also verify DRAM fallback) */
+  power_crash_guard_store(&g, 2U, false);
+  power_crash_evaluate_boot(&inv, &g, true, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 3);
+  TEST_ASSERT(lockout);
+
+  /* streak 3, lockout, crash -> 4, yes */
+  power_crash_guard_store(&g, 3U, true);
+  power_crash_evaluate_boot(&g, &g, true, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 4);
+  TEST_ASSERT(lockout);
+
+  /* streak 255, lockout, crash -> 255, yes (saturating) */
+  power_crash_guard_store(&g, 255U, true);
+  power_crash_evaluate_boot(&g, &g, true, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 255);
+  TEST_ASSERT(lockout);
+
+  /* any (streak 3, lockout), not a crash -> 0, no */
+  power_crash_guard_store(&g, 3U, true);
+  power_crash_evaluate_boot(&g, &g, false, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 0);
+  TEST_ASSERT(!lockout);
+
+  /* corrupted guard -> treated as invalid (streak 0 -> 1 on crash) */
+  g.word_xor ^= 1UL;
+  TEST_ASSERT(!power_crash_guard_is_valid(&g));
+  power_crash_evaluate_boot(&g, &inv, true, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 1);
+  TEST_ASSERT(!lockout);
+}
+
 int main(void) {
   RUN_TEST(test_trigger_priority_truth_table);
   RUN_TEST(test_debounce_glitch_rejection_and_1_to_3_fallback);
@@ -305,5 +398,8 @@ int main(void) {
   RUN_TEST(test_vbus_fault_blanking_debounce_and_relay_gating);
   RUN_TEST(test_vbus_fault_latched_shutoff_and_vbus_enable_gate);
   RUN_TEST(test_standby_wakeup_expected_levels_and_race_abort);
+  RUN_TEST(test_stored_power_mode_mapping);
+  RUN_TEST(test_wifi_ps_policy_table);
+  RUN_TEST(test_crash_lockout_boot_table);
   TEST_MAIN_END("test_power_logic");
 }

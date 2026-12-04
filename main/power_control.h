@@ -44,6 +44,7 @@ typedef struct {
   power_state_t state;
   bool relay_on;
   bool vbus_fault;                 /**< True while latched U9 VBUS fault is active */
+  bool crash_lockout;              /**< True while relay is locked out after repeated crashes */
   bool eco_sleep_enabled;          /**< Persisted NVS toggle: stop Wi-Fi after 60 s in AUTO off */
   bool eco_sleep_active;           /**< True while Wi-Fi is suspended in Eco Trigger Sleep */
   uint8_t active_trigger_preset;   /**< 0 when no trigger is asserted, else 1..3 */
@@ -97,6 +98,26 @@ bool power_control_is_powered_on(void);
 bool power_control_has_vbus_fault(void);
 
 /**
+ * @brief Return the number of mains relay energize transitions since boot.
+ */
+uint32_t power_control_get_relay_cycles(void);
+
+/**
+ * @brief Return the current consecutive crash-reset streak count.
+ */
+uint8_t power_control_get_crash_streak(void);
+
+/**
+ * @brief Return true if the mains relay is currently locked out after repeated crashes.
+ */
+bool power_control_is_crash_locked_out(void);
+
+/**
+ * @brief Clear an active crash lockout (sets streak to 2 so one more crash re-locks).
+ */
+void power_control_clear_crash_lockout(void);
+
+/**
  * @brief Atomically inhibit mains relay energize for an OTA update if the relay is OFF.
  *
  * Returns true if the OTA relay-inhibit lock was acquired (caller must call
@@ -133,5 +154,11 @@ bool power_control_get_eco_sleep(void);
  *        and resume Wi-Fi immediately if currently Eco-suspended.
  */
 void power_control_notify_activity(void);
+
+/**
+ * @brief Lock-free liveness probe wake-up and loop counter for trigger_monitor.
+ */
+void power_control_liveness_wake(void);
+uint32_t power_control_get_liveness_count(void);
 
 #endif  // POWER_CONTROL_H

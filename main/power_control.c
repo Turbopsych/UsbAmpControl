@@ -2,6 +2,7 @@
 #include "power_logic.h"
 
 #include <inttypes.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -36,20 +37,29 @@
 #define VBUS_ENABLE_STAGGER_MS 50U
 #define VBUS_FAULT_BLANKING_MS 250U
 #define VBUS_FAULT_DEBOUNCE_SAMPLES 3U
+#define POWER_CRASH_STREAK_RESET_MS 3600000U /* 60 min healthy uptime */
 
 /* NVS storage for persisted power settings */
 #define POWER_NVS_NAMESPACE "power_cfg"
 #define POWER_NVS_KEY_ECO_SLEEP "eco_sleep"
+#define POWER_NVS_KEY_MODE "mode"
 
-/* Persistent noinit state across warm/WDT/panic/EN-pin resets to protect the
- * Hypex SMPS NTC and prevent ~2 s Vaux brown-outs of the PIC18 OLED MCU. */
+/* Persistent noinit guard proving idle standby across clean software/EN resets;
+ * cold power-on (invalid guards) or active relay/cooldown enforces 45 s cooldown. */
 static RTC_NOINIT_ATTR power_rtc_guard_t s_rtc_state;
 static __NOINIT_ATTR power_rtc_guard_t s_dram_state;
+static RTC_NOINIT_ATTR power_crash_guard_t s_rtc_crash_guard;
+static __NOINIT_ATTR power_crash_guard_t s_dram_crash_guard;
 static bool s_boot_force_cooldown = false;
 
 static void set_persisted_power_guard(bool relay_on, bool cooldown_active) {
   power_rtc_guard_store(&s_rtc_state, relay_on, cooldown_active);
   power_rtc_guard_store(&s_dram_state, relay_on, cooldown_active);
+}
+
+static void set_persisted_crash_guard(uint8_t streak, bool lockout) {
+  power_crash_guard_store(&s_rtc_crash_guard, streak, lockout);
+  power_crash_guard_store(&s_dram_crash_guard, streak, lockout);
 }
 
 static const char *TAG = "POWER_CTRL";
@@ -63,12 +73,13 @@ static const gpio_num_t k_trigger_pins[3] = {
 static SemaphoreHandle_t s_power_mutex = NULL;
 static StaticSemaphore_t s_power_mutex_buf;
 static TaskHandle_t s_trigger_task_hdl = NULL;
+static _Atomic uint32_t s_liveness_count = 0U;
 static gpio_glitch_filter_handle_t s_glitch_filters[3] = {NULL, NULL, NULL};
 static bool s_glitch_filters_enabled = false;
-
 static esp_pm_lock_handle_t s_no_ls_lock = NULL;
 static esp_pm_lock_handle_t s_cpu_max_lock = NULL;
 static bool s_pm_locks_held = false;
+static esp_timer_handle_t s_crash_streak_timer = NULL;
 
 static power_state_change_cb_t s_on_change_cb = NULL;
 static void *s_on_change_ctx = NULL;
@@ -81,12 +92,16 @@ static bool s_vbus_fault_latched = false;
 static bool s_vbus_stagger_ready = false;
 static bool s_vbus_rearm_blanking = false;
 static bool s_ota_relay_inhibit = false;
+static uint32_t s_relay_cycles = 0U;
+static uint8_t s_crash_streak = 0U;
+static bool s_crash_lockout = false;
 
 static power_status_t s_status = {
     .mode = POWER_MODE_AUTO,
     .state = POWER_STATE_OFF,
     .relay_on = false,
     .vbus_fault = false,
+    .crash_lockout = false,
     .eco_sleep_enabled = false,
     .eco_sleep_active = false,
     .active_trigger_preset = 0,
@@ -120,6 +135,34 @@ static esp_err_t save_eco_sleep_to_nvs(bool enable) {
     return err;
   }
   err = nvs_set_u8(hdl, POWER_NVS_KEY_ECO_SLEEP, enable ? 1U : 0U);
+  if (err == ESP_OK) {
+    err = nvs_commit(hdl);
+  }
+  nvs_close(hdl);
+  return err;
+}
+
+static power_mode_t load_power_mode_from_nvs(void) {
+  nvs_handle_t hdl = 0;
+  if (nvs_open(POWER_NVS_NAMESPACE, NVS_READONLY, &hdl) != ESP_OK) {
+    return POWER_MODE_AUTO;
+  }
+  uint8_t val = 0U;
+  esp_err_t err = nvs_get_u8(hdl, POWER_NVS_KEY_MODE, &val);
+  nvs_close(hdl);
+  if (err != ESP_OK) {
+    return POWER_MODE_AUTO;
+  }
+  return (power_mode_t)power_mode_from_stored_byte(val);
+}
+
+static esp_err_t save_power_mode_to_nvs(power_mode_t mode) {
+  nvs_handle_t hdl = 0;
+  esp_err_t err = nvs_open(POWER_NVS_NAMESPACE, NVS_READWRITE, &hdl);
+  if (err != ESP_OK) {
+    return err;
+  }
+  err = nvs_set_u8(hdl, POWER_NVS_KEY_MODE, (uint8_t)mode);
   if (err == ESP_OK) {
     err = nvs_commit(hdl);
   }
@@ -344,12 +387,25 @@ static uint32_t get_activity_seq(void) {
   return seq;
 }
 
+static void crash_streak_timer_cb(void *arg) {
+  (void)arg;
+  if (s_power_mutex != NULL &&
+      xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    if (!s_crash_lockout && s_crash_streak > 0U) {
+      s_crash_streak = 0U;
+      set_persisted_crash_guard(0U, false);
+      ESP_LOGI(TAG, "60 min healthy uptime reached; crash reset streak cleared.");
+    }
+    xSemaphoreGive(s_power_mutex);
+  }
+}
+
 static bool energize_relay(int64_t now, bool *relay_on,
                            int64_t *relay_energized_ms, bool *usb_wait_active,
                            int64_t *usb_wait_end_ms, bool *usb_timeout_logged) {
   if (s_power_mutex != NULL &&
       xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
-    if (s_ota_relay_inhibit) {
+    if (s_ota_relay_inhibit || s_crash_lockout) {
       xSemaphoreGive(s_power_mutex);
       return false;
     }
@@ -359,10 +415,12 @@ static bool energize_relay(int64_t now, bool *relay_on,
     s_vbus_rearm_blanking = false;
     set_vbus_en_level(false);
     set_relay_level(true);
+    s_relay_cycles++;
     xSemaphoreGive(s_power_mutex);
   } else {
     set_vbus_en_level(false);
     set_relay_level(true);
+    s_relay_cycles++;
   }
 
   set_active_pm_locks(true);
@@ -468,6 +526,7 @@ static void trigger_monitor_task(void *arg) {
       cooldown_active ? POWER_STATE_COOLDOWN : POWER_STATE_OFF;
   bool prev_notified_relay = relay_on;
   bool prev_notified_vbus_fault = false;
+  bool prev_notified_lockout = power_control_is_crash_locked_out();
   bool prev_notified_eco_cfg = prev_eco_cfg;
   bool prev_notified_eco_act = false;
   uint8_t prev_notified_trigger = debounced_trigger;
@@ -486,6 +545,8 @@ static void trigger_monitor_task(void *arg) {
       (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(TRIGGER_POLL_INTERVAL_MS));
     }
     immediate_rescan = false;
+
+    atomic_fetch_add_explicit(&s_liveness_count, 1U, memory_order_relaxed);
 
     if (wdt_subscribed) {
       (void)esp_task_wdt_reset();
@@ -515,6 +576,8 @@ static void trigger_monitor_task(void *arg) {
     }
 
     power_mode_t mode = power_control_get_mode();
+    bool crash_lockout = power_control_is_crash_locked_out();
+    power_mode_t eff_mode = crash_lockout ? POWER_MODE_FORCE_OFF : mode;
     bool eco_cfg = power_control_get_eco_sleep();
     bool ota_active = web_server_is_ota_in_progress();
     if (!ota_active) {
@@ -545,8 +608,8 @@ static void trigger_monitor_task(void *arg) {
       ESP_LOGI(TAG, "Power-off cooldown complete; entering low-power standby.");
     }
 
-    /* Unified mode & trigger state machine */
-    if (mode == POWER_MODE_FORCE_OFF) {
+    /* Unified mode & trigger state machine (crash lockout acts as FORCE_OFF) */
+    if (eff_mode == POWER_MODE_FORCE_OFF) {
       off_delay_active = false;
       pending_preset = 0;
       last_acted_trigger = 0;
@@ -555,7 +618,7 @@ static void trigger_monitor_task(void *arg) {
         deenergize_relay(now, &relay_on, &off_delay_active, &cooldown_active,
                          &cooldown_end_ms, &usb_wait_active, &pending_preset);
       }
-    } else if (mode == POWER_MODE_FORCE_ON) {
+    } else if (eff_mode == POWER_MODE_FORCE_ON) {
       off_delay_active = false;
       if (!relay_on) {
         if (ota_active) {
@@ -799,6 +862,7 @@ static void trigger_monitor_task(void *arg) {
     if (current_state != prev_notified_state ||
         relay_on != prev_notified_relay ||
         vbus_fault_state.active != prev_notified_vbus_fault ||
+        crash_lockout != prev_notified_lockout ||
         eco_cfg != prev_notified_eco_cfg ||
         eco_sleep_active != prev_notified_eco_act ||
         debounced_trigger != prev_notified_trigger ||
@@ -807,6 +871,7 @@ static void trigger_monitor_task(void *arg) {
       prev_notified_state = current_state;
       prev_notified_relay = relay_on;
       prev_notified_vbus_fault = vbus_fault_state.active;
+      prev_notified_lockout = crash_lockout;
       prev_notified_eco_cfg = eco_cfg;
       prev_notified_eco_act = eco_sleep_active;
       prev_notified_trigger = debounced_trigger;
@@ -821,8 +886,8 @@ static void trigger_monitor_task(void *arg) {
         (current_state == POWER_STATE_OFF) &&
         !ota_active &&
         (stable_samples >= TRIGGER_DEBOUNCE_SAMPLES) &&
-        (mode != POWER_MODE_FORCE_ON) &&
-        (mode != POWER_MODE_AUTO || debounced_trigger == 0U);
+        (eff_mode != POWER_MODE_FORCE_ON) &&
+        (eff_mode != POWER_MODE_AUTO || debounced_trigger == 0U);
 
     if (can_park_standby) {
       int current_levels[3] = {
@@ -832,7 +897,7 @@ static void trigger_monitor_task(void *arg) {
       };
       int expected_levels[3] = {1, 1, 1};
       if (!power_compute_standby_expected_levels(
-              mode == POWER_MODE_AUTO, debounced_trigger, sampled_levels,
+              eff_mode == POWER_MODE_AUTO, debounced_trigger, sampled_levels,
               current_levels, expected_levels)) {
         last_sample_ms = now_ms() - (int64_t)TRIGGER_POLL_INTERVAL_MS;
         immediate_rescan = true;
@@ -846,7 +911,8 @@ static void trigger_monitor_task(void *arg) {
       int64_t idle_elapsed_ms = now - idle_since_ms;
 
       /* Enter radio-off Eco Trigger Sleep once 60 s idle grace elapses */
-      if (eco_cfg && !eco_sleep_active && mode == POWER_MODE_AUTO &&
+      if (eco_cfg && !eco_sleep_active && !crash_lockout &&
+          eff_mode == POWER_MODE_AUTO &&
           idle_elapsed_ms >= (int64_t)ECO_SLEEP_IDLE_GRACE_MS) {
         if (wifi_manager_can_eco_sleep() &&
             get_activity_seq() == pre_eco_seq) {
@@ -865,6 +931,7 @@ static void trigger_monitor_task(void *arg) {
               (gpio_get_level(k_trigger_pins[2]) == 0);
           bool still_eco_ok = !trigger_asserted &&
                               !web_server_is_ota_in_progress() &&
+                              !power_control_is_crash_locked_out() &&
                               (power_control_get_mode() == POWER_MODE_AUTO) &&
                               power_control_get_eco_sleep() &&
                               (get_activity_seq() == eco_activity_seq) &&
@@ -876,6 +943,7 @@ static void trigger_monitor_task(void *arg) {
                 (gpio_get_level(k_trigger_pins[1]) == 0) ||
                 (gpio_get_level(k_trigger_pins[2]) == 0);
             if (post_close_trigger || web_server_is_ota_in_progress() ||
+                power_control_is_crash_locked_out() ||
                 get_activity_seq() != eco_activity_seq ||
                 wifi_manager_enter_eco_sleep() != ESP_OK) {
               still_eco_ok = false;
@@ -904,7 +972,7 @@ static void trigger_monitor_task(void *arg) {
       current_levels[1] = gpio_get_level(k_trigger_pins[1]);
       current_levels[2] = gpio_get_level(k_trigger_pins[2]);
       if (!power_compute_standby_expected_levels(
-              mode == POWER_MODE_AUTO, debounced_trigger, sampled_levels,
+              eff_mode == POWER_MODE_AUTO, debounced_trigger, sampled_levels,
               current_levels, expected_levels) ||
           web_server_is_ota_in_progress()) {
         last_sample_ms = now_ms() - (int64_t)TRIGGER_POLL_INTERVAL_MS;
@@ -926,7 +994,8 @@ static void trigger_monitor_task(void *arg) {
         TickType_t sleep_ticks = portMAX_DELAY;
         if (eco_sleep_active && get_activity_seq() != eco_activity_seq) {
           sleep_ticks = 0;
-        } else if (eco_cfg && !eco_sleep_active && mode == POWER_MODE_AUTO) {
+        } else if (eco_cfg && !eco_sleep_active && !crash_lockout &&
+                   eff_mode == POWER_MODE_AUTO) {
           int64_t rem_ms =
               (int64_t)ECO_SLEEP_IDLE_GRACE_MS - (now_ms() - idle_since_ms);
           if (rem_ms <= 0) {
@@ -989,21 +1058,22 @@ void power_control_early_gpio_init(void) {
        reason == ESP_RST_TASK_WDT || reason == ESP_RST_WDT ||
        reason == ESP_RST_BROWNOUT || reason == ESP_RST_PWR_GLITCH ||
        reason == ESP_RST_CPU_LOCKUP);
-  /* Honor integrity-checked noinit state even when reason == ESP_RST_POWERON so
-   * external EN/RTS resets (e.g. idf.py flash while 3.3V stays powered) still
-   * enforce the 45 s SMPS/Vaux discharge cooldown instead of brown-out cycling
-   * the Hypex front-panel PIC18 OLED controller. */
-  bool persisted_active =
-      power_rtc_should_enforce_boot_cooldown(&s_rtc_state, false) ||
-      power_rtc_should_enforce_boot_cooldown(&s_dram_state, false);
-
-  s_boot_force_cooldown = abnormal_reset || persisted_active;
+  /* Enforce the 45 s SMPS/Vaux cooldown on every cold power-on (wiped noinit
+   * guards), abnormal reset, or reset while relay/cooldown was active. Only an
+   * intact guard proving idle standby skips the boot cooldown. */
+  s_boot_force_cooldown =
+      power_boot_cooldown_required(&s_rtc_state, &s_dram_state, abnormal_reset);
   set_persisted_power_guard(false, s_boot_force_cooldown);
+
+  power_crash_evaluate_boot(&s_rtc_crash_guard, &s_dram_crash_guard,
+                            abnormal_reset, &s_crash_streak, &s_crash_lockout);
+  set_persisted_crash_guard(s_crash_streak, s_crash_lockout);
 
   s_status.state =
       s_boot_force_cooldown ? POWER_STATE_COOLDOWN : POWER_STATE_OFF;
   s_status.relay_on = false;
   s_status.vbus_fault = false;
+  s_status.crash_lockout = s_crash_lockout;
   s_status.cooldown_remaining_ms =
       s_boot_force_cooldown ? POWER_OFF_COOLDOWN_MS : 0U;
 }
@@ -1021,10 +1091,30 @@ esp_err_t power_control_init(power_state_change_cb_t on_change, void *cb_ctx) {
   (void)esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "amp_cpu", &s_cpu_max_lock);
   set_active_pm_locks(true);
 
+  const esp_timer_create_args_t crash_timer_args = {
+      .callback = &crash_streak_timer_cb,
+      .dispatch_method = ESP_TIMER_TASK,
+      .name = "pwr_crash",
+  };
+  (void)esp_timer_create(&crash_timer_args, &s_crash_streak_timer);
+
+  if (s_crash_lockout) {
+    ESP_LOGE(TAG,
+             "Relay locked out after %u consecutive crash resets (clear via "
+             "Web UI or BOOT button).",
+             (unsigned)s_crash_streak);
+  } else if (s_crash_streak > 0U && s_crash_streak_timer != NULL) {
+    (void)esp_timer_start_once(
+        s_crash_streak_timer, (uint64_t)POWER_CRASH_STREAK_RESET_MS * 1000ULL);
+  }
+
   s_last_activity_ms = now_ms();
+  s_status.mode = load_power_mode_from_nvs();
   s_status.eco_sleep_enabled = load_eco_sleep_from_nvs();
   s_status.eco_sleep_active = false;
-  ESP_LOGI(TAG, "Eco Trigger Sleep NVS setting: %s",
+  s_status.crash_lockout = s_crash_lockout;
+  ESP_LOGI(TAG, "Persisted power NVS settings: mode=%d, eco_sleep=%s",
+           (int)s_status.mode,
            s_status.eco_sleep_enabled ? "enabled" : "disabled");
   return ESP_OK;
 }
@@ -1041,8 +1131,10 @@ esp_err_t power_control_set_mode(power_mode_t mode) {
       (int)mode > (int)POWER_MODE_FORCE_OFF) {
     return ESP_ERR_INVALID_ARG;
   }
+  bool changed = false;
   if (s_power_mutex != NULL &&
       xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    changed = (s_status.mode != mode);
     s_status.mode = mode;
     s_last_activity_ms = now_ms();
     s_activity_seq++;
@@ -1052,6 +1144,13 @@ esp_err_t power_control_set_mode(power_mode_t mode) {
     xTaskNotifyGive(s_trigger_task_hdl);
   } else {
     notify_power_changed();
+  }
+  if (changed) {
+    esp_err_t err = save_power_mode_to_nvs(mode);
+    if (err != ESP_OK) {
+      ESP_LOGW(TAG, "Failed to persist power mode %d in NVS: %s", (int)mode,
+               esp_err_to_name(err));
+    }
   }
   return ESP_OK;
 }
@@ -1160,6 +1259,67 @@ bool power_control_has_vbus_fault(void) {
   return fault;
 }
 
+uint32_t power_control_get_relay_cycles(void) {
+  uint32_t cycles = 0U;
+  if (s_power_mutex != NULL &&
+      xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    cycles = s_relay_cycles;
+    xSemaphoreGive(s_power_mutex);
+  }
+  return cycles;
+}
+
+uint8_t power_control_get_crash_streak(void) {
+  uint8_t streak = 0U;
+  if (s_power_mutex != NULL &&
+      xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    streak = s_crash_streak;
+    xSemaphoreGive(s_power_mutex);
+  }
+  return streak;
+}
+
+bool power_control_is_crash_locked_out(void) {
+  bool locked = false;
+  if (s_power_mutex != NULL &&
+      xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    locked = s_crash_lockout;
+    xSemaphoreGive(s_power_mutex);
+  }
+  return locked;
+}
+
+void power_control_clear_crash_lockout(void) {
+  bool cleared = false;
+  if (s_power_mutex != NULL &&
+      xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    if (s_crash_lockout) {
+      s_crash_lockout = false;
+      s_crash_streak = 2U;
+      s_status.crash_lockout = false;
+      set_persisted_crash_guard(2U, false);
+      s_last_activity_ms = now_ms();
+      s_activity_seq++;
+      cleared = true;
+    }
+    xSemaphoreGive(s_power_mutex);
+  }
+  if (!cleared) {
+    return;
+  }
+  ESP_LOGW(TAG, "Crash lockout cleared; relay re-armed (crash streak set to 2).");
+  if (s_crash_streak_timer != NULL) {
+    (void)esp_timer_stop(s_crash_streak_timer);
+    (void)esp_timer_start_once(
+        s_crash_streak_timer, (uint64_t)POWER_CRASH_STREAK_RESET_MS * 1000ULL);
+  }
+  if (s_trigger_task_hdl != NULL) {
+    xTaskNotifyGive(s_trigger_task_hdl);
+  } else {
+    notify_power_changed();
+  }
+}
+
 bool power_control_try_acquire_ota_lock(void) {
   if (s_power_mutex == NULL) {
     return false;
@@ -1202,4 +1362,15 @@ void power_control_set_vbus_enabled(bool enable) {
   if (s_trigger_task_hdl != NULL) {
     xTaskNotifyGive(s_trigger_task_hdl);
   }
+}
+
+void power_control_liveness_wake(void) {
+  TaskHandle_t hdl = s_trigger_task_hdl;
+  if (hdl != NULL) {
+    xTaskNotifyGive(hdl);
+  }
+}
+
+uint32_t power_control_get_liveness_count(void) {
+  return atomic_load_explicit(&s_liveness_count, memory_order_relaxed);
 }

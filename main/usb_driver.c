@@ -1,5 +1,6 @@
 #include "usb_driver.h"
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -148,6 +149,8 @@ static SemaphoreHandle_t s_usb_pm_mutex = NULL;
 static portMUX_TYPE s_usb_pm_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool s_usb_pm_lock_held = false;
 static volatile bool s_host_installed = false;
+static _Atomic uint32_t s_driver_liveness_count = 0U;
+static _Atomic uint32_t s_host_liveness_count = 0U;
 static volatile bool s_host_desired_enabled = false;
 static volatile bool s_host_active = false;
 static bool s_host_transitioning = false;
@@ -155,6 +158,9 @@ static bool s_port_cycle_requested = false;
 static int64_t s_host_enabled_since_ms = 0;
 static int64_t s_unopened_line_high_since_ms = 0;
 static uint8_t s_rejected_dev_addr = 0U;
+static uint32_t s_diag_port_cycles = 0U;
+static uint32_t s_diag_reopens = 0U;
+static uint32_t s_diag_ep_recoveries = 0U;
 
 static int64_t usb_now_ms(void) { return esp_timer_get_time() / 1000LL; }
 
@@ -1274,6 +1280,10 @@ static void recover_halted_endpoint(class_driver_t *driver_obj,
     return;
   }
 
+  portENTER_CRITICAL(&s_usb_pm_mux);
+  s_diag_ep_recoveries++;
+  portEXIT_CRITICAL(&s_usb_pm_mux);
+
   ESP_LOGW(TAG_DRIVER, "Clearing halted endpoint 0x%02X (attempt %u)", ep_addr,
            (unsigned)(*retry_counter));
   (void)usb_host_endpoint_halt(driver_obj->dev_hdl, ep_addr);
@@ -1395,6 +1405,7 @@ static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
 static void cycle_root_port_power(void) {
   portENTER_CRITICAL(&s_usb_pm_mux);
   s_port_cycle_requested = false;
+  s_diag_port_cycles++;
   portEXIT_CRITICAL(&s_usb_pm_mux);
   ESP_LOGW(TAG_HOST, "Cycling USB root port & VBUS power to recover bus state...");
 
@@ -1460,6 +1471,7 @@ static void usb_host_lib_task(void *arg) {
   vTaskDelay(ms_to_ticks_min1(10U));
 
   while (1) {
+    atomic_fetch_add_explicit(&s_host_liveness_count, 1U, memory_order_relaxed);
     while (1) {
       bool desired = false;
       bool active = false;
@@ -1635,6 +1647,8 @@ static void usb_driver_task(void *arg) {
 
     TickType_t wait_ticks = compute_client_wait_ticks(&driver_obj);
     (void)usb_host_client_handle_events(driver_obj.client_hdl, wait_ticks);
+    atomic_fetch_add_explicit(&s_driver_liveness_count, 1U,
+                              memory_order_relaxed);
 
     if (!s_host_desired_enabled) {
       driver_obj.reopen_addr = 0U;
@@ -1681,6 +1695,9 @@ static void usb_driver_task(void *arg) {
         driver_obj.reopen_due_ms =
             usb_now_ms() + (int64_t)USB_REOPEN_BACKOFF_MS;
         driver_obj.reopen_retries++;
+        portENTER_CRITICAL(&s_usb_pm_mux);
+        s_diag_reopens++;
+        portEXIT_CRITICAL(&s_usb_pm_mux);
         ESP_LOGW(TAG_DRIVER,
                  "Scheduled USB reopen for addr %u in %u ms (attempt %u/%u).",
                  (unsigned)prev_addr, (unsigned)USB_REOPEN_BACKOFF_MS,
@@ -1951,4 +1968,36 @@ esp_err_t usb_driver_start(UBaseType_t host_lib_prio,
   created = xTaskCreatePinnedToCore(usb_driver_task, "usb_driver", 4096, NULL,
                                     class_driver_prio, NULL, core_id);
   return (created == pdTRUE) ? ESP_OK : ESP_ERR_NO_MEM;
+}
+
+void usb_driver_get_diag_stats(usb_diag_stats_t *out_stats) {
+  if (out_stats == NULL) {
+    return;
+  }
+  portENTER_CRITICAL(&s_usb_pm_mux);
+  out_stats->port_cycles = s_diag_port_cycles;
+  out_stats->reopens = s_diag_reopens;
+  out_stats->ep_recoveries = s_diag_ep_recoveries;
+  portEXIT_CRITICAL(&s_usb_pm_mux);
+}
+
+void usb_driver_liveness_wake_driver(void) {
+  usb_host_client_handle_t client = s_client_hdl;
+  if (client != NULL) {
+    (void)usb_host_client_unblock(client);
+  }
+}
+
+uint32_t usb_driver_get_driver_liveness_count(void) {
+  return atomic_load_explicit(&s_driver_liveness_count, memory_order_relaxed);
+}
+
+void usb_driver_liveness_wake_host(void) {
+  if (s_host_installed) {
+    (void)usb_host_lib_unblock();
+  }
+}
+
+uint32_t usb_driver_get_host_liveness_count(void) {
+  return atomic_load_explicit(&s_host_liveness_count, memory_order_relaxed);
 }

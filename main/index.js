@@ -14,6 +14,7 @@
         'abxActiveView',
         'abxResultsView',
         'otaView',
+        'diagView',
     ];
 
     const POWER_MODE = {
@@ -125,6 +126,7 @@
             state: POWER_STATE.OFF,
             relayOn: false,
             vbusFault: false,
+            crashLockout: false,
             ecoSleep: false,
             ecoSleeping: false,
             activeTriggerPreset: 0,
@@ -210,7 +212,12 @@
                 footerEl.hidden =
                     targetViewId === 'abActiveView' ||
                     targetViewId === 'abxActiveView' ||
-                    targetViewId === 'otaView';
+                    targetViewId === 'otaView' ||
+                    targetViewId === 'diagView';
+            }
+
+            if (targetViewId !== 'diagView' && AppState.activeView === 'diagView') {
+                DiagController.onLeave();
             }
 
             const enteringAbActive =
@@ -325,6 +332,12 @@
                     }, OPTIMISTIC_REVERT_MS);
                 });
             }
+            const clearLockoutBtn = document.getElementById('clearCrashLockoutBtn');
+            if (clearLockoutBtn) {
+                clearLockoutBtn.addEventListener('click', () => {
+                    WsClient.sendCommand('clear_crash_lockout', 1);
+                });
+            }
         },
 
         render(power) {
@@ -332,6 +345,7 @@
             AppState.power.state = Number(power.state) || 0;
             AppState.power.relayOn = Boolean(power.relay_on);
             AppState.power.vbusFault = Boolean(power.vbus_fault);
+            AppState.power.crashLockout = Boolean(power.crash_lockout);
             if (typeof power.eco_sleep === 'boolean') {
                 AppState.power.ecoSleep = power.eco_sleep;
             }
@@ -364,6 +378,7 @@
             this.syncCountdownTimer();
             this.renderStatusBadge();
             this.renderVbusFault();
+            this.renderCrashLockout();
             OtaController.syncUi();
         },
 
@@ -371,6 +386,13 @@
             const faultEl = document.getElementById('vbusFaultNotice');
             if (faultEl) {
                 faultEl.hidden = !(AppState.wsConnected && AppState.power.vbusFault);
+            }
+        },
+
+        renderCrashLockout() {
+            const el = document.getElementById('crashLockoutNotice');
+            if (el) {
+                el.hidden = !(AppState.wsConnected && AppState.power.crashLockout);
             }
         },
 
@@ -1406,7 +1428,8 @@
                 if (
                     AppState.activeView !== 'abControlView' &&
                     AppState.activeView !== 'abxControlView' &&
-                    AppState.activeView !== 'otaView'
+                    AppState.activeView !== 'otaView' &&
+                    AppState.activeView !== 'diagView'
                 ) {
                     Router.switchView('mainControlView');
                 }
@@ -1436,7 +1459,10 @@
             const navPolicy = {
                 canAutoSwitchRunning: !otaBusy,
                 canAutoSwitchIdle:
-                    stateChanged && !otaBusy && AppState.activeView !== 'otaView',
+                    stateChanged &&
+                    !otaBusy &&
+                    AppState.activeView !== 'otaView' &&
+                    AppState.activeView !== 'diagView',
             };
 
             if (mode === BLIND_MODE.AB) {
@@ -1812,8 +1838,10 @@
 
             PowerControls.stopCountdownTimer();
             AppState.power.vbusFault = false;
+            AppState.power.crashLockout = false;
             PowerControls.renderStatusBadge();
             PowerControls.renderVbusFault();
+            PowerControls.renderCrashLockout();
             document.getElementById('deviceName').textContent = '--';
             document.getElementById('productCode').textContent = '--';
             document.getElementById('fwVersion').textContent = '--';
@@ -1931,6 +1959,7 @@
             state: POWER_STATE.ON,
             relay_on: true,
             vbus_fault: false,
+            crash_lockout: false,
             eco_sleep: false,
             eco_sleeping: false,
             active_trigger_preset: 1,
@@ -2024,6 +2053,9 @@
                     this.power.relay_on = value !== POWER_MODE.FORCE_OFF;
                     this.power.state = this.power.relay_on ? POWER_STATE.ON : POWER_STATE.OFF;
                     this.amp.usb_connected = this.power.relay_on;
+                    break;
+                case 'clear_crash_lockout':
+                    this.power.crash_lockout = false;
                     break;
                 case 'set_eco_sleep':
                     this.power.eco_sleep = Boolean(value);
@@ -2555,6 +2587,556 @@
     };
 
     /* ====================================================================== *
+     * 7c. Diagnostics & Hostname Controller                                  *
+     * ====================================================================== */
+
+    const DiagController = {
+        fetchCtrl: null,
+        saveCtrl: null,
+        redirectTimer: null,
+        copyResetTimer: null,
+        lastBacktraceText: '',
+        reportedHostname: '',
+
+        init() {
+            const openBtn = document.getElementById('openDiagViewBtn');
+            const backBtn = document.getElementById('diagBackBtn');
+            const refreshBtn = document.getElementById('diagRefreshBtn');
+            const saveBtn = document.getElementById('diagHostnameSaveBtn');
+            const hostInput = document.getElementById('diagHostnameInput');
+            const copyBtBtn = document.getElementById('diagCopyBtBtn');
+
+            if (openBtn) {
+                openBtn.addEventListener('click', () => this.open());
+            }
+            if (backBtn) {
+                backBtn.addEventListener('click', () => {
+                    Router.switchView('mainControlView');
+                });
+            }
+            if (refreshBtn) {
+                refreshBtn.addEventListener('click', () => this.refresh());
+            }
+            if (saveBtn) {
+                saveBtn.addEventListener('click', () => this.saveHostname());
+            }
+            if (hostInput) {
+                hostInput.addEventListener('keydown', (event) => {
+                    if (event.key === 'Enter') {
+                        event.preventDefault();
+                        this.saveHostname();
+                    }
+                });
+            }
+            if (copyBtBtn) {
+                copyBtBtn.addEventListener('click', () => this.copyBacktrace());
+            }
+        },
+
+        onLeave() {
+            if (this.fetchCtrl) {
+                this.fetchCtrl.abort();
+                this.fetchCtrl = null;
+            }
+            if (this.saveCtrl) {
+                this.saveCtrl.abort();
+                this.saveCtrl = null;
+            }
+            if (this.redirectTimer !== null) {
+                clearTimeout(this.redirectTimer);
+                this.redirectTimer = null;
+            }
+        },
+
+        open() {
+            this.clearMessages();
+            Router.switchView('diagView');
+            this.refresh();
+        },
+
+        clearMessages() {
+            const errEl = document.getElementById('diagErrorMsg');
+            const hostErr = document.getElementById('diagHostnameError');
+            const hostOk = document.getElementById('diagHostnameSuccess');
+            if (errEl) {
+                errEl.hidden = true;
+                errEl.textContent = '';
+            }
+            if (hostErr) {
+                hostErr.hidden = true;
+                hostErr.textContent = '';
+            }
+            if (hostOk) {
+                hostOk.hidden = true;
+            }
+        },
+
+        showError(msg) {
+            const errEl = document.getElementById('diagErrorMsg');
+            if (errEl) {
+                errEl.textContent = msg;
+                errEl.hidden = false;
+            }
+        },
+
+        setText(id, val) {
+            const el = document.getElementById(id);
+            if (el) {
+                el.textContent = val;
+            }
+        },
+
+        formatUptime(sec) {
+            if (!Number.isFinite(sec) || sec < 0) {
+                return '--';
+            }
+            const s = Math.floor(sec);
+            const days = Math.floor(s / 86400);
+            const hrs = Math.floor((s % 86400) / 3600);
+            const mins = Math.floor((s % 3600) / 60);
+            const remS = s % 60;
+            const pad = (n) => String(n).padStart(2, '0');
+            if (days > 0) {
+                return `${days}d ${pad(hrs)}:${pad(mins)}:${pad(remS)}`;
+            }
+            return `${pad(hrs)}:${pad(mins)}:${pad(remS)}`;
+        },
+
+        formatBytes(bytes) {
+            if (!Number.isFinite(bytes) || bytes < 0) {
+                return '--';
+            }
+            const kib = bytes / 1024;
+            return `${Math.round(bytes)} B (${kib.toFixed(1)} KiB)`;
+        },
+
+        renderKeyValueList(containerId, obj, unitSuffix) {
+            const dl = document.getElementById(containerId);
+            if (!dl) {
+                return;
+            }
+            while (dl.firstChild) {
+                dl.removeChild(dl.firstChild);
+            }
+            if (!obj || typeof obj !== 'object') {
+                return;
+            }
+            const entries = Object.entries(obj);
+            entries.forEach(([key, val]) => {
+                const row = document.createElement('div');
+                row.className = 'device-info-row';
+                const dt = document.createElement('dt');
+                dt.textContent = String(key);
+                const dd = document.createElement('dd');
+                dd.textContent =
+                    val !== null && val !== undefined
+                        ? `${String(val)}${unitSuffix || ''}`
+                        : '--';
+                row.appendChild(dt);
+                row.appendChild(dd);
+                dl.appendChild(row);
+            });
+        },
+
+        renderDiag(data) {
+            if (!data || typeof data !== 'object') {
+                this.showError('Diagnostics unavailable (invalid response).');
+                return;
+            }
+
+            /* Hostname */
+            const net = data.net && typeof data.net === 'object' ? data.net : {};
+            const hostInput = document.getElementById('diagHostnameInput');
+            if (typeof net.hostname === 'string' && net.hostname.length > 0) {
+                this.reportedHostname = net.hostname;
+                if (hostInput && document.activeElement !== hostInput) {
+                    hostInput.value = net.hostname;
+                }
+            }
+
+            /* 1. Resets */
+            const reset = data.reset && typeof data.reset === 'object' ? data.reset : {};
+            this.setText('diagUptime', this.formatUptime(Number(data.uptime_s)));
+            this.setText(
+                'diagBoots',
+                Number.isFinite(Number(reset.boots)) ? String(reset.boots) : '--'
+            );
+            this.setText(
+                'diagResetReason',
+                typeof reset.reason === 'string' ? reset.reason : '--'
+            );
+            if (reset.counts && typeof reset.counts === 'object') {
+                const parts = Object.entries(reset.counts).map(
+                    ([k, v]) => `${k}: ${v}`
+                );
+                this.setText('diagResetCounts', parts.length > 0 ? parts.join(', ') : '--');
+            } else {
+                this.setText('diagResetCounts', '--');
+            }
+
+            /* 2. Power */
+            const power = data.power && typeof data.power === 'object' ? data.power : {};
+            this.setText(
+                'diagRelayCycles',
+                Number.isFinite(Number(power.relay_cycles))
+                    ? String(power.relay_cycles)
+                    : '--'
+            );
+            this.setText(
+                'diagCrashStreak',
+                Number.isFinite(Number(power.crash_streak))
+                    ? String(power.crash_streak)
+                    : '--'
+            );
+            this.setText(
+                'diagCrashLockout',
+                typeof power.crash_lockout === 'boolean'
+                    ? power.crash_lockout
+                        ? 'Yes'
+                        : 'No'
+                    : '--'
+            );
+
+            /* 3. Memory */
+            const heap = data.heap && typeof data.heap === 'object' ? data.heap : {};
+            this.setText('diagHeapFree', this.formatBytes(Number(heap.free)));
+            this.setText('diagHeapMin', this.formatBytes(Number(heap.min_free)));
+            this.setText(
+                'diagHeapLargest',
+                this.formatBytes(Number(heap.largest_block))
+            );
+            this.renderKeyValueList('diagStackList', data.stack_min_free, ' B');
+
+            /* 4. Wi-Fi */
+            const wifi = data.wifi && typeof data.wifi === 'object' ? data.wifi : {};
+            this.setText(
+                'diagWifiConnected',
+                typeof wifi.connected === 'boolean'
+                    ? wifi.connected
+                        ? 'Yes'
+                        : 'No'
+                    : '--'
+            );
+            this.setText(
+                'diagWifiRssi',
+                wifi.rssi !== undefined && Number.isFinite(Number(wifi.rssi))
+                    ? `${wifi.rssi} dBm`
+                    : '--'
+            );
+            this.setText(
+                'diagWifiChannel',
+                wifi.channel !== undefined && Number.isFinite(Number(wifi.channel))
+                    ? String(wifi.channel)
+                    : '--'
+            );
+            this.setText(
+                'diagWifiDisconnects',
+                Number.isFinite(Number(wifi.disconnects))
+                    ? String(wifi.disconnects)
+                    : '--'
+            );
+            this.setText(
+                'diagWifiLastReason',
+                Number.isFinite(Number(wifi.last_disconnect_reason))
+                    ? String(wifi.last_disconnect_reason)
+                    : '--'
+            );
+            this.setText(
+                'diagWifiConnectErrs',
+                Number.isFinite(Number(wifi.connect_errors))
+                    ? String(wifi.connect_errors)
+                    : '--'
+            );
+            this.setText(
+                'diagWifiRestarts',
+                Number.isFinite(Number(wifi.restarts)) ? String(wifi.restarts) : '--'
+            );
+
+            /* 5. USB */
+            const usb = data.usb && typeof data.usb === 'object' ? data.usb : {};
+            this.setText(
+                'diagUsbPortCycles',
+                Number.isFinite(Number(usb.port_cycles)) ? String(usb.port_cycles) : '--'
+            );
+            this.setText(
+                'diagUsbReopens',
+                Number.isFinite(Number(usb.reopens)) ? String(usb.reopens) : '--'
+            );
+            this.setText(
+                'diagUsbEpRecoveries',
+                Number.isFinite(Number(usb.ep_recoveries))
+                    ? String(usb.ep_recoveries)
+                    : '--'
+            );
+
+            /* 6. Liveness */
+            const liveness =
+                data.liveness && typeof data.liveness === 'object' ? data.liveness : {};
+            this.setText(
+                'diagLivenessRounds',
+                Number.isFinite(Number(liveness.rounds)) ? String(liveness.rounds) : '--'
+            );
+            this.renderKeyValueList('diagLivenessList', liveness.max_answer_ms, ' ms');
+
+            /* 7. Core dump */
+            const cd =
+                data.coredump && typeof data.coredump === 'object' ? data.coredump : {};
+            const cdPresent = Boolean(cd.present);
+            this.setText('diagCoredumpPresent', cdPresent ? 'Yes' : 'No');
+            const cdDetails = document.getElementById('diagCoredumpDetails');
+            if (cdDetails) {
+                cdDetails.hidden = !cdPresent;
+            }
+            if (cdPresent) {
+                this.setText(
+                    'diagCoredumpTask',
+                    typeof cd.task === 'string' && cd.task ? cd.task : '--'
+                );
+                this.setText(
+                    'diagCoredumpPc',
+                    typeof cd.pc === 'string' && cd.pc ? cd.pc : '--'
+                );
+                this.setText(
+                    'diagCoredumpSha',
+                    typeof cd.app_sha256 === 'string' && cd.app_sha256
+                        ? cd.app_sha256
+                        : '--'
+                );
+                const btArr = Array.isArray(cd.backtrace) ? cd.backtrace : [];
+                const btText = btArr.map((addr) => String(addr)).join(' ');
+                this.lastBacktraceText = btText;
+                this.setText('diagCoredumpBt', btText || '(no backtrace frames)');
+            } else {
+                this.lastBacktraceText = '';
+                this.setText('diagCoredumpBt', '');
+            }
+        },
+
+        refresh() {
+            if (this.fetchCtrl) {
+                this.fetchCtrl.abort();
+            }
+            const errEl = document.getElementById('diagErrorMsg');
+            if (errEl) {
+                errEl.hidden = true;
+                errEl.textContent = '';
+            }
+            const refreshBtn = document.getElementById('diagRefreshBtn');
+            if (refreshBtn) {
+                refreshBtn.disabled = true;
+            }
+
+            const ctrl = new AbortController();
+            this.fetchCtrl = ctrl;
+            const timer = setTimeout(() => ctrl.abort(), 4000);
+
+            fetch('/api/diag', { cache: 'no-store', signal: ctrl.signal })
+                .then((resp) => {
+                    if (!resp.ok) {
+                        throw new Error(`HTTP ${resp.status}`);
+                    }
+                    return resp.json();
+                })
+                .then((data) => {
+                    clearTimeout(timer);
+                    if (this.fetchCtrl === ctrl) {
+                        this.fetchCtrl = null;
+                    }
+                    this.renderDiag(data);
+                })
+                .catch((err) => {
+                    clearTimeout(timer);
+                    if (this.fetchCtrl === ctrl) {
+                        this.fetchCtrl = null;
+                    }
+                    if (AppState.activeView !== 'diagView') {
+                        return;
+                    }
+                    const reason =
+                        err && err.name === 'AbortError'
+                            ? 'Request timed out.'
+                            : 'Diagnostics unavailable (controller offline or mock mode).';
+                    this.showError(reason);
+                })
+                .finally(() => {
+                    if (refreshBtn) {
+                        refreshBtn.disabled = false;
+                    }
+                });
+        },
+
+        saveHostname() {
+            const input = document.getElementById('diagHostnameInput');
+            const saveBtn = document.getElementById('diagHostnameSaveBtn');
+            const errEl = document.getElementById('diagHostnameError');
+            const okEl = document.getElementById('diagHostnameSuccess');
+            const okText = document.getElementById('diagHostnameSuccessText');
+            const okLink = document.getElementById('diagHostnameLink');
+            if (!input) {
+                return;
+            }
+
+            if (this.redirectTimer !== null) {
+                clearTimeout(this.redirectTimer);
+                this.redirectTimer = null;
+            }
+            if (errEl) {
+                errEl.hidden = true;
+                errEl.textContent = '';
+            }
+            if (okEl) {
+                okEl.hidden = true;
+            }
+
+            const hostname = input.value.trim();
+            if (this.saveCtrl) {
+                this.saveCtrl.abort();
+            }
+            const ctrl = new AbortController();
+            this.saveCtrl = ctrl;
+            const timer = setTimeout(() => ctrl.abort(), 4000);
+            if (saveBtn) {
+                saveBtn.disabled = true;
+            }
+
+            fetch('/api/hostname', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ hostname }),
+                signal: ctrl.signal,
+            })
+                .then((resp) =>
+                    resp
+                        .json()
+                        .catch(() => ({}))
+                        .then((body) => ({ ok: resp.ok, status: resp.status, body }))
+                )
+                .then(({ ok, status, body }) => {
+                    clearTimeout(timer);
+                    if (this.saveCtrl === ctrl) {
+                        this.saveCtrl = null;
+                    }
+                    if (!ok || !body || !body.ok) {
+                        const msg =
+                            body && typeof body.error === 'string' && body.error
+                                ? body.error
+                                : `Failed to save hostname (HTTP ${status}).`;
+                        if (errEl) {
+                            errEl.textContent = msg;
+                            errEl.hidden = false;
+                        }
+                        return;
+                    }
+
+                    const newHost =
+                        typeof body.hostname === 'string' ? body.hostname : hostname;
+                    const newUrl =
+                        typeof body.url === 'string' && body.url.startsWith('http://')
+                            ? body.url
+                            : `http://${newHost}.local/`;
+                    const prevHost = this.reportedHostname;
+                    this.reportedHostname = newHost;
+                    input.value = newHost;
+
+                    const isMdnsPage = window.location.hostname
+                        .toLowerCase()
+                        .endsWith('.local');
+                    const shouldRedirect =
+                        isMdnsPage &&
+                        prevHost !== '' &&
+                        newHost.toLowerCase() !== prevHost.toLowerCase();
+
+                    if (okText) {
+                        okText.textContent = shouldRedirect
+                            ? 'Hostname saved. Redirecting in 3 s to'
+                            : 'Hostname saved. Address:';
+                    }
+                    if (okLink) {
+                        okLink.href = newUrl;
+                        okLink.textContent = newUrl;
+                    }
+                    if (okEl) {
+                        okEl.hidden = false;
+                    }
+
+                    if (shouldRedirect) {
+                        this.redirectTimer = setTimeout(() => {
+                            this.redirectTimer = null;
+                            window.location.href = newUrl;
+                        }, 3000);
+                    }
+                })
+                .catch((err) => {
+                    clearTimeout(timer);
+                    if (this.saveCtrl === ctrl) {
+                        this.saveCtrl = null;
+                    }
+                    if (errEl) {
+                        errEl.textContent =
+                            err && err.name === 'AbortError'
+                                ? 'Hostname update timed out.'
+                                : 'Failed to reach controller.';
+                        errEl.hidden = false;
+                    }
+                })
+                .finally(() => {
+                    if (saveBtn) {
+                        saveBtn.disabled = false;
+                    }
+                });
+        },
+
+        copyBacktrace() {
+            const text = this.lastBacktraceText;
+            const btn = document.getElementById('diagCopyBtBtn');
+            if (!text) {
+                return;
+            }
+            const showCopied = () => {
+                if (!btn) {
+                    return;
+                }
+                btn.textContent = 'Copied';
+                if (this.copyResetTimer !== null) {
+                    clearTimeout(this.copyResetTimer);
+                }
+                this.copyResetTimer = setTimeout(() => {
+                    this.copyResetTimer = null;
+                    btn.textContent = 'Copy Backtrace';
+                }, 1500);
+            };
+
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                navigator.clipboard
+                    .writeText(text)
+                    .then(showCopied)
+                    .catch(() => this.fallbackCopyText(text, showCopied));
+            } else {
+                this.fallbackCopyText(text, showCopied);
+            }
+        },
+
+        fallbackCopyText(text, onDone) {
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                document.body.removeChild(ta);
+                if (onDone) {
+                    onDone();
+                }
+            } catch (_) {
+                /* Ignore clipboard failures on restricted browsers */
+            }
+        },
+    };
+
+    /* ====================================================================== *
      * 8. Application Bootstrap                                               *
      * ====================================================================== */
 
@@ -2563,6 +3145,7 @@
         AmpControls.init();
         BlindTestController.init();
         OtaController.init();
+        DiagController.init();
         AmpControls.syncBoostUi();
         Router.syncControlStates();
         WsClient.init();
