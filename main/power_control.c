@@ -40,6 +40,7 @@
 /* NVS storage for persisted power settings */
 #define POWER_NVS_NAMESPACE "power_cfg"
 #define POWER_NVS_KEY_ECO_SLEEP "eco_sleep"
+#define POWER_NVS_KEY_MODE "mode"
 
 /* Persistent noinit guard proving idle standby across clean software/EN resets;
  * cold power-on (invalid guards) or active relay/cooldown enforces 45 s cooldown. */
@@ -120,6 +121,34 @@ static esp_err_t save_eco_sleep_to_nvs(bool enable) {
     return err;
   }
   err = nvs_set_u8(hdl, POWER_NVS_KEY_ECO_SLEEP, enable ? 1U : 0U);
+  if (err == ESP_OK) {
+    err = nvs_commit(hdl);
+  }
+  nvs_close(hdl);
+  return err;
+}
+
+static power_mode_t load_power_mode_from_nvs(void) {
+  nvs_handle_t hdl = 0;
+  if (nvs_open(POWER_NVS_NAMESPACE, NVS_READONLY, &hdl) != ESP_OK) {
+    return POWER_MODE_AUTO;
+  }
+  uint8_t val = 0U;
+  esp_err_t err = nvs_get_u8(hdl, POWER_NVS_KEY_MODE, &val);
+  nvs_close(hdl);
+  if (err != ESP_OK) {
+    return POWER_MODE_AUTO;
+  }
+  return (power_mode_t)power_mode_from_stored_byte(val);
+}
+
+static esp_err_t save_power_mode_to_nvs(power_mode_t mode) {
+  nvs_handle_t hdl = 0;
+  esp_err_t err = nvs_open(POWER_NVS_NAMESPACE, NVS_READWRITE, &hdl);
+  if (err != ESP_OK) {
+    return err;
+  }
+  err = nvs_set_u8(hdl, POWER_NVS_KEY_MODE, (uint8_t)mode);
   if (err == ESP_OK) {
     err = nvs_commit(hdl);
   }
@@ -1018,9 +1047,11 @@ esp_err_t power_control_init(power_state_change_cb_t on_change, void *cb_ctx) {
   set_active_pm_locks(true);
 
   s_last_activity_ms = now_ms();
+  s_status.mode = load_power_mode_from_nvs();
   s_status.eco_sleep_enabled = load_eco_sleep_from_nvs();
   s_status.eco_sleep_active = false;
-  ESP_LOGI(TAG, "Eco Trigger Sleep NVS setting: %s",
+  ESP_LOGI(TAG, "Persisted power NVS settings: mode=%d, eco_sleep=%s",
+           (int)s_status.mode,
            s_status.eco_sleep_enabled ? "enabled" : "disabled");
   return ESP_OK;
 }
@@ -1037,8 +1068,10 @@ esp_err_t power_control_set_mode(power_mode_t mode) {
       (int)mode > (int)POWER_MODE_FORCE_OFF) {
     return ESP_ERR_INVALID_ARG;
   }
+  bool changed = false;
   if (s_power_mutex != NULL &&
       xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    changed = (s_status.mode != mode);
     s_status.mode = mode;
     s_last_activity_ms = now_ms();
     s_activity_seq++;
@@ -1048,6 +1081,13 @@ esp_err_t power_control_set_mode(power_mode_t mode) {
     xTaskNotifyGive(s_trigger_task_hdl);
   } else {
     notify_power_changed();
+  }
+  if (changed) {
+    esp_err_t err = save_power_mode_to_nvs(mode);
+    if (err != ESP_OK) {
+      ESP_LOGW(TAG, "Failed to persist power mode %d in NVS: %s", (int)mode,
+               esp_err_to_name(err));
+    }
   }
   return ESP_OK;
 }

@@ -92,6 +92,8 @@ static wifi_wake_activity_cb_t s_activity_cb = NULL;
 static void *s_activity_ctx = NULL;
 static wifi_network_ready_cb_t s_network_ready_cb = NULL;
 static void *s_network_ready_ctx = NULL;
+static wifi_boot_btn_cb_t s_boot_btn_cb = NULL;
+static void *s_boot_btn_ctx = NULL;
 
 static esp_timer_handle_t s_reconnect_timer = NULL;
 static esp_timer_handle_t s_ap_idle_timer = NULL;
@@ -1116,6 +1118,9 @@ static void wifi_worker_task(void *arg) {
         if (s_activity_cb != NULL) {
           s_activity_cb(s_activity_ctx);
         }
+        if (s_boot_btn_cb != NULL) {
+          s_boot_btn_cb(WIFI_BOOT_BTN_EVENT_PRESS, s_boot_btn_ctx);
+        }
       }
 
       if (!boot_reset_latched &&
@@ -1123,6 +1128,9 @@ static void wifi_worker_task(void *arg) {
         boot_reset_latched = true;
         ESP_LOGW(TAG, "BOOT button (GPIO 0) held for 5 s — resetting Wi-Fi "
                       "credentials!");
+        if (s_boot_btn_cb != NULL) {
+          s_boot_btn_cb(WIFI_BOOT_BTN_EVENT_HOLD_5S, s_boot_btn_ctx);
+        }
         (void)wifi_manager_reset_credentials();
       }
     } else {
@@ -1580,6 +1588,11 @@ void wifi_manager_register_network_ready_cb(wifi_network_ready_cb_t cb,
                                             void *ctx) {
   s_network_ready_cb = cb;
   s_network_ready_ctx = ctx;
+}
+
+void wifi_manager_register_boot_btn_cb(wifi_boot_btn_cb_t cb, void *ctx) {
+  s_boot_btn_cb = cb;
+  s_boot_btn_ctx = ctx;
 }
 
 void wifi_manager_notify_portal_activity(void) {

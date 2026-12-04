@@ -301,6 +301,14 @@ static void test_standby_wakeup_expected_levels_and_race_abort(void) {
                                                      p1_low, expected));
 }
 
+static void test_stored_power_mode_mapping(void) {
+  TEST_ASSERT_EQ_INT(power_mode_from_stored_byte(0U), 0);
+  TEST_ASSERT_EQ_INT(power_mode_from_stored_byte(1U), 1);
+  TEST_ASSERT_EQ_INT(power_mode_from_stored_byte(2U), 2);
+  TEST_ASSERT_EQ_INT(power_mode_from_stored_byte(3U), 0);
+  TEST_ASSERT_EQ_INT(power_mode_from_stored_byte(255U), 0);
+}
+
 int main(void) {
   RUN_TEST(test_trigger_priority_truth_table);
   RUN_TEST(test_debounce_glitch_rejection_and_1_to_3_fallback);
@@ -308,5 +316,6 @@ int main(void) {
   RUN_TEST(test_vbus_fault_blanking_debounce_and_relay_gating);
   RUN_TEST(test_vbus_fault_latched_shutoff_and_vbus_enable_gate);
   RUN_TEST(test_standby_wakeup_expected_levels_and_race_abort);
+  RUN_TEST(test_stored_power_mode_mapping);
   TEST_MAIN_END("test_power_logic");
 }

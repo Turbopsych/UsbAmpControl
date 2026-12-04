@@ -293,4 +293,12 @@ static inline bool power_compute_standby_expected_levels(
   return true;
 }
 
+/**
+ * @brief Map a persisted NVS mode byte (0=AUTO, 1=FORCE_ON, 2=FORCE_OFF) to a
+ *        valid mode value, defaulting any out-of-range byte to 0 (AUTO).
+ */
+static inline uint8_t power_mode_from_stored_byte(uint8_t raw) {
+  return (raw <= 2U) ? raw : 0U;
+}
+
 #endif  // POWER_LOGIC_H

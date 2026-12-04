@@ -65,6 +65,13 @@ static void on_wifi_network_ready(void *ctx) {
   }
 }
 
+static void on_boot_btn_event(wifi_boot_btn_event_t event, void *ctx) {
+  (void)ctx;
+  if (event == WIFI_BOOT_BTN_EVENT_HOLD_5S) {
+    (void)power_control_set_mode(POWER_MODE_AUTO);
+  }
+}
+
 static void confirm_ota_image_valid_once(void) {
 #if CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
   static bool s_ota_confirmed = false;
@@ -125,6 +132,7 @@ void app_main(void) {
   ESP_ERROR_CHECK(web_server_init());
   wifi_manager_register_activity_cb(on_wifi_wake_activity, NULL);
   wifi_manager_register_network_ready_cb(on_wifi_network_ready, NULL);
+  wifi_manager_register_boot_btn_cb(on_boot_btn_event, NULL);
 
   /* Elevate dispatcher priority above idle/mDNS so state broadcasts stay responsive */
   vTaskPrioritySet(NULL, TRIGGER_TASK_PRIORITY);
