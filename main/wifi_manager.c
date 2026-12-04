@@ -884,6 +884,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
         s_ignoring_intentional_disc = false;
       }
       xSemaphoreGive(s_wifi_mutex);
+      sync_no_ip_timer();
       return;
     }
 
@@ -893,6 +894,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
        * s_fail_reason or arming a competing reconnect. */
       s_ignoring_intentional_disc = false;
       xSemaphoreGive(s_wifi_mutex);
+      sync_no_ip_timer();
       return;
     }
     s_ignoring_intentional_disc = false;
@@ -1780,21 +1782,27 @@ static void wifi_worker_task(void *arg) {
            (s_has_saved_creds && (!s_ap_active || s_ap_sta_count == 0U)));
       xSemaphoreGive(s_wifi_mutex);
 
-      if (can_connect && xSemaphoreTake(s_scan_mutex, 0) == pdTRUE) {
-        bool radio_stopped = false;
-        xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-        radio_stopped = s_eco_suspended || s_unprov_ap_off;
-        if (!radio_stopped) {
-          s_ignoring_intentional_disc = false;
-        }
-        xSemaphoreGive(s_wifi_mutex);
-        if (!radio_stopped) {
-          esp_err_t err = esp_wifi_connect();
-          if (err != ESP_OK) {
-            schedule_connect_error_retry(err, "RECONNECT_STA");
+      if (can_connect) {
+        if (xSemaphoreTake(s_scan_mutex, 0) == pdTRUE) {
+          bool radio_stopped = false;
+          xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+          radio_stopped = s_eco_suspended || s_unprov_ap_off;
+          if (!radio_stopped) {
+            s_ignoring_intentional_disc = false;
           }
+          xSemaphoreGive(s_wifi_mutex);
+          if (!radio_stopped) {
+            esp_err_t err = esp_wifi_connect();
+            if (err != ESP_OK) {
+              schedule_connect_error_retry(err, "RECONNECT_STA");
+            }
+          }
+          xSemaphoreGive(s_scan_mutex);
+        } else if (s_reconnect_timer != NULL) {
+          (void)esp_timer_stop(s_reconnect_timer);
+          (void)esp_timer_start_once(
+              s_reconnect_timer, (uint64_t)WIFI_RECONNECT_INITIAL_MS * 1000ULL);
         }
-        xSemaphoreGive(s_scan_mutex);
       }
     }
   }
@@ -2344,6 +2352,7 @@ esp_err_t wifi_manager_scan_networks(wifi_scan_item_t *out_items,
     (void)esp_timer_stop(s_reconnect_timer);
     (void)esp_timer_start_once(s_reconnect_timer, (uint64_t)retry_ms * 1000ULL);
   }
+  sync_no_ip_timer();
 
   if (err != ESP_OK) {
     free(records);
