@@ -7,6 +7,7 @@ Usage:
 
 import argparse
 import datetime
+import http.client
 import json
 import sys
 import time
@@ -183,7 +184,14 @@ def main(argv: Optional[list] = None) -> int:
                 record["ok"] = True
                 record["diag"] = data
                 reset_increased = tracker.handle_sample(ts, data)
-            except (urllib.error.URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError) as exc:
+            except (
+                urllib.error.URLError,
+                http.client.HTTPException,
+                TimeoutError,
+                OSError,
+                ValueError,
+                json.JSONDecodeError,
+            ) as exc:
                 err_msg = str(exc)
                 record["ok"] = False
                 record["error"] = err_msg
