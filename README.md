@@ -141,6 +141,26 @@ If the controller suffers **3 consecutive abnormal resets** (panic, interrupt/ta
 
 `main/liveness.c` runs a Core 0 task (`liveness`, priority `6`, `3072 B` stack) starting 30 s after boot. It probes `main` (10 s limit), `trigger_monitor` (10 s), `usb_driver` (15 s), `usb_host` (15 s), `wifi_mgr` (60 s), and `httpd` (300 s, safely above the 120 s OTA upload deadline) every **10 s** while the relay is ON and every **60 s** while OFF (preserving Tickless Light Sleep). The `httpd` wake-up is sent by the `main` task (via `EVENT_BIT_LIVENESS_HTTPD`, so `liveness` never blocks on lwIP/sockets) and repeated every **60 s** while unanswered. If any supervised task fails to advance its loop counter before its deadline, `liveness` logs the offending task and calls `abort()` so the flash core dump captures the deadlock state.
 
+### Trigger Webhooks
+
+Each of the three 12V trigger inputs (`GPIO 1`, `GPIO 2`, and `GPIO 42`) has two configurable LAN webhooks — **on** (input becomes active) and **off** (input becomes inactive) — for **six hooks** total (`Trigger 1 on` through `Trigger 3 off`), stored in NVS namespace `"hook_cfg"` and configured via the **Webhooks** view in the Web UI footer (or the LAN-only `/api/webhooks` and `/api/webhooks/test` endpoints).
+
+- **Event Source & Request Format:** Hooks follow the independent 3-sample (`3 × 25 ms`) debounced state of each trigger input rather than the priority-encoded active preset. They fire in every power mode (`Auto`, `Force On`, `Force Off`), during crash-loop lockout, and during OTA uploads. At boot, all inputs start inactive so an input already held active fires its on-hook once debounced (boot never fires an off-hook). If multiple inputs change in the same debounce step, off-events are queued first and on-events second, each in ascending trigger order.
+  - **Accepted URLs:** `http://<host>[:<port>][<path and query>]`, 1–256 printable ASCII bytes (`0x21`–`0x7E`, no `#`), lowercase `http://` scheme, lowercase host (`a-z`, `0-9`, `.`, `-`), optional port `1`–`65535` (default `80`).
+  - **Request:** Plain HTTP/1.1 `GET` over IPv4 without a body, sending `Host: <host>[:<port>]` (`:<port>` only when explicit in the URL), `User-Agent: UsbAmpControl`, and `Connection: close`. Redirects are not followed; only the response status line is read before closing.
+- **Example (Shelly Gen2 Smart Switch):**
+  - **Trigger 1 on:** `http://<ip>/rpc/Switch.Set?id=0&on=true`
+  - **Trigger 1 off:** `http://<ip>/rpc/Switch.Set?id=0&on=false`
+- **Delivery & Limits:**
+  - Single sender task (`webhook`) with an **8-event FIFO queue** (events arriving while full are dropped and counted in `stats.dropped`).
+  - **5 s** total time limit per attempt covering TCP connect, request send, and reading the 12-byte HTTP status prefix (lwIP name resolution runs before the deadline starts).
+  - HTTP status **200–299** counts as success. Only attempts that end without an HTTP status (transport/timeout errors) are retried: at most **3 attempts** total with **2 s** and **8 s** waits. Non-2xx HTTP statuses and DNS resolution failures stop after one attempt.
+  - **60 s event age limit:** No attempt starts once an event is 60 s old (allows delivery after Eco Trigger Sleep Wi-Fi reconnect while discarding stale events).
+  - The Web UI **Test** button queues the same HTTP `GET` request on demand and works even for a disabled hook as long as a URL is saved. Neither hook delivery nor `GET /api/webhooks` inhibits Eco Trigger Sleep.
+- **Authentication:** Webhooks carry no credentials; targets requiring HTTP authentication or login return a non-2xx status and fail.
+- **Idempotency / Repeats:** If a target's response is lost in transit, the retry mechanism can deliver the same hook more than once. Use explicit on/off endpoints (such as `on=true` / `on=false`) rather than toggle endpoints.
+- **Visibility:** Configured URLs (including any query tokens) are never written to serial logs or `/api/diag`, but any client on the LAN can read them via `GET /api/webhooks` or the **Webhooks** view (rejected while the Setup AP is active).
+
 ---
 
 ## Architecture Overview
