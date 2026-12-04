@@ -25,6 +25,7 @@
 #include "nvs_flash.h"
 #include "usb_driver.h"
 #include "web_server.h"
+#include "webhook.h"
 #include "wifi_manager.h"
 
 /* Timing constants */
@@ -497,6 +498,10 @@ static void trigger_monitor_task(void *arg) {
   uint8_t debounced_trigger = 0U;
   uint8_t candidate_trigger = raw_boot;
   uint8_t stable_samples = (raw_boot == 0U) ? TRIGGER_DEBOUNCE_SAMPLES : 1U;
+  uint8_t debounced_hook_mask = 0U;
+  uint8_t candidate_hook_mask = power_trigger_mask_from_levels(sampled_levels);
+  uint8_t hook_stable_samples =
+      (candidate_hook_mask == 0U) ? TRIGGER_DEBOUNCE_SAMPLES : 1U;
   bool multi_trigger_logged = false;
 
   bool relay_on = power_control_is_powered_on();
@@ -573,6 +578,27 @@ static void trigger_monitor_task(void *arg) {
       (void)power_debounce_step(raw_trigger, TRIGGER_DEBOUNCE_SAMPLES,
                                 &debounced_trigger, &candidate_trigger,
                                 &stable_samples);
+
+      uint8_t prev_hook_mask = debounced_hook_mask;
+      uint8_t raw_hook_mask = power_trigger_mask_from_levels(sampled_levels);
+      (void)power_debounce_step(raw_hook_mask, TRIGGER_DEBOUNCE_SAMPLES,
+                                &debounced_hook_mask, &candidate_hook_mask,
+                                &hook_stable_samples);
+      if (debounced_hook_mask != prev_hook_mask) {
+        uint8_t cleared_mask =
+            (uint8_t)(prev_hook_mask & ~debounced_hook_mask);
+        uint8_t set_mask = (uint8_t)(debounced_hook_mask & ~prev_hook_mask);
+        for (uint8_t i = 0U; i < 3U; i++) {
+          if ((cleared_mask & (uint8_t)(1U << i)) != 0U) {
+            webhook_notify_trigger((uint8_t)(i + 1U), false);
+          }
+        }
+        for (uint8_t i = 0U; i < 3U; i++) {
+          if ((set_mask & (uint8_t)(1U << i)) != 0U) {
+            webhook_notify_trigger((uint8_t)(i + 1U), true);
+          }
+        }
+      }
     }
 
     power_mode_t mode = power_control_get_mode();
@@ -886,6 +912,7 @@ static void trigger_monitor_task(void *arg) {
         (current_state == POWER_STATE_OFF) &&
         !ota_active &&
         (stable_samples >= TRIGGER_DEBOUNCE_SAMPLES) &&
+        (hook_stable_samples >= TRIGGER_DEBOUNCE_SAMPLES) &&
         (eff_mode != POWER_MODE_FORCE_ON) &&
         (eff_mode != POWER_MODE_AUTO || debounced_trigger == 0U);
 
