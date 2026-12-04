@@ -631,6 +631,156 @@
             </div>
         </div>
 
+        <!-- Trigger Webhooks View -->
+        <div id="webhookView" style="display:none;">
+            <h2>Trigger Webhooks</h2>
+
+            <div class="btn-group diag-top-actions">
+                <button id="webhookRefreshBtn" type="button" class="primary-btn">Refresh</button>
+                <button id="webhookBackBtn" type="button" class="nav-btn">Back to Main Control</button>
+            </div>
+
+            <p id="webhookErrorMsg" class="validation-error" role="alert" hidden></p>
+            <p id="webhookStats" class="webhook-stats" hidden></p>
+
+            <div class="control-group">
+                <h3>Trigger 1</h3>
+                <div class="webhook-row" data-trigger="1" data-event="on">
+                    <div class="webhook-row-head">
+                        <span class="webhook-row-label">Trigger 1 on</span>
+                        <label class="webhook-toggle">
+                            <input type="checkbox" id="webhookEnabled_1_on">
+                            <span>Enabled</span>
+                        </label>
+                    </div>
+                    <div class="webhook-row-controls">
+                        <input type="text" id="webhookUrl_1_on" class="webhook-url-input" maxlength="256"
+                            autocomplete="off" autocapitalize="none" spellcheck="false"
+                            placeholder="http://192.168.1.50/rpc/Switch.Set?id=0&amp;on=true"
+                            aria-label="Trigger 1 on URL">
+                        <div class="webhook-row-actions">
+                            <button type="button" id="webhookSave_1_on" class="primary-btn webhook-action-btn">Save</button>
+                            <button type="button" id="webhookTest_1_on" class="nav-btn webhook-action-btn">Test</button>
+                        </div>
+                    </div>
+                    <p id="webhookStatus_1_on" class="webhook-status">Never sent</p>
+                    <p id="webhookMsg_1_on" class="webhook-row-msg" role="status" aria-live="polite" hidden></p>
+                </div>
+
+                <div class="webhook-row" data-trigger="1" data-event="off">
+                    <div class="webhook-row-head">
+                        <span class="webhook-row-label">Trigger 1 off</span>
+                        <label class="webhook-toggle">
+                            <input type="checkbox" id="webhookEnabled_1_off">
+                            <span>Enabled</span>
+                        </label>
+                    </div>
+                    <div class="webhook-row-controls">
+                        <input type="text" id="webhookUrl_1_off" class="webhook-url-input" maxlength="256"
+                            autocomplete="off" autocapitalize="none" spellcheck="false"
+                            placeholder="http://192.168.1.50/rpc/Switch.Set?id=0&amp;on=false"
+                            aria-label="Trigger 1 off URL">
+                        <div class="webhook-row-actions">
+                            <button type="button" id="webhookSave_1_off" class="primary-btn webhook-action-btn">Save</button>
+                            <button type="button" id="webhookTest_1_off" class="nav-btn webhook-action-btn">Test</button>
+                        </div>
+                    </div>
+                    <p id="webhookStatus_1_off" class="webhook-status">Never sent</p>
+                    <p id="webhookMsg_1_off" class="webhook-row-msg" role="status" aria-live="polite" hidden></p>
+                </div>
+            </div>
+
+            <div class="control-group">
+                <h3>Trigger 2</h3>
+                <div class="webhook-row" data-trigger="2" data-event="on">
+                    <div class="webhook-row-head">
+                        <span class="webhook-row-label">Trigger 2 on</span>
+                        <label class="webhook-toggle">
+                            <input type="checkbox" id="webhookEnabled_2_on">
+                            <span>Enabled</span>
+                        </label>
+                    </div>
+                    <div class="webhook-row-controls">
+                        <input type="text" id="webhookUrl_2_on" class="webhook-url-input" maxlength="256"
+                            autocomplete="off" autocapitalize="none" spellcheck="false"
+                            placeholder="http://host/path" aria-label="Trigger 2 on URL">
+                        <div class="webhook-row-actions">
+                            <button type="button" id="webhookSave_2_on" class="primary-btn webhook-action-btn">Save</button>
+                            <button type="button" id="webhookTest_2_on" class="nav-btn webhook-action-btn">Test</button>
+                        </div>
+                    </div>
+                    <p id="webhookStatus_2_on" class="webhook-status">Never sent</p>
+                    <p id="webhookMsg_2_on" class="webhook-row-msg" role="status" aria-live="polite" hidden></p>
+                </div>
+
+                <div class="webhook-row" data-trigger="2" data-event="off">
+                    <div class="webhook-row-head">
+                        <span class="webhook-row-label">Trigger 2 off</span>
+                        <label class="webhook-toggle">
+                            <input type="checkbox" id="webhookEnabled_2_off">
+                            <span>Enabled</span>
+                        </label>
+                    </div>
+                    <div class="webhook-row-controls">
+                        <input type="text" id="webhookUrl_2_off" class="webhook-url-input" maxlength="256"
+                            autocomplete="off" autocapitalize="none" spellcheck="false"
+                            placeholder="http://host/path" aria-label="Trigger 2 off URL">
+                        <div class="webhook-row-actions">
+                            <button type="button" id="webhookSave_2_off" class="primary-btn webhook-action-btn">Save</button>
+                            <button type="button" id="webhookTest_2_off" class="nav-btn webhook-action-btn">Test</button>
+                        </div>
+                    </div>
+                    <p id="webhookStatus_2_off" class="webhook-status">Never sent</p>
+                    <p id="webhookMsg_2_off" class="webhook-row-msg" role="status" aria-live="polite" hidden></p>
+                </div>
+            </div>
+
+            <div class="control-group">
+                <h3>Trigger 3</h3>
+                <div class="webhook-row" data-trigger="3" data-event="on">
+                    <div class="webhook-row-head">
+                        <span class="webhook-row-label">Trigger 3 on</span>
+                        <label class="webhook-toggle">
+                            <input type="checkbox" id="webhookEnabled_3_on">
+                            <span>Enabled</span>
+                        </label>
+                    </div>
+                    <div class="webhook-row-controls">
+                        <input type="text" id="webhookUrl_3_on" class="webhook-url-input" maxlength="256"
+                            autocomplete="off" autocapitalize="none" spellcheck="false"
+                            placeholder="http://host/path" aria-label="Trigger 3 on URL">
+                        <div class="webhook-row-actions">
+                            <button type="button" id="webhookSave_3_on" class="primary-btn webhook-action-btn">Save</button>
+                            <button type="button" id="webhookTest_3_on" class="nav-btn webhook-action-btn">Test</button>
+                        </div>
+                    </div>
+                    <p id="webhookStatus_3_on" class="webhook-status">Never sent</p>
+                    <p id="webhookMsg_3_on" class="webhook-row-msg" role="status" aria-live="polite" hidden></p>
+                </div>
+
+                <div class="webhook-row" data-trigger="3" data-event="off">
+                    <div class="webhook-row-head">
+                        <span class="webhook-row-label">Trigger 3 off</span>
+                        <label class="webhook-toggle">
+                            <input type="checkbox" id="webhookEnabled_3_off">
+                            <span>Enabled</span>
+                        </label>
+                    </div>
+                    <div class="webhook-row-controls">
+                        <input type="text" id="webhookUrl_3_off" class="webhook-url-input" maxlength="256"
+                            autocomplete="off" autocapitalize="none" spellcheck="false"
+                            placeholder="http://host/path" aria-label="Trigger 3 off URL">
+                        <div class="webhook-row-actions">
+                            <button type="button" id="webhookSave_3_off" class="primary-btn webhook-action-btn">Save</button>
+                            <button type="button" id="webhookTest_3_off" class="nav-btn webhook-action-btn">Test</button>
+                        </div>
+                    </div>
+                    <p id="webhookStatus_3_off" class="webhook-status">Never sent</p>
+                    <p id="webhookMsg_3_off" class="webhook-row-msg" role="status" aria-live="polite" hidden></p>
+                </div>
+            </div>
+        </div>
+
         <footer id="appFooter" class="app-footer">
             <a id="wifiSetupLink" href="/setup" class="wifi-setup-link">
                 <svg class="wifi-icon" viewBox="0 0 24 24" width="15" height="15" fill="none"
@@ -660,6 +810,15 @@
                     <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
                 </svg>
                 <span>Diagnostics</span>
+            </button>
+            <button id="openWebhookViewBtn" type="button" class="wifi-setup-link footer-link-btn">
+                <svg class="wifi-icon" viewBox="0 0 24 24" width="15" height="15" fill="none"
+                    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                    aria-hidden="true">
+                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+                </svg>
+                <span>Webhooks</span>
             </button>
         </footer>
 

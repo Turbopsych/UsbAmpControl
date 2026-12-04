@@ -18,6 +18,7 @@
 #include "power_control.h"
 #include "usb_driver.h"
 #include "web_server.h"
+#include "webhook.h"
 #include "wifi_manager.h"
 
 #define USB_LIB_TASK_PRIORITY 4
@@ -84,6 +85,7 @@ static void on_wifi_wake_activity(void *ctx) {
 
 static void on_wifi_network_ready(void *ctx) {
   (void)ctx;
+  webhook_notify_network_ready();
   if (s_main_task_hdl != NULL) {
     xTaskNotify(s_main_task_hdl, EVENT_BIT_NET_READY, eSetBits);
   }
@@ -163,6 +165,7 @@ void app_main(void) {
   ESP_ERROR_CHECK(power_control_init(on_power_state_changed, NULL));
   ESP_ERROR_CHECK(blind_test_init(on_blind_test_changed, NULL));
   ESP_ERROR_CHECK(web_server_init());
+  ESP_ERROR_CHECK(webhook_init());
   wifi_manager_register_activity_cb(on_wifi_wake_activity, NULL);
   wifi_manager_register_network_ready_cb(on_wifi_network_ready, NULL);
   wifi_manager_register_boot_btn_cb(on_boot_btn_event, NULL);
@@ -182,6 +185,7 @@ void app_main(void) {
 
   ESP_ERROR_CHECK(wifi_manager_init_and_start());
   ESP_ERROR_CHECK(web_server_start());
+  ESP_ERROR_CHECK(webhook_start());
   ESP_ERROR_CHECK(usb_driver_start(USB_LIB_TASK_PRIORITY,
                                    USB_CLASS_TASK_PRIORITY, USB_CORE_ID));
   ESP_ERROR_CHECK(power_control_start(TRIGGER_TASK_PRIORITY, CONTROL_CORE_ID));

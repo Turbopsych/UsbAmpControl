@@ -391,6 +391,32 @@ static void test_crash_lockout_boot_table(void) {
   TEST_ASSERT(!lockout);
 }
 
+static void test_trigger_mask_from_levels_and_debounce(void) {
+  const int l_none[3] = {1, 1, 1};
+  const int l_t1[3] = {0, 1, 1};
+  const int l_t2[3] = {1, 0, 1};
+  const int l_t3[3] = {1, 1, 0};
+  const int l_all[3] = {0, 0, 0};
+
+  TEST_ASSERT_EQ_INT(power_trigger_mask_from_levels(l_none), 0);
+  TEST_ASSERT_EQ_INT(power_trigger_mask_from_levels(l_t1), 1);
+  TEST_ASSERT_EQ_INT(power_trigger_mask_from_levels(l_t2), 2);
+  TEST_ASSERT_EQ_INT(power_trigger_mask_from_levels(l_t3), 4);
+  TEST_ASSERT_EQ_INT(power_trigger_mask_from_levels(l_all), 7);
+  TEST_ASSERT_EQ_INT(power_trigger_mask_from_levels(NULL), 0);
+
+  uint8_t debounced = 0U;
+  uint8_t candidate = 0U;
+  uint8_t stable = 3U;
+
+  TEST_ASSERT_EQ_INT(
+      power_debounce_step(3U, 3U, &debounced, &candidate, &stable), 0);
+  TEST_ASSERT_EQ_INT(
+      power_debounce_step(3U, 3U, &debounced, &candidate, &stable), 0);
+  TEST_ASSERT_EQ_INT(
+      power_debounce_step(3U, 3U, &debounced, &candidate, &stable), 3);
+}
+
 int main(void) {
   RUN_TEST(test_trigger_priority_truth_table);
   RUN_TEST(test_debounce_glitch_rejection_and_1_to_3_fallback);
@@ -401,5 +427,6 @@ int main(void) {
   RUN_TEST(test_stored_power_mode_mapping);
   RUN_TEST(test_wifi_ps_policy_table);
   RUN_TEST(test_crash_lockout_boot_table);
+  RUN_TEST(test_trigger_mask_from_levels_and_debounce);
   TEST_MAIN_END("test_power_logic");
 }

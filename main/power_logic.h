@@ -60,6 +60,23 @@ static inline uint8_t power_debounce_step(uint8_t raw_trigger,
   return *inout_debounced;
 }
 
+/**
+ * @brief Encode active-low GPIO levels for the 3 trigger inputs into a 3-bit mask.
+ *        Bit i is set when levels[i] == 0. Returns 0 for NULL.
+ */
+static inline uint8_t power_trigger_mask_from_levels(const int levels[3]) {
+  if (levels == NULL) {
+    return 0U;
+  }
+  uint8_t mask = 0U;
+  for (size_t i = 0U; i < 3U; i++) {
+    if (levels[i] == 0) {
+      mask |= (uint8_t)(1U << i);
+    }
+  }
+  return mask;
+}
+
 /* Integrity-checked noinit state proving that the relay was OFF with no
  * cooldown pending across clean software or EN/RTS resets; cold power-on
  * (invalid guards) or any active flag enforces the 45 s SMPS/Vaux cooldown. */

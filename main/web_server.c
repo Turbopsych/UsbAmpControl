@@ -24,16 +24,18 @@
 #include "sdkconfig.h"
 #include "utf8_sanitize.h"
 #include "web_security.h"
+#include "webhook.h"
 #include "wifi_manager.h"
 
 #define HTTPD_SERVER_CORE_ID 0
 #define HTTPD_SERVER_STACK_SIZE 8192
 #define HTTPD_DESIRED_OPEN_SOCKETS 10
-#define HTTPD_MAX_URI_HANDLERS 24
+#define HTTPD_MAX_URI_HANDLERS 28
 #define MAX_WS_CLIENTS 6
 #define WS_MAX_RX_FRAME_LEN 256
 #define WS_MAX_CONTROL_FRAME_LEN 125
 #define WIFI_API_MAX_BODY_LEN 512
+#define WEBHOOK_API_MAX_BODY_LEN 1024U
 #define RECV_BODY_MAX_TIMEOUTS 2U
 #define RECV_BODY_DEADLINE_US (10LL * 1000000LL)
 #define OTA_RX_BUF_SIZE 4096U
@@ -1662,6 +1664,264 @@ static esp_err_t hostname_post_handler(httpd_req_t *req) {
   return send_json_response(req, "200 OK", resp);
 }
 
+static bool parse_webhook_selector(const cJSON *root, uint8_t *out_trigger,
+                                   bool *out_active) {
+  const cJSON *trigger_item = cJSON_GetObjectItem(root, "trigger");
+  const cJSON *event_item = cJSON_GetObjectItem(root, "event");
+  int trigger_val = 0;
+  if (!cJSON_IsNumber(trigger_item) ||
+      !web_parse_bounded_double_int(trigger_item->valuedouble, 1,
+                                    (int)WEBHOOK_TRIGGER_COUNT, &trigger_val)) {
+    return false;
+  }
+  if (!cJSON_IsString(event_item) || event_item->valuestring == NULL) {
+    return false;
+  }
+  bool active = false;
+  if (strcmp(event_item->valuestring, "on") == 0) {
+    active = true;
+  } else if (strcmp(event_item->valuestring, "off") == 0) {
+    active = false;
+  } else {
+    return false;
+  }
+  *out_trigger = (uint8_t)trigger_val;
+  *out_active = active;
+  return true;
+}
+
+static esp_err_t webhooks_get_handler(httpd_req_t *req) {
+  if (validate_lan_http_api_request(req, false) != ESP_OK) {
+    return ESP_FAIL;
+  }
+
+  /* Intentionally does NOT call power_control_notify_activity(). */
+  webhook_status_t status;
+  webhook_get_status(&status);
+  int64_t now_us = esp_timer_get_time();
+
+  cJSON *root = cJSON_CreateObject();
+  cJSON *hooks = cJSON_CreateArray();
+  cJSON *stats = cJSON_CreateObject();
+  if (root == NULL || hooks == NULL || stats == NULL) {
+    cJSON_Delete(root);
+    cJSON_Delete(hooks);
+    cJSON_Delete(stats);
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Out of memory");
+  }
+
+  cJSON_AddNumberToObject(root, "url_max_len", (double)WEBHOOK_URL_MAX_LEN);
+  cJSON_AddItemToObject(root, "hooks", hooks);
+  cJSON_AddItemToObject(root, "stats", stats);
+
+  for (uint8_t trigger = 1U; trigger <= WEBHOOK_TRIGGER_COUNT; trigger++) {
+    for (int active_i = 1; active_i >= 0; active_i--) {
+      bool active = (active_i != 0);
+      int idx = webhook_hook_index(trigger, active);
+      webhook_config_t cfg;
+      memset(&cfg, 0, sizeof(cfg));
+      (void)webhook_get_config(trigger, active, &cfg);
+
+      cJSON *item = cJSON_CreateObject();
+      if (item == NULL) {
+        cJSON_Delete(root);
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                                   "Out of memory");
+      }
+      cJSON_AddNumberToObject(item, "trigger", (double)trigger);
+      cJSON_AddStringToObject(item, "event", active ? "on" : "off");
+      cJSON_AddBoolToObject(item, "enabled", cfg.enabled);
+      cJSON_AddStringToObject(item, "url", cfg.url);
+
+      const webhook_result_t *res =
+          (idx >= 0 && idx < (int)WEBHOOK_HOOK_COUNT) ? &status.last[idx] : NULL;
+      if (res != NULL && res->has_result) {
+        cJSON *last = cJSON_CreateObject();
+        if (last == NULL) {
+          cJSON_Delete(item);
+          cJSON_Delete(root);
+          return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                                     "Out of memory");
+        }
+        int64_t age_s = (now_us > res->timestamp_us)
+                            ? ((now_us - res->timestamp_us) / 1000000LL)
+                            : 0LL;
+        cJSON_AddNumberToObject(last, "age_s", (double)age_s);
+        cJSON_AddBoolToObject(last, "ok", res->ok);
+        cJSON_AddNumberToObject(last, "http_status", (double)res->http_status);
+        cJSON_AddStringToObject(last, "error", res->error);
+        cJSON_AddNumberToObject(last, "attempts", (double)res->attempts);
+        cJSON_AddItemToObject(item, "last", last);
+      } else {
+        cJSON_AddNullToObject(item, "last");
+      }
+
+      cJSON_AddItemToArray(hooks, item);
+    }
+  }
+
+  cJSON_AddNumberToObject(stats, "sent", (double)status.sent);
+  cJSON_AddNumberToObject(stats, "failed", (double)status.failed);
+  cJSON_AddNumberToObject(stats, "dropped", (double)status.dropped);
+  return send_json_response(req, "200 OK", root);
+}
+
+static esp_err_t webhooks_post_handler(httpd_req_t *req) {
+  if (validate_lan_http_api_request(req, true) != ESP_OK) {
+    return ESP_FAIL;
+  }
+
+  char content_type[64] = {0};
+  if (httpd_req_get_hdr_value_str(req, "Content-Type", content_type,
+                                  sizeof(content_type)) != ESP_OK ||
+      strncasecmp(content_type, "application/json", 16) != 0) {
+    return send_json_error_closing(req, "400 Bad Request",
+                                   "Content-Type must be application/json.");
+  }
+
+  if (req->content_len == 0 || req->content_len > WEBHOOK_API_MAX_BODY_LEN) {
+    return send_json_error_closing(req, "400 Bad Request",
+                                   "Invalid webhook request size.");
+  }
+
+  char body[WEBHOOK_API_MAX_BODY_LEN + 1U];
+  esp_err_t recv_err = recv_bounded_body(req, body, WEBHOOK_API_MAX_BODY_LEN);
+  if (recv_err != ESP_OK) {
+    return send_json_error_closing(
+        req,
+        (recv_err == ESP_ERR_TIMEOUT) ? "408 Request Timeout"
+                                      : "400 Bad Request",
+        "Failed to read request body.");
+  }
+
+  cJSON *root = cJSON_Parse(body);
+  if (!cJSON_IsObject(root)) {
+    cJSON_Delete(root);
+    return send_json_error(req, "400 Bad Request", "Malformed JSON body.");
+  }
+
+  uint8_t trigger = 0U;
+  bool active = false;
+  if (!parse_webhook_selector(root, &trigger, &active)) {
+    cJSON_Delete(root);
+    return send_json_error(
+        req, "400 Bad Request",
+        "Expected trigger (1-3) and event (\"on\" or \"off\").");
+  }
+
+  const cJSON *enabled_item = cJSON_GetObjectItem(root, "enabled");
+  const cJSON *url_item = cJSON_GetObjectItem(root, "url");
+  if (!cJSON_IsBool(enabled_item) || !cJSON_IsString(url_item) ||
+      url_item->valuestring == NULL) {
+    cJSON_Delete(root);
+    return send_json_error(req, "400 Bad Request",
+                           "Expected boolean enabled and string url.");
+  }
+
+  bool enabled = cJSON_IsTrue(enabled_item);
+  bool empty_url = (url_item->valuestring[0] == '\0');
+  esp_err_t err =
+      webhook_set_config(trigger, active, enabled, url_item->valuestring);
+  cJSON_Delete(root);
+
+  if (err == ESP_ERR_INVALID_ARG) {
+    if (enabled && empty_url) {
+      return send_json_error(req, "400 Bad Request",
+                             "An enabled webhook requires a URL.");
+    }
+    return send_json_error(
+        req, "400 Bad Request",
+        "Invalid URL. Expected http://<host>[:<port>][<path>] with lowercase "
+        "host, at most 256 characters, and no '#'.");
+  }
+  if (err != ESP_OK) {
+    return send_json_error(req, "500 Internal Server Error",
+                           "Failed to persist webhook.");
+  }
+
+  power_control_notify_activity();
+  wifi_manager_notify_client_activity();
+
+  cJSON *resp = cJSON_CreateObject();
+  if (resp == NULL) {
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Out of memory");
+  }
+  cJSON_AddBoolToObject(resp, "ok", true);
+  return send_json_response(req, "200 OK", resp);
+}
+
+static esp_err_t webhooks_test_post_handler(httpd_req_t *req) {
+  if (validate_lan_http_api_request(req, true) != ESP_OK) {
+    return ESP_FAIL;
+  }
+
+  char content_type[64] = {0};
+  if (httpd_req_get_hdr_value_str(req, "Content-Type", content_type,
+                                  sizeof(content_type)) != ESP_OK ||
+      strncasecmp(content_type, "application/json", 16) != 0) {
+    return send_json_error_closing(req, "400 Bad Request",
+                                   "Content-Type must be application/json.");
+  }
+
+  if (req->content_len == 0 || req->content_len > WEBHOOK_API_MAX_BODY_LEN) {
+    return send_json_error_closing(req, "400 Bad Request",
+                                   "Invalid webhook test request size.");
+  }
+
+  char body[WEBHOOK_API_MAX_BODY_LEN + 1U];
+  esp_err_t recv_err = recv_bounded_body(req, body, WEBHOOK_API_MAX_BODY_LEN);
+  if (recv_err != ESP_OK) {
+    return send_json_error_closing(
+        req,
+        (recv_err == ESP_ERR_TIMEOUT) ? "408 Request Timeout"
+                                      : "400 Bad Request",
+        "Failed to read request body.");
+  }
+
+  cJSON *root = cJSON_Parse(body);
+  if (!cJSON_IsObject(root)) {
+    cJSON_Delete(root);
+    return send_json_error(req, "400 Bad Request", "Malformed JSON body.");
+  }
+
+  uint8_t trigger = 0U;
+  bool active = false;
+  if (!parse_webhook_selector(root, &trigger, &active)) {
+    cJSON_Delete(root);
+    return send_json_error(
+        req, "400 Bad Request",
+        "Expected trigger (1-3) and event (\"on\" or \"off\").");
+  }
+  cJSON_Delete(root);
+
+  esp_err_t err = webhook_test(trigger, active);
+  if (err == ESP_ERR_INVALID_STATE) {
+    return send_json_error(req, "400 Bad Request",
+                           "Webhook has no URL configured.");
+  }
+  if (err == ESP_ERR_NO_MEM) {
+    return send_json_error(req, "503 Service Unavailable",
+                           "Webhook queue is full.");
+  }
+  if (err != ESP_OK) {
+    return send_json_error(req, "400 Bad Request",
+                           "Failed to queue webhook test.");
+  }
+
+  power_control_notify_activity();
+  wifi_manager_notify_client_activity();
+
+  cJSON *resp = cJSON_CreateObject();
+  if (resp == NULL) {
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Out of memory");
+  }
+  cJSON_AddBoolToObject(resp, "ok", true);
+  return send_json_response(req, "200 OK", resp);
+}
+
 static esp_err_t ota_upload_post_handler(httpd_req_t *req) {
   if (validate_lan_http_api_request(req, true) != ESP_OK) {
     return ESP_FAIL;
@@ -2132,6 +2392,15 @@ esp_err_t web_server_start(void) {
       {.uri = "/api/hostname",
        .method = HTTP_POST,
        .handler = hostname_post_handler},
+      {.uri = "/api/webhooks",
+       .method = HTTP_GET,
+       .handler = webhooks_get_handler},
+      {.uri = "/api/webhooks",
+       .method = HTTP_POST,
+       .handler = webhooks_post_handler},
+      {.uri = "/api/webhooks/test",
+       .method = HTTP_POST,
+       .handler = webhooks_test_post_handler},
       {.uri = "/api/ota/upload",
        .method = HTTP_POST,
        .handler = ota_upload_post_handler},

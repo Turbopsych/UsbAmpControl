@@ -11,6 +11,9 @@ idf_component_register(
     "diag.c"
     "liveness.c"
     "web_server.c"
+    "webhook_http.c"
+    "webhook_client.c"
+    "webhook.c"
   INCLUDE_DIRS "."
   EMBED_TXTFILES
     "index.html"

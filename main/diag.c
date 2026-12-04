@@ -172,7 +172,7 @@ static void add_stack_margins(cJSON *root) {
   static const char *const k_task_names[] = {
       "main",   "trigger_monitor", "usb_host", "usb_driver", "wifi_mgr",
       "blind_test", "httpd",       "sys_evt",  "esp_timer",  "tiT",
-      "wifi",   "mdns",            "liveness",
+      "wifi",   "mdns",            "liveness", "webhook",
   };
 
   TaskHandle_t self_hdl = xTaskGetCurrentTaskHandle();
