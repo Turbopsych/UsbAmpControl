@@ -104,6 +104,12 @@ void app_main(void) {
   /* Hold GPIO 14 mains relay low immediately and inspect warm-reset state */
   power_control_early_gpio_init();
 
+#if CONFIG_IDF_TARGET_ESP32S3 && !CONFIG_SPIRAM
+  /* PSRAM chip-select (SPICS1). ESP-IDF keeps it pulled up in light sleep only
+   * when CONFIG_SPIRAM=y; without this it floats while the chip sleeps. */
+  (void)gpio_sleep_set_pull_mode(GPIO_NUM_26, GPIO_PULLUP_ONLY);
+#endif
+
   /* Initialize NVS early so both power_control and wifi_manager can load cfg */
   esp_err_t nvs_err = nvs_flash_init();
   if (nvs_err == ESP_ERR_NVS_NO_FREE_PAGES ||
