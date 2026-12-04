@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_core_dump.h"
 #include "esp_err.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -20,6 +21,7 @@
 #include "power_control.h"
 #include "sdkconfig.h"
 #include "usb_driver.h"
+#include "utf8_sanitize.h"
 #include "wifi_manager.h"
 
 #define DIAG_NVS_NAMESPACE "diag"
@@ -272,6 +274,54 @@ cJSON *diag_build_json(bool include_pm) {
   cJSON *net = cJSON_AddObjectToObject(root, "net");
   if (net != NULL) {
     cJSON_AddStringToObject(net, "hostname", WIFI_MDNS_HOSTNAME);
+  }
+
+  cJSON *coredump = cJSON_AddObjectToObject(root, "coredump");
+  if (coredump != NULL) {
+    bool present = (esp_core_dump_image_check() == ESP_OK);
+    cJSON_AddBoolToObject(coredump, "present", present);
+#if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH && CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF
+    if (present) {
+      esp_core_dump_summary_t *summary =
+          (esp_core_dump_summary_t *)calloc(1, sizeof(esp_core_dump_summary_t));
+      if (summary != NULL) {
+        if (esp_core_dump_get_summary(summary) == ESP_OK) {
+          char safe_task[sizeof(summary->exc_task) + 1];
+          utf8_sanitize_bytes((const uint8_t *)summary->exc_task,
+                              sizeof(summary->exc_task), safe_task,
+                              sizeof(safe_task));
+          cJSON_AddStringToObject(coredump, "task", safe_task);
+
+          char pc_buf[16];
+          snprintf(pc_buf, sizeof(pc_buf), "0x%08" PRIx32, summary->exc_pc);
+          cJSON_AddStringToObject(coredump, "pc", pc_buf);
+
+          cJSON *bt = cJSON_AddArrayToObject(coredump, "backtrace");
+          if (bt != NULL) {
+            uint32_t max_depth =
+                (uint32_t)(sizeof(summary->exc_bt_info.bt) /
+                           sizeof(summary->exc_bt_info.bt[0]));
+            uint32_t depth = summary->exc_bt_info.depth;
+            if (depth > max_depth) {
+              depth = max_depth;
+            }
+            for (uint32_t i = 0U; i < depth; i++) {
+              char frame_buf[16];
+              snprintf(frame_buf, sizeof(frame_buf), "0x%08" PRIx32,
+                       summary->exc_bt_info.bt[i]);
+              cJSON_AddItemToArray(bt, cJSON_CreateString(frame_buf));
+            }
+          }
+
+          char sha_buf[APP_ELF_SHA256_SZ + 1];
+          memcpy(sha_buf, summary->app_elf_sha256, APP_ELF_SHA256_SZ);
+          sha_buf[APP_ELF_SHA256_SZ] = '\0';
+          cJSON_AddStringToObject(coredump, "app_sha256", sha_buf);
+        }
+        free(summary);
+      }
+    }
+#endif
   }
 
 #if CONFIG_PM_PROFILING
