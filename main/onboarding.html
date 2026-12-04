@@ -558,6 +558,7 @@
             let pollTimer = null;
             let pollStartedMs = 0;
             let pollGen = 0;
+            let lastMdnsHost = 'amp.local';
 
             const statusBadge = document.getElementById('statusBadge');
             const statusSummary = document.getElementById('statusSummary');
@@ -621,6 +622,10 @@
             function renderStatus(st) {
                 if (!st) return;
 
+                if (typeof st.mdns_host === 'string' && st.mdns_host.trim() !== '') {
+                    lastMdnsHost = st.mdns_host.trim();
+                }
+
                 if (st.ap_active && st.ap_ssid) {
                     apInfoLine.textContent = 'Setup Hotspot: ' + st.ap_ssid + ' (192.168.4.1)';
                     apInfoLine.classList.remove('hidden');
@@ -642,7 +647,7 @@
                     const ssidLabel = st.configured_ssid || 'Wi-Fi';
                     statusSummary.textContent = 'Joined "' + ssidLabel + '" — IP ' + st.sta_ip;
 
-                    const mdnsHost = st.mdns_host || 'amp.local';
+                    const mdnsHost = lastMdnsHost;
                     const mdnsUrl = 'http://' + mdnsHost + '/';
                     const ipUrl = 'http://' + st.sta_ip + '/';
 
@@ -823,7 +828,9 @@
                         stopPolling();
                         setFormBusy(false, 'Save & Connect');
                         showError(
-                            'Timed out waiting for status. If your phone already switched back to home Wi-Fi, open http://amp.local.'
+                            'Timed out waiting for status. If your phone already switched back to home Wi-Fi, open http://' +
+                                lastMdnsHost +
+                                '.'
                         );
                         return;
                     }
