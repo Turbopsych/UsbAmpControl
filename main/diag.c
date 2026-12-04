@@ -277,7 +277,9 @@ cJSON *diag_build_json(bool include_pm) {
 
   cJSON *net = cJSON_AddObjectToObject(root, "net");
   if (net != NULL) {
-    cJSON_AddStringToObject(net, "hostname", WIFI_MDNS_HOSTNAME);
+    char hostname[WIFI_HOSTNAME_MAX_LEN + 1U] = {0};
+    wifi_manager_get_hostname(hostname, sizeof(hostname));
+    cJSON_AddStringToObject(net, "hostname", hostname);
   }
 
   cJSON *coredump = cJSON_AddObjectToObject(root, "coredump");

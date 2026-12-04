@@ -108,8 +108,10 @@ static bool is_allowed_host_authority(const char *authority) {
       sta_ip[0] != '\0') {
     sta_ip_ptr = sta_ip;
   }
+  char hostname[WIFI_HOSTNAME_MAX_LEN + 1U] = {0};
+  wifi_manager_get_hostname(hostname, sizeof(hostname));
   return web_is_allowed_host_authority(
-      authority, WIFI_MDNS_HOSTNAME, WIFI_SETUP_AP_IP_STR,
+      authority, hostname, WIFI_SETUP_AP_IP_STR,
       wifi_manager_is_ap_active(), sta_ip_ptr);
 }
 
@@ -120,8 +122,10 @@ static bool is_allowed_origin_header(const char *origin_hdr) {
       sta_ip[0] != '\0') {
     sta_ip_ptr = sta_ip;
   }
+  char hostname[WIFI_HOSTNAME_MAX_LEN + 1U] = {0};
+  wifi_manager_get_hostname(hostname, sizeof(hostname));
   return web_is_allowed_origin_header(
-      origin_hdr, WIFI_MDNS_HOSTNAME, WIFI_SETUP_AP_IP_STR,
+      origin_hdr, hostname, WIFI_SETUP_AP_IP_STR,
       wifi_manager_is_ap_active(), sta_ip_ptr);
 }
 
@@ -169,14 +173,16 @@ static bool check_lan_only_access(httpd_req_t *req, const char **out_reason) {
       sta_ip[0] != '\0') {
     sta_ip_ptr = sta_ip;
   }
+  char hostname[WIFI_HOSTNAME_MAX_LEN + 1U] = {0};
+  wifi_manager_get_hostname(hostname, sizeof(hostname));
 
-  if (!web_is_allowed_lan_only_request(host_hdr, origin_ptr, WIFI_MDNS_HOSTNAME,
+  if (!web_is_allowed_lan_only_request(host_hdr, origin_ptr, hostname,
                                        WIFI_SETUP_AP_IP_STR, ap_active,
                                        sta_connected, sta_ip_ptr)) {
     if (out_reason != NULL) {
       *out_reason = (origin_ptr != NULL &&
                      web_is_allowed_lan_only_request(
-                         host_hdr, NULL, WIFI_MDNS_HOSTNAME,
+                         host_hdr, NULL, hostname,
                          WIFI_SETUP_AP_IP_STR, ap_active, sta_connected,
                          sta_ip_ptr))
                         ? "Forbidden Origin"
@@ -1279,7 +1285,11 @@ static esp_err_t wifi_status_get_handler(httpd_req_t *req) {
   cJSON_AddStringToObject(root, "ap_ssid", safe_ap_ssid);
   cJSON_AddStringToObject(root, "configured_ssid", safe_cfg_ssid);
   cJSON_AddStringToObject(root, "sta_ip", safe_sta_ip);
-  cJSON_AddStringToObject(root, "mdns_host", WIFI_MDNS_HOSTNAME ".local");
+  char hostname[WIFI_HOSTNAME_MAX_LEN + 1U] = {0};
+  char mdns_host[WIFI_HOSTNAME_MAX_LEN + 8U] = {0};
+  wifi_manager_get_hostname(hostname, sizeof(hostname));
+  snprintf(mdns_host, sizeof(mdns_host), "%s.local", hostname);
+  cJSON_AddStringToObject(root, "mdns_host", mdns_host);
   cJSON_AddStringToObject(root, "fail_reason", safe_fail);
 
   return send_json_response(req, "200 OK", root);
@@ -1554,6 +1564,78 @@ static esp_err_t diag_get_handler(httpd_req_t *req) {
                                "Out of memory");
   }
   return send_json_response(req, "200 OK", root);
+}
+
+static esp_err_t hostname_post_handler(httpd_req_t *req) {
+  if (validate_lan_http_api_request(req, true) != ESP_OK) {
+    return ESP_FAIL;
+  }
+
+  char content_type[64] = {0};
+  if (httpd_req_get_hdr_value_str(req, "Content-Type", content_type,
+                                  sizeof(content_type)) != ESP_OK ||
+      strncasecmp(content_type, "application/json", 16) != 0) {
+    return send_json_error_closing(req, "400 Bad Request",
+                                   "Content-Type must be application/json.");
+  }
+
+  if (req->content_len == 0 || req->content_len > 128U) {
+    return send_json_error_closing(req, "400 Bad Request",
+                                   "Invalid hostname request size.");
+  }
+
+  char body[129];
+  esp_err_t recv_err = recv_bounded_body(req, body, 128U);
+  if (recv_err != ESP_OK) {
+    return send_json_error_closing(
+        req,
+        (recv_err == ESP_ERR_TIMEOUT) ? "408 Request Timeout"
+                                      : "400 Bad Request",
+        "Failed to read request body.");
+  }
+
+  cJSON *root = cJSON_Parse(body);
+  if (!cJSON_IsObject(root)) {
+    cJSON_Delete(root);
+    return send_json_error(req, "400 Bad Request", "Malformed JSON body.");
+  }
+
+  const cJSON *host_item = cJSON_GetObjectItem(root, "hostname");
+  if (!cJSON_IsString(host_item) || host_item->valuestring == NULL) {
+    cJSON_Delete(root);
+    return send_json_error(req, "400 Bad Request", "Missing hostname field.");
+  }
+
+  char normalized[WIFI_HOSTNAME_MAX_LEN + 1U] = {0};
+  esp_err_t err = wifi_manager_set_hostname(host_item->valuestring, normalized,
+                                            sizeof(normalized));
+  cJSON_Delete(root);
+
+  if (err == ESP_ERR_INVALID_ARG) {
+    return send_json_error(
+        req, "400 Bad Request",
+        "Hostname must be 1-32 characters (a-z, 0-9, '-') and cannot start or "
+        "end with '-'.");
+  }
+  if (err != ESP_OK) {
+    return send_json_error(req, "500 Internal Server Error",
+                           "Failed to persist hostname.");
+  }
+
+  power_control_notify_activity();
+  wifi_manager_notify_client_activity();
+
+  cJSON *resp = cJSON_CreateObject();
+  if (resp == NULL) {
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Out of memory");
+  }
+  char url[WIFI_HOSTNAME_MAX_LEN + 20U] = {0};
+  snprintf(url, sizeof(url), "http://%s.local/", normalized);
+  cJSON_AddBoolToObject(resp, "ok", true);
+  cJSON_AddStringToObject(resp, "hostname", normalized);
+  cJSON_AddStringToObject(resp, "url", url);
+  return send_json_response(req, "200 OK", resp);
 }
 
 static esp_err_t ota_upload_post_handler(httpd_req_t *req) {
@@ -2023,6 +2105,9 @@ esp_err_t web_server_start(void) {
       {.uri = "/api/diag",
        .method = HTTP_GET,
        .handler = diag_get_handler},
+      {.uri = "/api/hostname",
+       .method = HTTP_POST,
+       .handler = hostname_post_handler},
       {.uri = "/api/ota/upload",
        .method = HTTP_POST,
        .handler = ota_upload_post_handler},

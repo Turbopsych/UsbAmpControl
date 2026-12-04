@@ -1,4 +1,5 @@
 #include "wifi_manager.h"
+#include "web_security.h"
 #include "wifi_ps_logic.h"
 
 #include <inttypes.h>
@@ -31,6 +32,8 @@
 #define WIFI_NVS_NAMESPACE "wifi_cfg"
 #define WIFI_NVS_KEY_SSID "ssid"
 #define WIFI_NVS_KEY_PASS "password"
+#define WIFI_NET_NVS_NAMESPACE "net_cfg"
+#define WIFI_NET_NVS_KEY_HOSTNAME "hostname"
 
 /* SoftAP & Captive DNS parameters */
 #define WIFI_AP_SSID_PREFIX "UsbAmpControl-"
@@ -72,6 +75,7 @@
 #define WIFI_EVT_EXPIRE_UNPROV_AP (1UL << 11)
 #define WIFI_EVT_REOPEN_UNPROV_AP (1UL << 12)
 #define WIFI_EVT_NO_IP_RESTART (1UL << 13)
+#define WIFI_EVT_UPDATE_HOSTNAME (1UL << 14)
 
 static const char *TAG = "WIFI_MGR";
 
@@ -142,6 +146,7 @@ static char s_pending_pass[64] = {0};
 static char s_last_attempt_ssid[33] = {0};
 static char s_sta_ip[16] = {0};
 static char s_fail_reason[48] = {0};
+static char s_hostname[WIFI_HOSTNAME_MAX_LEN + 1U] = WIFI_MDNS_HOSTNAME;
 
 /* ========================================================================== *
  * 1. Helpers & NVS Credential Persistence                                    *
@@ -270,6 +275,41 @@ static esp_err_t erase_credentials_in_nvs(void) {
     return err;
   }
   err = nvs_erase_all(nvs_hdl);
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs_hdl);
+  }
+  nvs_close(nvs_hdl);
+  return err;
+}
+
+static void load_hostname_from_nvs(void) {
+  char raw[WIFI_HOSTNAME_MAX_LEN + 1U] = {0};
+  char norm[WIFI_HOSTNAME_MAX_LEN + 1U] = {0};
+  nvs_handle_t nvs_hdl = 0;
+  esp_err_t err = nvs_open(WIFI_NET_NVS_NAMESPACE, NVS_READONLY, &nvs_hdl);
+  if (err == ESP_OK) {
+    size_t len = sizeof(raw);
+    err = nvs_get_str(nvs_hdl, WIFI_NET_NVS_KEY_HOSTNAME, raw, &len);
+    nvs_close(nvs_hdl);
+    if (err == ESP_OK && web_normalize_hostname(raw, norm, sizeof(norm))) {
+      xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+      strlcpy(s_hostname, norm, sizeof(s_hostname));
+      xSemaphoreGive(s_wifi_mutex);
+      return;
+    }
+  }
+  xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+  strlcpy(s_hostname, WIFI_MDNS_HOSTNAME, sizeof(s_hostname));
+  xSemaphoreGive(s_wifi_mutex);
+}
+
+static esp_err_t save_hostname_to_nvs(const char *hostname) {
+  nvs_handle_t nvs_hdl = 0;
+  esp_err_t err = nvs_open(WIFI_NET_NVS_NAMESPACE, NVS_READWRITE, &nvs_hdl);
+  if (err != ESP_OK) {
+    return err;
+  }
+  err = nvs_set_str(nvs_hdl, WIFI_NET_NVS_KEY_HOSTNAME, hostname);
   if (err == ESP_OK) {
     err = nvs_commit(nvs_hdl);
   }
@@ -747,8 +787,10 @@ static void disable_setup_ap_if_connected(void) {
   }
   sync_wifi_pm_and_ps();
   sync_no_ip_timer();
+  char host[WIFI_HOSTNAME_MAX_LEN + 1U] = {0};
+  wifi_manager_get_hostname(host, sizeof(host));
   ESP_LOGI(TAG, "Setup SoftAP disabled; running in STA mode (http://%s.local)",
-           WIFI_MDNS_HOSTNAME);
+           host);
 }
 
 static void wifi_event_handler(void *arg, esp_event_base_t event_base,
@@ -965,8 +1007,10 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
       notify_worker(WIFI_EVT_COMMIT_NVS);
     }
 
+    char host[WIFI_HOSTNAME_MAX_LEN + 1U] = {0};
+    wifi_manager_get_hostname(host, sizeof(host));
     ESP_LOGI(TAG, "STA connected — IPv4: %s (http://%s.local)", s_sta_ip,
-             WIFI_MDNS_HOSTNAME);
+             host);
     sync_wifi_pm_and_ps();
     notify_network_ready();
 
@@ -1024,6 +1068,7 @@ static void disarm_boot_btn_wakeup(void) {
 
 static esp_err_t start_mdns_service(void);
 static void stop_mdns_service(void);
+static void apply_mdns_hostname_update(void);
 
 static void execute_credential_reset_hw(void) {
   if (s_reconnect_timer != NULL) {
@@ -1699,6 +1744,10 @@ static void wifi_worker_task(void *arg) {
       handle_no_ip_restart();
     }
 
+    if ((bits & WIFI_EVT_UPDATE_HOSTNAME) != 0U) {
+      apply_mdns_hostname_update();
+    }
+
     if ((bits & WIFI_EVT_DISABLE_AP) != 0U) {
       disable_setup_ap_if_connected();
     }
@@ -1746,7 +1795,9 @@ static esp_err_t start_mdns_service(void) {
     return err;
   }
 
-  err = mdns_hostname_set(WIFI_MDNS_HOSTNAME);
+  char host[WIFI_HOSTNAME_MAX_LEN + 1U] = {0};
+  wifi_manager_get_hostname(host, sizeof(host));
+  err = mdns_hostname_set(host);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "mDNS hostname set failed: %s", esp_err_to_name(err));
     mdns_free();
@@ -1767,8 +1818,7 @@ static esp_err_t start_mdns_service(void) {
   }
 
   s_mdns_running = true;
-  ESP_LOGI(TAG, "mDNS responder configured: http://%s.local",
-           WIFI_MDNS_HOSTNAME);
+  ESP_LOGI(TAG, "mDNS responder configured: http://%s.local", host);
   return ESP_OK;
 }
 
@@ -1778,6 +1828,21 @@ static void stop_mdns_service(void) {
   }
   mdns_free();
   s_mdns_running = false;
+}
+
+static void apply_mdns_hostname_update(void) {
+  if (!s_mdns_running) {
+    return;
+  }
+  char host[WIFI_HOSTNAME_MAX_LEN + 1U] = {0};
+  wifi_manager_get_hostname(host, sizeof(host));
+  esp_err_t err = mdns_hostname_set(host);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "mDNS hostname update to '%s' failed: %s", host,
+             esp_err_to_name(err));
+  } else {
+    ESP_LOGI(TAG, "mDNS hostname updated: http://%s.local", host);
+  }
 }
 
 static void configure_ap_netif_ip(void) {
@@ -1886,6 +1951,7 @@ esp_err_t wifi_manager_init_and_start(void) {
   ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_LOST_IP,
                                              &wifi_event_handler, NULL));
 
+  load_hostname_from_nvs();
   (void)start_mdns_service();
 
   s_has_saved_creds =
@@ -2401,6 +2467,57 @@ esp_err_t wifi_manager_reset_credentials(void) {
                                (uint64_t)WIFI_RESET_DEFER_MS * 1000ULL);
   } else {
     notify_worker(WIFI_EVT_DO_RESET);
+  }
+  return ESP_OK;
+}
+
+void wifi_manager_get_hostname(char *buf, size_t buf_size) {
+  if (buf == NULL || buf_size == 0U) {
+    return;
+  }
+  if (s_wifi_mutex == NULL) {
+    strlcpy(buf, WIFI_MDNS_HOSTNAME, buf_size);
+    return;
+  }
+  xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+  strlcpy(buf, (s_hostname[0] != '\0') ? s_hostname : WIFI_MDNS_HOSTNAME,
+          buf_size);
+  xSemaphoreGive(s_wifi_mutex);
+}
+
+esp_err_t wifi_manager_set_hostname(const char *hostname, char *out_normalized,
+                                    size_t out_size) {
+  if (out_normalized != NULL && out_size > 0U) {
+    out_normalized[0] = '\0';
+  }
+  char norm[WIFI_HOSTNAME_MAX_LEN + 1U] = {0};
+  if (!web_normalize_hostname(hostname, norm, sizeof(norm))) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  if (s_wifi_mutex == NULL) {
+    return ESP_ERR_INVALID_STATE;
+  }
+
+  bool changed = false;
+  xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+  changed = (strcmp(s_hostname, norm) != 0);
+  xSemaphoreGive(s_wifi_mutex);
+
+  if (changed) {
+    esp_err_t err = save_hostname_to_nvs(norm);
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Failed to persist hostname '%s' to NVS: %s", norm,
+               esp_err_to_name(err));
+      return err;
+    }
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    strlcpy(s_hostname, norm, sizeof(s_hostname));
+    xSemaphoreGive(s_wifi_mutex);
+    notify_worker(WIFI_EVT_UPDATE_HOSTNAME);
+  }
+
+  if (out_normalized != NULL && out_size > 0U) {
+    strlcpy(out_normalized, norm, out_size);
   }
   return ESP_OK;
 }

@@ -62,6 +62,87 @@ static bool is_valid_port_suffix(const char *colon) {
   return port >= 1U;
 }
 
+static bool ascii_ieq_n(const char *a, const char *b, size_t len) {
+  for (size_t i = 0; i < len; i++) {
+    if (ascii_tolower(a[i]) != ascii_tolower(b[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool web_normalize_hostname(const char *input, char *out, size_t out_size) {
+  if (out != NULL && out_size > 0U) {
+    out[0] = '\0';
+  }
+  if (input == NULL || out == NULL || out_size < 2U) {
+    return false;
+  }
+
+  size_t len = strlen(input);
+  if (len == 0U || len > WEB_HOSTNAME_MAX_LEN || (len + 1U) > out_size) {
+    return false;
+  }
+
+  for (size_t i = 0; i < len; i++) {
+    char c = ascii_tolower(input[i]);
+    bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-');
+    if (!ok) {
+      out[0] = '\0';
+      return false;
+    }
+    if ((i == 0U || i == (len - 1U)) && c == '-') {
+      out[0] = '\0';
+      return false;
+    }
+    out[i] = c;
+  }
+  out[len] = '\0';
+  return true;
+}
+
+static bool matches_mdns_hostname_or_mangled(const char *host, size_t host_len,
+                                             const char *mdns_hostname) {
+  if (mdns_hostname == NULL || mdns_hostname[0] == '\0' || host_len == 0U) {
+    return false;
+  }
+
+  /* Strip optional ".local" suffix (case-insensitive) */
+  size_t label_len = host_len;
+  if (host_len > 6U && ascii_ieq(&host[host_len - 6U], ".local")) {
+    label_len = host_len - 6U;
+  }
+
+  size_t mdns_len = strlen(mdns_hostname);
+  if (label_len == mdns_len && ascii_ieq_n(host, mdns_hostname, mdns_len)) {
+    return true;
+  }
+
+  /* Match ESP-IDF mDNS collision mangling: B-<1..3 digits>, where B is
+   * mdns_hostname with any trailing -<digits> stripped. */
+  size_t base_len = mdns_len;
+  size_t i = mdns_len;
+  while (i > 0U && mdns_hostname[i - 1U] >= '0' &&
+         mdns_hostname[i - 1U] <= '9') {
+    i--;
+  }
+  if (i < mdns_len && i > 1U && mdns_hostname[i - 1U] == '-') {
+    base_len = i - 1U;
+  }
+
+  if (label_len >= (base_len + 2U) && label_len <= (base_len + 4U) &&
+      ascii_ieq_n(host, mdns_hostname, base_len) && host[base_len] == '-') {
+    for (size_t j = base_len + 1U; j < label_len; j++) {
+      if (host[j] < '0' || host[j] > '9') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  return false;
+}
+
 bool web_is_allowed_host_authority(const char *authority,
                                    const char *mdns_hostname,
                                    const char *ap_ip_str, bool ap_active,
@@ -96,19 +177,8 @@ bool web_is_allowed_host_authority(const char *authority,
   memcpy(host, authority, host_len);
   host[host_len] = '\0';
 
-  if (mdns_hostname != NULL && mdns_hostname[0] != '\0') {
-    if (ascii_ieq(host, mdns_hostname)) {
-      return true;
-    }
-    size_t mdns_len = strlen(mdns_hostname);
-    if (mdns_len + 6U < sizeof(host)) {
-      char fqdn[64];
-      memcpy(fqdn, mdns_hostname, mdns_len);
-      memcpy(&fqdn[mdns_len], ".local", 7U);
-      if (ascii_ieq(host, fqdn)) {
-        return true;
-      }
-    }
+  if (matches_mdns_hostname_or_mangled(host, host_len, mdns_hostname)) {
+    return true;
   }
 
   if (ap_active && ap_ip_str != NULL && ap_ip_str[0] != '\0' &&

@@ -8,6 +8,7 @@
 #include "esp_err.h"
 
 #define WIFI_MDNS_HOSTNAME "amp"
+#define WIFI_HOSTNAME_MAX_LEN 32U
 #define WIFI_MDNS_INSTANCE_NAME "USB based amp control"
 #define WIFI_SETUP_AP_IP_STR "192.168.4.1"
 #define WIFI_MAX_SCAN_RESULTS 20U
@@ -74,6 +75,9 @@ esp_err_t wifi_manager_scan_networks(wifi_scan_item_t *out_items,
                                      size_t max_items, size_t *out_count);
 esp_err_t wifi_manager_save_and_connect(const char *ssid,
                                         const char *password);
+void wifi_manager_get_hostname(char *buf, size_t buf_size);
+esp_err_t wifi_manager_set_hostname(const char *hostname, char *out_normalized,
+                                    size_t out_size);
 esp_err_t wifi_manager_reset_credentials(void);
 
 #endif  // WIFI_MANAGER_H
