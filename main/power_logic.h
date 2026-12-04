@@ -60,9 +60,9 @@ static inline uint8_t power_debounce_step(uint8_t raw_trigger,
   return *inout_debounced;
 }
 
-/* Integrity-checked noinit state to preserve the 45 s SMPS/Vaux cooldown across
- * software, WDT, panic, USB-JTAG, and external EN/RTS (ESP_RST_POWERON) resets
- * while rejecting uninitialized cold-boot SRAM with 2^-94 false-positive rate. */
+/* Integrity-checked noinit state proving that the relay was OFF with no
+ * cooldown pending across clean software or EN/RTS resets; cold power-on
+ * (invalid guards) or any active flag enforces the 45 s SMPS/Vaux cooldown. */
 #define POWER_RTC_MAGIC 0x55414350UL
 #define POWER_RTC_XOR_KEY 0xA55AA55AUL
 #define POWER_RTC_FLAG_RELAY_ON (1UL << 0)
@@ -102,15 +102,24 @@ static inline bool power_rtc_guard_is_valid(const power_rtc_guard_t *guard) {
   return guard->flags_xor == (guard->flags ^ POWER_RTC_XOR_KEY);
 }
 
-static inline bool power_rtc_should_enforce_boot_cooldown(
-    const power_rtc_guard_t *guard, bool abnormal_reset) {
+static inline bool power_boot_cooldown_required(
+    const power_rtc_guard_t *rtc_guard, const power_rtc_guard_t *dram_guard,
+    bool abnormal_reset) {
   if (abnormal_reset) {
     return true;
   }
-  if (!power_rtc_guard_is_valid(guard)) {
-    return false;
+  bool rtc_valid = power_rtc_guard_is_valid(rtc_guard);
+  bool dram_valid = power_rtc_guard_is_valid(dram_guard);
+  if (!rtc_valid && !dram_valid) {
+    return true;
   }
-  return (guard->flags & POWER_RTC_VALID_FLAGS_MASK) != 0UL;
+  if (rtc_valid && (rtc_guard->flags & POWER_RTC_VALID_FLAGS_MASK) != 0UL) {
+    return true;
+  }
+  if (dram_valid && (dram_guard->flags & POWER_RTC_VALID_FLAGS_MASK) != 0UL) {
+    return true;
+  }
+  return false;
 }
 
 /**

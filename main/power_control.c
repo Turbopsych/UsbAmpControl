@@ -41,8 +41,8 @@
 #define POWER_NVS_NAMESPACE "power_cfg"
 #define POWER_NVS_KEY_ECO_SLEEP "eco_sleep"
 
-/* Persistent noinit state across warm/WDT/panic/EN-pin resets to protect the
- * Hypex SMPS NTC and prevent ~2 s Vaux brown-outs of the PIC18 OLED MCU. */
+/* Persistent noinit guard proving idle standby across clean software/EN resets;
+ * cold power-on (invalid guards) or active relay/cooldown enforces 45 s cooldown. */
 static RTC_NOINIT_ATTR power_rtc_guard_t s_rtc_state;
 static __NOINIT_ATTR power_rtc_guard_t s_dram_state;
 static bool s_boot_force_cooldown = false;
@@ -989,15 +989,11 @@ void power_control_early_gpio_init(void) {
        reason == ESP_RST_TASK_WDT || reason == ESP_RST_WDT ||
        reason == ESP_RST_BROWNOUT || reason == ESP_RST_PWR_GLITCH ||
        reason == ESP_RST_CPU_LOCKUP);
-  /* Honor integrity-checked noinit state even when reason == ESP_RST_POWERON so
-   * external EN/RTS resets (e.g. idf.py flash while 3.3V stays powered) still
-   * enforce the 45 s SMPS/Vaux discharge cooldown instead of brown-out cycling
-   * the Hypex front-panel PIC18 OLED controller. */
-  bool persisted_active =
-      power_rtc_should_enforce_boot_cooldown(&s_rtc_state, false) ||
-      power_rtc_should_enforce_boot_cooldown(&s_dram_state, false);
-
-  s_boot_force_cooldown = abnormal_reset || persisted_active;
+  /* Enforce the 45 s SMPS/Vaux cooldown on every cold power-on (wiped noinit
+   * guards), abnormal reset, or reset while relay/cooldown was active. Only an
+   * intact guard proving idle standby skips the boot cooldown. */
+  s_boot_force_cooldown =
+      power_boot_cooldown_required(&s_rtc_state, &s_dram_state, abnormal_reset);
   set_persisted_power_guard(false, s_boot_force_cooldown);
 
   s_status.state =

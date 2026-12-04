@@ -70,44 +70,47 @@ static void test_debounce_glitch_rejection_and_1_to_3_fallback(void) {
 }
 
 static void test_rtc_cooldown_guard_integrity_and_en_reset_survival(void) {
-  power_rtc_guard_t g;
+  power_rtc_guard_t inv, idle, relay_on, cooldown, bad_magic, bad_xor, bad_bit;
 
-  /* Uninitialized cold-boot SRAM patterns (0x00, 0xFF, arbitrary noise) must
-   * never trigger a spurious boot cooldown unless abnormal_reset is true. */
-  memset(&g, 0x00, sizeof(g));
-  TEST_ASSERT(!power_rtc_guard_is_valid(&g));
-  TEST_ASSERT(!power_rtc_should_enforce_boot_cooldown(&g, false));
-  TEST_ASSERT(power_rtc_should_enforce_boot_cooldown(&g, true));
+  memset(&inv, 0x00, sizeof(inv));
+  TEST_ASSERT(!power_rtc_guard_is_valid(&inv));
 
-  memset(&g, 0xFF, sizeof(g));
-  TEST_ASSERT(!power_rtc_guard_is_valid(&g));
-  TEST_ASSERT(!power_rtc_should_enforce_boot_cooldown(&g, false));
+  power_rtc_guard_store(&idle, false, false);
+  TEST_ASSERT(power_rtc_guard_is_valid(&idle));
 
-  g.magic = POWER_RTC_MAGIC;
-  g.flags = POWER_RTC_FLAG_RELAY_ON;
-  g.flags_xor = 0x12345678UL; /* Mismatched XOR check word rejected */
-  TEST_ASSERT(!power_rtc_guard_is_valid(&g));
-  TEST_ASSERT(!power_rtc_should_enforce_boot_cooldown(&g, false));
+  power_rtc_guard_store(&relay_on, true, false);
+  TEST_ASSERT(power_rtc_guard_is_valid(&relay_on));
 
-  g.flags = 0x04UL; /* Out-of-range flag bit rejected even with matching XOR */
-  g.flags_xor = g.flags ^ POWER_RTC_XOR_KEY;
-  TEST_ASSERT(!power_rtc_guard_is_valid(&g));
-  TEST_ASSERT(!power_rtc_should_enforce_boot_cooldown(&g, false));
+  power_rtc_guard_store(&cooldown, false, true);
+  TEST_ASSERT(power_rtc_guard_is_valid(&cooldown));
 
-  /* Idle standby state: valid guard, no cooldown needed on clean reset */
-  power_rtc_guard_store(&g, false, false);
-  TEST_ASSERT(power_rtc_guard_is_valid(&g));
-  TEST_ASSERT(!power_rtc_should_enforce_boot_cooldown(&g, false));
+  /* Corrupt guard variants: bad magic, bad XOR, unknown flag bit */
+  bad_magic = idle;
+  bad_magic.magic ^= 1UL;
+  TEST_ASSERT(!power_rtc_guard_is_valid(&bad_magic));
 
-  /* Active relay or mid-cooldown before EN/RTS reset (ESP_RST_POWERON ->
-   * abnormal_reset == false) MUST enforce the 45 s SMPS/Vaux cooldown. */
-  power_rtc_guard_store(&g, true, false);
-  TEST_ASSERT(power_rtc_guard_is_valid(&g));
-  TEST_ASSERT(power_rtc_should_enforce_boot_cooldown(&g, false));
+  bad_xor = idle;
+  bad_xor.flags_xor = 0x12345678UL;
+  TEST_ASSERT(!power_rtc_guard_is_valid(&bad_xor));
 
-  power_rtc_guard_store(&g, false, true);
-  TEST_ASSERT(power_rtc_guard_is_valid(&g));
-  TEST_ASSERT(power_rtc_should_enforce_boot_cooldown(&g, false));
+  bad_bit = idle;
+  bad_bit.flags = 0x04UL;
+  bad_bit.flags_xor = bad_bit.flags ^ POWER_RTC_XOR_KEY;
+  TEST_ASSERT(!power_rtc_guard_is_valid(&bad_bit));
+
+  /* T1 truth table: boot enforces 45 s cooldown unless an intact guard proves
+   * the relay was off with no cooldown pending and the reset was not abnormal. */
+  TEST_ASSERT(power_boot_cooldown_required(&inv, &inv, false));
+  TEST_ASSERT(power_boot_cooldown_required(&idle, &idle, true));
+  TEST_ASSERT(power_boot_cooldown_required(&inv, &inv, true));
+  TEST_ASSERT(!power_boot_cooldown_required(&idle, &inv, false));
+  TEST_ASSERT(!power_boot_cooldown_required(&inv, &idle, false));
+  TEST_ASSERT(!power_boot_cooldown_required(&idle, &idle, false));
+  TEST_ASSERT(power_boot_cooldown_required(&idle, &relay_on, false));
+  TEST_ASSERT(power_boot_cooldown_required(&cooldown, &cooldown, false));
+  TEST_ASSERT(power_boot_cooldown_required(&bad_magic, &inv, false));
+  TEST_ASSERT(power_boot_cooldown_required(&bad_xor, &inv, false));
+  TEST_ASSERT(power_boot_cooldown_required(&bad_bit, &inv, false));
 }
 
 static void test_vbus_fault_blanking_debounce_and_relay_gating(void) {
