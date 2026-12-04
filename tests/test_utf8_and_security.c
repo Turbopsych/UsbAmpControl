@@ -94,6 +94,42 @@ static void test_host_and_origin_validation(void) {
   /* Cross-origin attack from a page hosted on an arbitrary IPv6 literal */
   TEST_ASSERT(!web_is_allowed_origin_header("http://[2001:db8::bad]", "amp", ap_ip, true, sta_ip));
   TEST_ASSERT(!web_is_allowed_origin_header("http://[fe80::1]:8080", "amp", ap_ip, true, sta_ip));
+
+  /* LAN-only policy (/ws, /api/ota/...): allow STA IP / amp.local ONLY when
+   * SoftAP is inactive and STA is connected; reject whenever SoftAP is active
+   * (including 8 s post-connect grace window), STA is disconnected, or Host/
+   * Origin references SoftAP IP. */
+  TEST_ASSERT(web_is_allowed_lan_only_request("amp.local", "http://amp.local",
+                                              "amp", ap_ip, false, true,
+                                              sta_ip));
+  TEST_ASSERT(web_is_allowed_lan_only_request("192.0.2.42", "http://192.0.2.42",
+                                              "amp", ap_ip, false, true,
+                                              sta_ip));
+  TEST_ASSERT(web_is_allowed_lan_only_request("amp.local", NULL, "amp", ap_ip,
+                                              false, true, sta_ip));
+  /* SoftAP active -> MUST reject even if STA is connected and Host is amp.local */
+  TEST_ASSERT(!web_is_allowed_lan_only_request("amp.local", "http://amp.local",
+                                               "amp", ap_ip, true, true,
+                                               sta_ip));
+  TEST_ASSERT(!web_is_allowed_lan_only_request("192.168.4.1", "http://192.168.4.1",
+                                               "amp", ap_ip, true, true,
+                                               sta_ip));
+  /* STA disconnected -> MUST reject */
+  TEST_ASSERT(!web_is_allowed_lan_only_request("amp.local", "http://amp.local",
+                                               "amp", ap_ip, false, false,
+                                               sta_ip));
+  /* SoftAP IP as Host or Origin -> MUST reject even if AP is off */
+  TEST_ASSERT(!web_is_allowed_lan_only_request("192.168.4.1", NULL, "amp", ap_ip,
+                                               false, true, "192.168.4.1"));
+  TEST_ASSERT(!web_is_allowed_lan_only_request("amp.local", "http://192.168.4.1",
+                                               "amp", ap_ip, false, true,
+                                               "192.168.4.1"));
+  /* Empty/untrusted Origin -> MUST reject */
+  TEST_ASSERT(!web_is_allowed_lan_only_request("amp.local", "", "amp", ap_ip,
+                                               false, true, sta_ip));
+  TEST_ASSERT(!web_is_allowed_lan_only_request("amp.local", "http://evil.example",
+                                               "amp", ap_ip, false, true,
+                                               sta_ip));
 }
 
 static void test_bounded_double_int_parser(void) {

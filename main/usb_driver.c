@@ -142,40 +142,45 @@ static uint8_t
     s_command_queue_storage[COMMAND_QUEUE_LENGTH * sizeof(control_action_t)];
 static QueueHandle_t s_command_queue = NULL;
 
-static TaskHandle_t s_host_task_hdl = NULL;
-static TaskHandle_t s_driver_task_hdl = NULL;
-
 static esp_pm_lock_handle_t s_usb_no_ls_lock = NULL;
+static StaticSemaphore_t s_usb_pm_mutex_buf;
+static SemaphoreHandle_t s_usb_pm_mutex = NULL;
 static portMUX_TYPE s_usb_pm_mux = portMUX_INITIALIZER_UNLOCKED;
-static volatile bool s_usb_pm_lock_held = false;
+static bool s_usb_pm_lock_held = false;
 static volatile bool s_host_installed = false;
 static volatile bool s_host_desired_enabled = false;
 static volatile bool s_host_active = false;
-static volatile bool s_port_cycle_requested = false;
-static volatile int64_t s_host_enabled_since_ms = 0;
-static volatile int64_t s_unopened_line_high_since_ms = 0;
-static volatile uint8_t s_rejected_dev_addr = 0U;
+static bool s_host_transitioning = false;
+static bool s_port_cycle_requested = false;
+static int64_t s_host_enabled_since_ms = 0;
+static int64_t s_unopened_line_high_since_ms = 0;
+static uint8_t s_rejected_dev_addr = 0U;
 
 static int64_t usb_now_ms(void) { return esp_timer_get_time() / 1000LL; }
 
-static void set_usb_pm_lock(bool active) {
-  bool do_acquire = false;
-  bool do_release = false;
-
-  portENTER_CRITICAL(&s_usb_pm_mux);
-  if (active && !s_usb_pm_lock_held) {
-    s_usb_pm_lock_held = true;
-    do_acquire = true;
-  } else if (!active && s_usb_pm_lock_held) {
-    s_usb_pm_lock_held = false;
-    do_release = true;
+/* Must be called with s_usb_pm_mutex held */
+static void set_usb_pm_lock_locked(bool active) {
+  if (s_usb_no_ls_lock == NULL) {
+    return;
   }
-  portEXIT_CRITICAL(&s_usb_pm_mux);
-
-  if (do_acquire && s_usb_no_ls_lock != NULL) {
+  if (active && !s_usb_pm_lock_held) {
     (void)esp_pm_lock_acquire(s_usb_no_ls_lock);
-  } else if (do_release && s_usb_no_ls_lock != NULL) {
+    s_usb_pm_lock_held = true;
+  } else if (!active && s_usb_pm_lock_held) {
     (void)esp_pm_lock_release(s_usb_no_ls_lock);
+    s_usb_pm_lock_held = false;
+  }
+}
+
+static void sync_usb_pm_lock(void) {
+  if (s_usb_pm_mutex != NULL &&
+      xSemaphoreTake(s_usb_pm_mutex, portMAX_DELAY) == pdTRUE) {
+    portENTER_CRITICAL(&s_usb_pm_mux);
+    bool should_hold =
+        s_host_desired_enabled || s_host_active || s_host_transitioning;
+    portEXIT_CRITICAL(&s_usb_pm_mux);
+    set_usb_pm_lock_locked(should_hold);
+    xSemaphoreGive(s_usb_pm_mutex);
   }
 }
 
@@ -210,24 +215,27 @@ static bool is_active_bus_line_non_se0(void) {
 }
 
 void usb_driver_set_host_enabled(bool enable) {
-  if (enable) {
-    set_usb_pm_lock(true);
-  }
-
   int64_t now_ms = usb_now_ms();
-  bool release_pm_now = false;
-  portENTER_CRITICAL(&s_usb_pm_mux);
-  if (enable && !s_host_desired_enabled) {
-    s_host_enabled_since_ms = now_ms;
-  }
-  s_host_desired_enabled = enable;
-  if (!enable && !s_host_active) {
-    release_pm_now = true;
-  }
-  portEXIT_CRITICAL(&s_usb_pm_mux);
+  if (s_usb_pm_mutex != NULL &&
+      xSemaphoreTake(s_usb_pm_mutex, portMAX_DELAY) == pdTRUE) {
+    portENTER_CRITICAL(&s_usb_pm_mux);
+    if (enable && !s_host_desired_enabled) {
+      s_host_enabled_since_ms = now_ms;
+    }
+    s_host_desired_enabled = enable;
+    bool should_hold =
+        s_host_desired_enabled || s_host_active || s_host_transitioning;
+    portEXIT_CRITICAL(&s_usb_pm_mux);
 
-  if (release_pm_now) {
-    set_usb_pm_lock(false);
+    set_usb_pm_lock_locked(should_hold);
+    xSemaphoreGive(s_usb_pm_mutex);
+  } else {
+    portENTER_CRITICAL(&s_usb_pm_mux);
+    if (enable && !s_host_desired_enabled) {
+      s_host_enabled_since_ms = now_ms;
+    }
+    s_host_desired_enabled = enable;
+    portEXIT_CRITICAL(&s_usb_pm_mux);
   }
 
   usb_host_client_handle_t client = s_client_hdl;
@@ -556,6 +564,11 @@ void usb_driver_get_filter_name(char *out_name, size_t max_len) {
 }
 
 void usb_driver_refresh_filter_name(void) {
+  if (s_state_mutex != NULL &&
+      xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
+    s_filter_name[0] = '\0';
+    xSemaphoreGive(s_state_mutex);
+  }
   if (!s_dev_opened) {
     return;
   }
@@ -833,8 +846,14 @@ esp_err_t usb_driver_enqueue_command(control_action_t command) {
 }
 
 static void prepare_command_packet(uint8_t *buf, control_action_t command) {
+  uint8_t amp_channels = 0U;
+  if (s_state_mutex != NULL &&
+      xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
+    amp_channels = s_amp_channels;
+    xSemaphoreGive(s_state_mutex);
+  }
   build_hypex_settings_packet(buf);
-  hypex_apply_command_to_packet(buf, command);
+  hypex_apply_command_to_packet(buf, command, amp_channels);
 }
 
 static void action_execute_command(class_driver_t *driver_obj) {
@@ -978,10 +997,14 @@ static void client_event_cb(const usb_host_client_event_msg_t *event_msg,
                             void *arg) {
   class_driver_t *driver_obj = (class_driver_t *)arg;
   switch (event_msg->event) {
-    case USB_HOST_CLIENT_EVENT_NEW_DEV:
+    case USB_HOST_CLIENT_EVENT_NEW_DEV: {
+      bool host_desired = false;
+      portENTER_CRITICAL(&s_usb_pm_mux);
       s_unopened_line_high_since_ms = 0;
       s_rejected_dev_addr = 0U;
-      if (!s_host_desired_enabled) {
+      host_desired = s_host_desired_enabled;
+      portEXIT_CRITICAL(&s_usb_pm_mux);
+      if (!host_desired) {
         break;
       }
       driver_obj->pending_dev_addr = event_msg->new_dev.address;
@@ -989,8 +1012,11 @@ static void client_event_cb(const usb_host_client_event_msg_t *event_msg,
       driver_obj->reopen_retries = 0U;
       driver_obj->actions |= ACTION_OPEN_DEV;
       break;
+    }
     case USB_HOST_CLIENT_EVENT_DEV_GONE:
+      portENTER_CRITICAL(&s_usb_pm_mux);
       s_rejected_dev_addr = 0U;
+      portEXIT_CRITICAL(&s_usb_pm_mux);
       driver_obj->reopen_addr = 0U;
       driver_obj->reopen_retries = 0U;
       if (driver_obj->dev_hdl == NULL ||
@@ -1097,7 +1123,9 @@ static bool action_open_dev(class_driver_t *driver_obj) {
      * foreign device; transient descriptor read errors on a real Hypex must
      * still be recoverable via root-port reset. */
     if (identity_mismatch) {
+      portENTER_CRITICAL(&s_usb_pm_mux);
       s_rejected_dev_addr = addr;
+      portEXIT_CRITICAL(&s_usb_pm_mux);
     }
     driver_obj->pending_dev_addr = 0U;
     (void)usb_host_device_close(driver_obj->client_hdl, dev_hdl);
@@ -1131,8 +1159,10 @@ static bool action_open_dev(class_driver_t *driver_obj) {
   if (driver_obj->reopen_retries == 0U) {
     int64_t opened_ms = usb_now_ms();
     int64_t open_due = opened_ms + (int64_t)HYPEX_BOOT_SETTLE_MS;
-    int64_t relay_due =
-        s_host_enabled_since_ms + (int64_t)HYPEX_RELAY_BOOT_SETTLE_MS;
+    portENTER_CRITICAL(&s_usb_pm_mux);
+    int64_t host_enabled_ms = s_host_enabled_since_ms;
+    portEXIT_CRITICAL(&s_usb_pm_mux);
+    int64_t relay_due = host_enabled_ms + (int64_t)HYPEX_RELAY_BOOT_SETTLE_MS;
     driver_obj->boot_settle_until_ms =
         (relay_due > open_due) ? relay_due : open_due;
   } else {
@@ -1363,7 +1393,9 @@ static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
 }
 
 static void cycle_root_port_power(void) {
+  portENTER_CRITICAL(&s_usb_pm_mux);
   s_port_cycle_requested = false;
+  portEXIT_CRITICAL(&s_usb_pm_mux);
   ESP_LOGW(TAG_HOST, "Cycling USB root port & VBUS power to recover bus state...");
 
   uint32_t event_flags = 0;
@@ -1398,7 +1430,10 @@ static void cycle_root_port_power(void) {
     power_control_set_vbus_enabled(true);
   }
 
-  s_unopened_line_high_since_ms = usb_now_ms();
+  int64_t cycle_done_ms = usb_now_ms();
+  portENTER_CRITICAL(&s_usb_pm_mux);
+  s_unopened_line_high_since_ms = cycle_done_ms;
+  portEXIT_CRITICAL(&s_usb_pm_mux);
 }
 
 static void usb_host_lib_task(void *arg) {
@@ -1415,18 +1450,40 @@ static void usb_host_lib_task(void *arg) {
   /* Start with FSLS analog PHY pads & USB_WRAP clock gated off in standby
    * until the amplifier mains relay is energized. */
   suspend_usb_otg_phy_and_clock();
+  portENTER_CRITICAL(&s_usb_pm_mux);
   s_host_active = false;
+  s_host_transitioning = false;
+  portEXIT_CRITICAL(&s_usb_pm_mux);
   s_host_installed = true;
 
   xSemaphoreGive(installed_sem);
   vTaskDelay(ms_to_ticks_min1(10U));
 
   while (1) {
-    while (s_host_desired_enabled != s_host_active) {
-      if (s_host_desired_enabled) {
+    while (1) {
+      bool desired = false;
+      bool active = false;
+      if (s_usb_pm_mutex != NULL &&
+          xSemaphoreTake(s_usb_pm_mutex, portMAX_DELAY) == pdTRUE) {
+        portENTER_CRITICAL(&s_usb_pm_mux);
+        desired = s_host_desired_enabled;
+        active = s_host_active;
+        if (desired != active) {
+          s_host_transitioning = true;
+        }
+        portEXIT_CRITICAL(&s_usb_pm_mux);
+        if (desired != active) {
+          set_usb_pm_lock_locked(true);
+        }
+        xSemaphoreGive(s_usb_pm_mutex);
+      }
+      if (desired == active) {
+        break;
+      }
+
+      if (desired) {
         ESP_LOGI(TAG_HOST,
                  "Relay ON -> enabling USB-OTG PHY, clock, and root port");
-        set_usb_pm_lock(true);
         resume_usb_otg_phy_and_clock();
         esp_err_t pwr_err = usb_host_lib_set_root_port_power(true);
         if (pwr_err != ESP_OK) {
@@ -1434,11 +1491,18 @@ static void usb_host_lib_task(void *arg) {
                    esp_err_to_name(pwr_err));
         }
 
-        portENTER_CRITICAL(&s_usb_pm_mux);
-        s_unopened_line_high_since_ms = 0;
-        s_port_cycle_requested = false;
-        s_host_active = true;
-        portEXIT_CRITICAL(&s_usb_pm_mux);
+        if (s_usb_pm_mutex != NULL &&
+            xSemaphoreTake(s_usb_pm_mutex, portMAX_DELAY) == pdTRUE) {
+          portENTER_CRITICAL(&s_usb_pm_mux);
+          s_unopened_line_high_since_ms = 0;
+          s_port_cycle_requested = false;
+          s_host_active = true;
+          s_host_transitioning = false;
+          bool should_hold = s_host_desired_enabled || s_host_active;
+          portEXIT_CRITICAL(&s_usb_pm_mux);
+          set_usb_pm_lock_locked(should_hold);
+          xSemaphoreGive(s_usb_pm_mutex);
+        }
 
         usb_host_client_handle_t client = s_client_hdl;
         if (client != NULL) {
@@ -1478,23 +1542,35 @@ static void usb_host_lib_task(void *arg) {
         }
 
         suspend_usb_otg_phy_and_clock();
-        if (!s_host_desired_enabled) {
-          set_usb_pm_lock(false);
+        if (s_usb_pm_mutex != NULL &&
+            xSemaphoreTake(s_usb_pm_mutex, portMAX_DELAY) == pdTRUE) {
+          portENTER_CRITICAL(&s_usb_pm_mux);
+          s_host_transitioning = false;
+          bool should_hold = s_host_desired_enabled || s_host_active;
+          portEXIT_CRITICAL(&s_usb_pm_mux);
+          set_usb_pm_lock_locked(should_hold);
+          xSemaphoreGive(s_usb_pm_mutex);
         }
       }
     }
 
-    if (s_host_active && s_host_desired_enabled && s_port_cycle_requested &&
-        !s_dev_opened) {
-      cycle_root_port_power();
-    }
+    bool do_port_cycle = false;
+    bool state_mismatch = false;
+    portENTER_CRITICAL(&s_usb_pm_mux);
+    do_port_cycle = s_host_active && s_host_desired_enabled &&
+                    s_port_cycle_requested && !s_dev_opened;
+    state_mismatch = (s_host_desired_enabled != s_host_active);
+    portEXIT_CRITICAL(&s_usb_pm_mux);
 
-    if (s_host_desired_enabled != s_host_active) {
+    if (do_port_cycle) {
+      cycle_root_port_power();
       continue;
     }
-    if (!s_host_active && !s_host_desired_enabled) {
-      set_usb_pm_lock(false);
+
+    if (state_mismatch) {
+      continue;
     }
+    sync_usb_pm_lock();
 
     uint32_t event_flags = 0;
     esp_err_t err = usb_host_lib_handle_events(portMAX_DELAY, &event_flags);
@@ -1612,15 +1688,19 @@ static void usb_driver_task(void *arg) {
                  (unsigned)MAX_DEV_REOPEN_RETRIES);
       } else if (non_detach_close) {
         driver_obj.reopen_retries = 0U;
-        s_port_cycle_requested = true;
-        (void)usb_host_lib_unblock();
-        if (stale_address) {
-          ESP_LOGW(TAG_DRIVER,
-                   "Hypex stopped responding at its USB address; requesting "
-                   "root-port reset to re-enumerate.");
-        } else {
-          ESP_LOGW(TAG_DRIVER,
-                   "USB reopen retries exhausted; requesting root-port reset.");
+        if (!power_control_has_vbus_fault()) {
+          portENTER_CRITICAL(&s_usb_pm_mux);
+          s_port_cycle_requested = true;
+          portEXIT_CRITICAL(&s_usb_pm_mux);
+          (void)usb_host_lib_unblock();
+          if (stale_address) {
+            ESP_LOGW(TAG_DRIVER,
+                     "Hypex stopped responding at its USB address; requesting "
+                     "root-port reset to re-enumerate.");
+          } else {
+            ESP_LOGW(TAG_DRIVER,
+                     "USB reopen retries exhausted; requesting root-port reset.");
+          }
         }
       }
       continue;
@@ -1666,26 +1746,37 @@ static void usb_driver_task(void *arg) {
 
     /* Recover if an attached amplifier pulls D+ high for >= 2.5 s without
      * completing initial descriptor enumeration (e.g. USB suspend wake).
-     * Skip if an enumerated non-Hypex device was intentionally rejected. */
-    if (driver_obj.dev_hdl == NULL &&
-        (driver_obj.actions & ACTION_OPEN_DEV) == 0U &&
-        driver_obj.reopen_addr == 0U && s_rejected_dev_addr == 0U &&
-        !s_port_cycle_requested) {
-      if (is_active_bus_line_non_se0()) {
-        int64_t check_ms = usb_now_ms();
-        if (s_unopened_line_high_since_ms == 0) {
-          s_unopened_line_high_since_ms = check_ms;
-        } else if ((check_ms - s_unopened_line_high_since_ms) >=
-                   (int64_t)USB_STUCK_ATTACH_RESET_MS) {
-          s_unopened_line_high_since_ms = check_ms;
-          s_port_cycle_requested = true;
-          (void)usb_host_lib_unblock();
-        }
-      } else {
+     * Skip if an enumerated non-Hypex device was intentionally rejected or
+     * while a U9 VBUS overcurrent/thermal fault is latched. */
+    bool can_check_stuck_attach =
+        (driver_obj.dev_hdl == NULL) &&
+        ((driver_obj.actions & ACTION_OPEN_DEV) == 0U) &&
+        (driver_obj.reopen_addr == 0U) && !power_control_has_vbus_fault();
+    if (can_check_stuck_attach) {
+      bool bus_non_se0 = is_active_bus_line_non_se0();
+      int64_t check_ms = usb_now_ms();
+      bool trigger_port_cycle = false;
+
+      portENTER_CRITICAL(&s_usb_pm_mux);
+      if (s_rejected_dev_addr != 0U || s_port_cycle_requested || !bus_non_se0) {
         s_unopened_line_high_since_ms = 0;
+      } else if (s_unopened_line_high_since_ms == 0) {
+        s_unopened_line_high_since_ms = check_ms;
+      } else if ((check_ms - s_unopened_line_high_since_ms) >=
+                 (int64_t)USB_STUCK_ATTACH_RESET_MS) {
+        s_unopened_line_high_since_ms = check_ms;
+        s_port_cycle_requested = true;
+        trigger_port_cycle = true;
+      }
+      portEXIT_CRITICAL(&s_usb_pm_mux);
+
+      if (trigger_port_cycle) {
+        (void)usb_host_lib_unblock();
       }
     } else {
+      portENTER_CRITICAL(&s_usb_pm_mux);
       s_unopened_line_high_since_ms = 0;
+      portEXIT_CRITICAL(&s_usb_pm_mux);
     }
 
     if (s_request_filter_refresh) {
@@ -1820,11 +1911,12 @@ esp_err_t usb_driver_init(usb_state_change_cb_t on_state_change, void *cb_ctx) {
       xQueueCreateStatic(COMMAND_QUEUE_LENGTH, sizeof(control_action_t),
                          s_command_queue_storage, &s_command_queue_buf);
   s_state_mutex = xSemaphoreCreateMutexStatic(&s_state_mutex_buf);
+  s_usb_pm_mutex = xSemaphoreCreateMutexStatic(&s_usb_pm_mutex_buf);
   s_host_installed_sem =
       xSemaphoreCreateBinaryStatic(&s_host_installed_sem_buf);
 
   if (s_command_queue == NULL || s_state_mutex == NULL ||
-      s_host_installed_sem == NULL) {
+      s_usb_pm_mutex == NULL || s_host_installed_sem == NULL) {
     return ESP_ERR_NO_MEM;
   }
 
@@ -1849,15 +1941,14 @@ esp_err_t usb_driver_start(UBaseType_t host_lib_prio,
 
   BaseType_t created = xTaskCreatePinnedToCore(
       usb_host_lib_task, "usb_host", 4096, s_host_installed_sem, host_lib_prio,
-      &s_host_task_hdl, core_id);
+      NULL, core_id);
   if (created != pdTRUE) {
     return ESP_ERR_NO_MEM;
   }
 
   xSemaphoreTake(s_host_installed_sem, portMAX_DELAY);
 
-  created =
-      xTaskCreatePinnedToCore(usb_driver_task, "usb_driver", 4096, NULL,
-                              class_driver_prio, &s_driver_task_hdl, core_id);
+  created = xTaskCreatePinnedToCore(usb_driver_task, "usb_driver", 4096, NULL,
+                                    class_driver_prio, NULL, core_id);
   return (created == pdTRUE) ? ESP_OK : ESP_ERR_NO_MEM;
 }

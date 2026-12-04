@@ -242,4 +242,46 @@ static inline bool power_vbus_should_enable(bool relay_on, bool fault_latched,
   return relay_on && !fault_latched && !host_inhibit && stagger_complete;
 }
 
+/**
+ * @brief Compute expected GPIO levels for standby Light Sleep wakeup arming
+ *        and verify that no 12V trigger pin changed since sampling.
+ *
+ * - In AUTO mode (with debounced_trigger == 0), all three active-low trigger
+ *   pins must be idle HIGH (1). If any pin currently reads LOW (0), standby
+ *   parking must abort immediately so the trigger is processed without hanging.
+ * - In FORCE_OFF mode, expected levels match the last sampled levels; if any
+ *   pin changed between sampling and arming, abort standby parking and rescan.
+ */
+static inline bool power_compute_standby_expected_levels(
+    bool auto_mode, uint8_t debounced_trigger, const int sampled_levels[3],
+    const int current_levels[3], int out_expected_levels[3]) {
+  if (sampled_levels == NULL || current_levels == NULL ||
+      out_expected_levels == NULL) {
+    return false;
+  }
+
+  if (auto_mode) {
+    if (debounced_trigger != 0U) {
+      return false;
+    }
+    for (size_t i = 0; i < 3U; i++) {
+      out_expected_levels[i] = 1;
+      if (current_levels[i] == 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  for (size_t i = 0; i < 3U; i++) {
+    int expected = (sampled_levels[i] == 0) ? 0 : 1;
+    int current = (current_levels[i] == 0) ? 0 : 1;
+    out_expected_levels[i] = expected;
+    if (current != expected) {
+      return false;
+    }
+  }
+  return true;
+}
+
 #endif  // POWER_LOGIC_H

@@ -27,6 +27,7 @@
 #define EVENT_BIT_AMP_STATE (1UL << 0)
 #define EVENT_BIT_POWER_STATE (1UL << 1)
 #define EVENT_BIT_BLIND_TEST (1UL << 2)
+#define EVENT_BIT_NET_READY (1UL << 3)
 
 static const char *TAG = "APP_MAIN";
 static TaskHandle_t s_main_task_hdl = NULL;
@@ -55,6 +56,41 @@ static void on_blind_test_changed(void *ctx) {
 static void on_wifi_wake_activity(void *ctx) {
   (void)ctx;
   power_control_notify_activity();
+}
+
+static void on_wifi_network_ready(void *ctx) {
+  (void)ctx;
+  if (s_main_task_hdl != NULL) {
+    xTaskNotify(s_main_task_hdl, EVENT_BIT_NET_READY, eSetBits);
+  }
+}
+
+static void confirm_ota_image_valid_once(void) {
+#if CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
+  static bool s_ota_confirmed = false;
+  if (s_ota_confirmed) {
+    return;
+  }
+  const esp_partition_t *running = esp_ota_get_running_partition();
+  esp_ota_img_states_t ota_state = ESP_OTA_IMG_UNDEFINED;
+  if (running != NULL &&
+      esp_ota_get_state_partition(running, &ota_state) == ESP_OK &&
+      ota_state == ESP_OTA_IMG_PENDING_VERIFY) {
+    esp_err_t ota_err = esp_ota_mark_app_valid_cancel_rollback();
+    if (ota_err == ESP_OK) {
+      s_ota_confirmed = true;
+      ESP_LOGI(TAG,
+               "Confirmed OTA image valid on partition '%s' after network and "
+               "HTTP readiness.",
+               running->label);
+    } else {
+      ESP_LOGW(TAG, "Failed to confirm OTA image valid: %s",
+               esp_err_to_name(ota_err));
+    }
+  } else {
+    s_ota_confirmed = true;
+  }
+#endif
 }
 
 void app_main(void) {
@@ -88,6 +124,7 @@ void app_main(void) {
   ESP_ERROR_CHECK(blind_test_init(on_blind_test_changed, NULL));
   ESP_ERROR_CHECK(web_server_init());
   wifi_manager_register_activity_cb(on_wifi_wake_activity, NULL);
+  wifi_manager_register_network_ready_cb(on_wifi_network_ready, NULL);
 
   /* Elevate dispatcher priority above idle/mDNS so state broadcasts stay responsive */
   vTaskPrioritySet(NULL, TRIGGER_TASK_PRIORITY);
@@ -110,34 +147,26 @@ void app_main(void) {
 
   ESP_LOGI(TAG, "All subsystems started (Tickless Light Sleep enabled).");
 
-#if CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
-  const esp_partition_t *running = esp_ota_get_running_partition();
-  esp_ota_img_states_t ota_state = ESP_OTA_IMG_UNDEFINED;
-  if (running != NULL &&
-      esp_ota_get_state_partition(running, &ota_state) == ESP_OK &&
-      ota_state == ESP_OTA_IMG_PENDING_VERIFY) {
-    esp_err_t ota_err = esp_ota_mark_app_valid_cancel_rollback();
-    if (ota_err == ESP_OK) {
-      ESP_LOGI(TAG, "Confirmed OTA image valid on partition '%s'.",
-               running->label);
-    } else {
-      ESP_LOGW(TAG, "Failed to confirm OTA image valid: %s",
-               esp_err_to_name(ota_err));
-    }
-  }
-#endif
-
   bool was_masking = blind_test_should_mask_state();
 
   while (1) {
     uint32_t notified_bits = 0;
     if (xTaskNotifyWait(0, UINT32_MAX, &notified_bits, portMAX_DELAY) ==
         pdTRUE) {
+      if ((notified_bits & EVENT_BIT_NET_READY) != 0) {
+        confirm_ota_image_valid_once();
+      }
+      uint32_t state_bits = notified_bits & (EVENT_BIT_AMP_STATE |
+                                             EVENT_BIT_POWER_STATE |
+                                             EVENT_BIT_BLIND_TEST);
+      if (state_bits == 0) {
+        continue;
+      }
       bool now_masking = blind_test_should_mask_state();
-      bool blind_event = (notified_bits & EVENT_BIT_BLIND_TEST) != 0;
+      bool blind_event = (state_bits & EVENT_BIT_BLIND_TEST) != 0;
       /* Include amp_state on USB changes and whenever blind-test masking toggles
        * or exits so clients immediately receive restored unmasked amp fields. */
-      bool include_amp = ((notified_bits & EVENT_BIT_AMP_STATE) != 0) ||
+      bool include_amp = ((state_bits & EVENT_BIT_AMP_STATE) != 0) ||
                          (was_masking != now_masking) ||
                          (blind_event && !now_masking);
       was_masking = now_masking;

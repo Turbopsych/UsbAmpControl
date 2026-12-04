@@ -111,6 +111,11 @@
         presetFirLoaded: [false, false, false],
         presetFirOn: [false, false, false],
         serverTestMode: BLIND_MODE.NONE,
+        prevBlindTest: {
+            mode: BLIND_MODE.NONE,
+            isRunning: false,
+            isFinished: false,
+        },
         isTestSwitching: false,
         isSegmentLiked: false,
         isUnmutedAbRunning: false,
@@ -1374,6 +1379,11 @@
         exitTestMode() {
             this.stopTimer();
             AppState.serverTestMode = BLIND_MODE.NONE;
+            AppState.prevBlindTest = {
+                mode: BLIND_MODE.NONE,
+                isRunning: false,
+                isFinished: false,
+            };
             AppState.isTestSwitching = false;
             WsClient.sendCommand('disable_test_mode', 0);
             Router.switchView('mainControlView');
@@ -1382,6 +1392,11 @@
         /* --- Server Blind State Rendering --- */
 
         handleMissingServerTest() {
+            AppState.prevBlindTest = {
+                mode: BLIND_MODE.NONE,
+                isRunning: false,
+                isFinished: false,
+            };
             if (AppState.serverTestMode !== BLIND_MODE.NONE) {
                 AppState.serverTestMode = BLIND_MODE.NONE;
                 AppState.isTestSwitching = false;
@@ -1390,7 +1405,8 @@
                 this.stopTimer();
                 if (
                     AppState.activeView !== 'abControlView' &&
-                    AppState.activeView !== 'abxControlView'
+                    AppState.activeView !== 'abxControlView' &&
+                    AppState.activeView !== 'otaView'
                 ) {
                     Router.switchView('mainControlView');
                 }
@@ -1404,17 +1420,33 @@
                 return;
             }
 
+            const isRunning = Boolean(bt.is_running);
+            const isFinished = Boolean(bt.is_finished);
+            const prev = AppState.prevBlindTest;
+            const stateChanged =
+                prev.mode !== mode ||
+                prev.isRunning !== isRunning ||
+                prev.isFinished !== isFinished;
+            AppState.prevBlindTest = { mode, isRunning, isFinished };
+
             AppState.serverTestMode = mode;
-            AppState.isTestSwitching = Boolean(bt.is_running && bt.is_switching);
+            AppState.isTestSwitching = Boolean(isRunning && bt.is_switching);
+
+            const otaBusy = OtaController.isUploading || OtaController.awaitingReboot;
+            const navPolicy = {
+                canAutoSwitchRunning: !otaBusy,
+                canAutoSwitchIdle:
+                    stateChanged && !otaBusy && AppState.activeView !== 'otaView',
+            };
 
             if (mode === BLIND_MODE.AB) {
-                this.renderAb(bt);
+                this.renderAb(bt, navPolicy);
             } else if (mode === BLIND_MODE.ABX) {
-                this.renderAbx(bt);
+                this.renderAbx(bt, navPolicy);
             }
         },
 
-        renderAb(bt) {
+        renderAb(bt, navPolicy) {
             if (bt.preset_a) {
                 document.getElementById('resultPresetA').textContent = String(bt.preset_a);
             }
@@ -1423,7 +1455,9 @@
             }
 
             if (bt.is_running) {
-                Router.switchView('abActiveView');
+                if (navPolicy.canAutoSwitchRunning) {
+                    Router.switchView('abActiveView');
+                }
                 this.ensureTimerRunning(bt.elapsed_ms);
 
                 const unmutedMode = bt.mute_on_switch === false;
@@ -1468,8 +1502,10 @@
                 document.getElementById('exposureA').textContent = formatDurationMs(expAMs);
                 document.getElementById('exposureB').textContent = formatDurationMs(expBMs);
 
-                Router.switchView('abResultsView');
-            } else {
+                if (navPolicy.canAutoSwitchIdle) {
+                    Router.switchView('abResultsView');
+                }
+            } else if (navPolicy.canAutoSwitchIdle) {
                 Router.switchView('abControlView');
             }
         },
@@ -1482,13 +1518,15 @@
             return String(likes);
         },
 
-        renderAbx(bt) {
+        renderAbx(bt, navPolicy) {
             const totalTrials = Number(bt.total_trials) || 0;
             const currentTrial = Number(bt.current_trial) || 1;
             const completedTrials = Number(bt.completed_trials) || 0;
 
             if (bt.is_running) {
-                Router.switchView('abxActiveView');
+                if (navPolicy.canAutoSwitchRunning) {
+                    Router.switchView('abxActiveView');
+                }
 
                 document.getElementById('abxIteration').textContent = String(
                     Math.min(Math.max(1, currentTrial), Math.max(1, totalTrials))
@@ -1566,8 +1604,10 @@
                     }
                 }
 
-                Router.switchView('abxResultsView');
-            } else {
+                if (navPolicy.canAutoSwitchIdle) {
+                    Router.switchView('abxResultsView');
+                }
+            } else if (navPolicy.canAutoSwitchIdle) {
                 Router.switchView('abxControlView');
             }
         },
@@ -1687,7 +1727,10 @@
                 this.socket = null;
             }
 
-            if (window.location.hostname === '127.0.0.1') {
+            if (
+                window.location.hostname === '127.0.0.1' ||
+                window.location.hostname === 'localhost'
+            ) {
                 MockServer.attach(this);
                 return;
             }
@@ -1750,6 +1793,11 @@
             AppState.presetFirLoaded = [false, false, false];
             AppState.presetFirOn = [false, false, false];
             AppState.serverTestMode = BLIND_MODE.NONE;
+            AppState.prevBlindTest = {
+                mode: BLIND_MODE.NONE,
+                isRunning: false,
+                isFinished: false,
+            };
             AppState.isTestSwitching = false;
             AppState.isSegmentLiked = false;
             AppState.isUnmutedAbRunning = false;
@@ -1786,8 +1834,13 @@
                 return;
             }
             const jitter = Math.floor(Math.random() * 400);
-            const delay = this.backoffMs + jitter;
-            this.backoffMs = Math.min(WS_RECONNECT_MAX_MS, this.backoffMs * 2);
+            const baseDelay = OtaController.awaitingReboot
+                ? WS_RECONNECT_MIN_MS
+                : this.backoffMs;
+            const delay = baseDelay + jitter;
+            if (!OtaController.awaitingReboot) {
+                this.backoffMs = Math.min(WS_RECONNECT_MAX_MS, this.backoffMs * 2);
+            }
             this.reconnectTimer = setTimeout(() => {
                 this.reconnectTimer = null;
                 this.connect();
@@ -1839,7 +1892,7 @@
     };
 
     /* ====================================================================== *
-     * 7. Localhost (127.0.0.1) Development Mock                              *
+     * 7. Localhost (127.0.0.1 / localhost) Development Mock                  *
      * ====================================================================== */
 
     const MockServer = {
@@ -1964,6 +2017,7 @@
                 case 'get_state':
                     break;
                 case 'ping':
+                    client.onMessage({ data: JSON.stringify({ pong: true }) });
                     return;
                 case 'set_power_mode':
                     this.power.mode = value;
@@ -2090,6 +2144,10 @@
         awaitingReboot: false,
         maxSize: 1740800,
         selectedFile: null,
+        targetPartition: null,
+        rebootSentAtMs: 0,
+        rebootCloseTimer: null,
+        rebootVerifyInFlight: false,
 
         init() {
             const openBtn = document.getElementById('openOtaViewBtn');
@@ -2119,6 +2177,50 @@
             if (uploadBtn) {
                 uploadBtn.addEventListener('click', () => this.startUpload());
             }
+        },
+
+        clearRebootTimer() {
+            if (this.rebootCloseTimer !== null) {
+                clearTimeout(this.rebootCloseTimer);
+                this.rebootCloseTimer = null;
+            }
+        },
+
+        scheduleRebootRecheck(delayMs) {
+            this.clearRebootTimer();
+            this.rebootCloseTimer = setTimeout(() => {
+                this.rebootCloseTimer = null;
+                if (!this.awaitingReboot) {
+                    return;
+                }
+                WsClient.backoffMs = WS_RECONNECT_MIN_MS;
+                if (WsClient.socket && WsClient.socket.readyState === WebSocket.OPEN) {
+                    WsClient.forceReconnect();
+                } else {
+                    WsClient.connect();
+                }
+            }, delayMs);
+        },
+
+        finishRebootSuccess(info) {
+            this.clearRebootTimer();
+            this.awaitingReboot = false;
+            this.rebootVerifyInFlight = false;
+            this.targetPartition = null;
+            this.selectedFile = null;
+            const fileInput = document.getElementById('otaFileInput');
+            if (fileInput) {
+                fileInput.value = '';
+            }
+            if (info) {
+                this.applyInfo(info);
+            } else {
+                this.renderFileMeta();
+                this.refreshInfo();
+                this.syncUi();
+            }
+            this.setProgress(100, 'Reconnect complete.');
+            this.showSuccess('Firmware update complete — controller is back online!');
         },
 
         open() {
@@ -2331,11 +2433,19 @@
 
                 if (xhr.status >= 200 && xhr.status < 300 && data && data.ok) {
                     this.awaitingReboot = true;
+                    this.rebootVerifyInFlight = false;
+                    this.targetPartition = data.partition ? String(data.partition) : null;
+                    this.rebootSentAtMs = Date.now();
+                    WsClient.backoffMs = WS_RECONNECT_MIN_MS;
                     this.setProgress(100, 'Rebooting into updated firmware…');
                     this.showSuccess(
                         `Flashed ${data.version || 'firmware'} to ${data.partition || 'next slot'}. Waiting for controller to reconnect…`
                     );
                     this.syncUi();
+                    /* Firmware closes WS sessions right before reboot (~800 ms);
+                     * if the FIN is lost or WS reconnected prematurely inside the
+                     * pre-reboot window, force a clean reconnect to verify boot. */
+                    this.scheduleRebootRecheck(1100);
                 } else {
                     const errMsg =
                         (data && data.error) ||
@@ -2361,20 +2471,73 @@
         },
 
         onReconnect() {
-            if (!this.awaitingReboot) {
+            if (!this.awaitingReboot || this.rebootVerifyInFlight) {
                 return;
             }
-            this.awaitingReboot = false;
-            this.selectedFile = null;
-            const fileInput = document.getElementById('otaFileInput');
-            if (fileInput) {
-                fileInput.value = '';
+            this.clearRebootTimer();
+
+            const isLocalMock =
+                window.location.hostname === '127.0.0.1' ||
+                window.location.hostname === 'localhost';
+            if (isLocalMock) {
+                this.finishRebootSuccess(null);
+                return;
             }
-            this.renderFileMeta();
-            this.setProgress(100, 'Reconnect complete.');
-            this.showSuccess('Firmware update complete — controller is back online!');
-            this.refreshInfo();
-            this.syncUi();
+
+            this.rebootVerifyInFlight = true;
+            fetch('/api/ota/info', { cache: 'no-store' })
+                .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
+                .then((info) => {
+                    this.rebootVerifyInFlight = false;
+                    if (!this.awaitingReboot) {
+                        return;
+                    }
+                    if (!info || !info.ok) {
+                        this.scheduleRebootRecheck(1200);
+                        return;
+                    }
+
+                    const elapsedMs = Date.now() - this.rebootSentAtMs;
+                    const runningPart = info.running_partition
+                        ? String(info.running_partition)
+                        : '';
+                    const inProgress = Boolean(info.ota_in_progress);
+                    const expectedPart = this.targetPartition;
+                    const matchedTarget =
+                        expectedPart !== null
+                            ? runningPart === expectedPart
+                            : elapsedMs >= 1500;
+
+                    if (!inProgress && matchedTarget) {
+                        this.finishRebootSuccess(info);
+                        return;
+                    }
+
+                    /* Still talking to the pre-reboot firmware instance (e.g. WS
+                     * reconnected inside the 800 ms pre-reboot window) or reboot
+                     * has not completed yet. */
+                    if (inProgress || elapsedMs < 4000) {
+                        this.scheduleRebootRecheck(1200);
+                        return;
+                    }
+
+                    /* Controller booted after the reboot window on the previous
+                     * slot (bootloader rollback). */
+                    this.awaitingReboot = false;
+                    this.targetPartition = null;
+                    this.applyInfo(info);
+                    this.setProgress(100, 'Rollback detected.');
+                    this.showError(
+                        `Controller restarted on ${runningPart || 'previous partition'} instead of ${expectedPart || 'the new slot'} (rollback occurred).`
+                    );
+                    this.syncUi();
+                })
+                .catch(() => {
+                    this.rebootVerifyInFlight = false;
+                    if (this.awaitingReboot) {
+                        this.scheduleRebootRecheck(1200);
+                    }
+                });
         },
     };
 

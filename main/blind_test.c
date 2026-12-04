@@ -640,8 +640,7 @@ esp_err_t blind_test_start_abx(const blind_abx_config_t *cfg) {
     return ESP_ERR_INVALID_STATE;
   }
 
-  bool amp_was_muted = false;
-  capture_pre_test_amp_state(cfg->preset_a, cfg->preset_b, &amp_was_muted);
+  capture_pre_test_amp_state(cfg->preset_a, cfg->preset_b, NULL);
 
   bool need_unmute = false;
   int64_t now_ms = bt_now_ms();
@@ -776,9 +775,11 @@ esp_err_t blind_test_stop(void) {
     return ESP_ERR_INVALID_STATE;
   }
 
+  bool was_running = false;
   bool need_unmute = false;
   xSemaphoreTake(s_mutex, portMAX_DELAY);
   if (s_status.mode != BLIND_TEST_MODE_NONE) {
+    was_running = s_status.is_running;
     need_unmute = cancel_active_session_locked(bt_now_ms(), true);
   }
   xSemaphoreGive(s_mutex);
@@ -789,7 +790,9 @@ esp_err_t blind_test_stop(void) {
     usb_driver_unblock_client();
   }
   ESP_LOGI(TAG, "Stopped active blind test.");
-  usb_driver_refresh_filter_name();
+  if (was_running) {
+    usb_driver_refresh_filter_name();
+  }
   wake_worker_task();
   notify_blind_test_changed();
   return ESP_OK;
@@ -800,8 +803,10 @@ esp_err_t blind_test_reset(void) {
     return ESP_ERR_INVALID_STATE;
   }
 
+  bool was_running = false;
   bool need_unmute = false;
   xSemaphoreTake(s_mutex, portMAX_DELAY);
+  was_running = s_status.is_running;
   need_unmute = cancel_active_session_locked(bt_now_ms(), false);
   blind_test_mode_t preserved_mode = s_status.mode;
   memset(&s_status, 0, sizeof(s_status));
@@ -820,7 +825,9 @@ esp_err_t blind_test_reset(void) {
   } else {
     usb_driver_unblock_client();
   }
-  usb_driver_refresh_filter_name();
+  if (was_running) {
+    usb_driver_refresh_filter_name();
+  }
   wake_worker_task();
   notify_blind_test_changed();
   return ESP_OK;
@@ -831,12 +838,14 @@ esp_err_t blind_test_disable_mode(void) {
     return ESP_ERR_INVALID_STATE;
   }
 
+  bool was_running = false;
   bool need_unmute = false;
   bool restore_saved = false;
   uint8_t restore_preset = PRESET_NONE;
   bool restore_muted = false;
 
   xSemaphoreTake(s_mutex, portMAX_DELAY);
+  was_running = s_status.is_running;
   need_unmute = cancel_active_session_locked(bt_now_ms(), false);
   memset(&s_status, 0, sizeof(s_status));
   s_status.mode = BLIND_TEST_MODE_NONE;
@@ -871,7 +880,9 @@ esp_err_t blind_test_disable_mode(void) {
     usb_driver_unblock_client();
   }
 
-  usb_driver_refresh_filter_name();
+  if (was_running || restore_saved) {
+    usb_driver_refresh_filter_name();
+  }
   wake_worker_task();
   notify_blind_test_changed();
   return ESP_OK;

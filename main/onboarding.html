@@ -790,7 +790,7 @@
                             : (err && err.message) || 'Scan failed. You can still type your SSID manually.';
                     networkList.appendChild(empty);
                 } finally {
-                    rescanBtn.disabled = false;
+                    rescanBtn.disabled = isSubmitting;
                     rescanBtn.textContent = 'Rescan';
                 }
             }
@@ -967,10 +967,12 @@
 
             document.addEventListener('DOMContentLoaded', async () => {
                 let apActive = true;
+                let isConnecting = false;
                 try {
                     const st = await fetchStatus();
                     apActive = Boolean(st && st.ap_active);
                     if (st && st.state === STATE_CONNECTING) {
+                        isConnecting = true;
                         setFormBusy(true, 'Connecting…');
                         startConnectPolling();
                     }
@@ -979,7 +981,7 @@
                     statusBadge.textContent = 'Offline';
                     statusSummary.textContent = 'Unable to reach controller API.';
                 }
-                if (apActive) {
+                if (apActive && !isConnecting) {
                     scanNetworks();
                 }
             });

@@ -181,11 +181,17 @@ static bool apply_vbus_output_locked(bool relay_on) {
   return enable;
 }
 
-static uint8_t sample_raw_trigger_preset(bool *out_multi_active) {
-  bool p1 = (gpio_get_level(POWER_TRIGGER_PIN_PRESET_1) == 0);
-  bool p2 = (gpio_get_level(POWER_TRIGGER_PIN_PRESET_2) == 0);
-  bool p3 = (gpio_get_level(POWER_TRIGGER_PIN_PRESET_3) == 0);
-  return power_encode_trigger_priority(p1, p2, p3, out_multi_active);
+static uint8_t sample_trigger_pins(int out_levels[3], bool *out_multi_active) {
+  int l0 = gpio_get_level(k_trigger_pins[0]);
+  int l1 = gpio_get_level(k_trigger_pins[1]);
+  int l2 = gpio_get_level(k_trigger_pins[2]);
+  if (out_levels != NULL) {
+    out_levels[0] = l0;
+    out_levels[1] = l1;
+    out_levels[2] = l2;
+  }
+  return power_encode_trigger_priority(l0 == 0, l1 == 0, l2 == 0,
+                                       out_multi_active);
 }
 
 static void trigger_gpio_isr_handler(void *arg) {
@@ -220,6 +226,12 @@ static void set_glitch_filters_enabled(bool enable) {
 }
 
 static bool arm_trigger_standby_wakeups(const int expected_levels[3]) {
+  for (size_t i = 0; i < 3; i++) {
+    if (gpio_get_level(k_trigger_pins[i]) != expected_levels[i]) {
+      return false;
+    }
+  }
+
   for (size_t i = 0; i < 3; i++) {
     gpio_num_t pin = k_trigger_pins[i];
     /* Wake on the opposite of each pin's settled level so inactive triggers
@@ -414,7 +426,8 @@ static void trigger_monitor_task(void *arg) {
   uint32_t eco_activity_seq = 0U;
 
   bool multi_active = false;
-  uint8_t raw_boot = sample_raw_trigger_preset(&multi_active);
+  int sampled_levels[3] = {1, 1, 1};
+  uint8_t raw_boot = sample_trigger_pins(sampled_levels, &multi_active);
   /* Require full 3-sample debounce before acting on an active trigger at boot
    * so an optocoupler power-up glitch cannot energize the mains relay. */
   uint8_t debounced_trigger = 0U;
@@ -434,6 +447,7 @@ static void trigger_monitor_task(void *arg) {
   int64_t usb_wait_end_ms = 0;
   bool usb_timeout_logged = false;
   bool cooldown_suppressed_logged = false;
+  bool ota_suppressed_logged = false;
   bool eco_sleep_active = false;
   bool immediate_rescan = true;
   power_vbus_fault_state_t vbus_fault_state;
@@ -479,7 +493,7 @@ static void trigger_monitor_task(void *arg) {
     if (sample_tick) {
       last_sample_ms = now;
       bool raw_multi = false;
-      uint8_t raw_trigger = sample_raw_trigger_preset(&raw_multi);
+      uint8_t raw_trigger = sample_trigger_pins(sampled_levels, &raw_multi);
 
       if (raw_multi && !multi_trigger_logged) {
         ESP_LOGW(TAG, "Multiple 12V trigger inputs asserted simultaneously; "
@@ -496,9 +510,14 @@ static void trigger_monitor_task(void *arg) {
 
     power_mode_t mode = power_control_get_mode();
     bool eco_cfg = power_control_get_eco_sleep();
+    bool ota_active = web_server_is_ota_in_progress();
+    if (!ota_active) {
+      ota_suppressed_logged = false;
+    }
     if (mode != prev_mode) {
       ESP_LOGI(TAG, "Power mode changed: %d -> %d", (int)prev_mode, (int)mode);
       cooldown_suppressed_logged = false;
+      ota_suppressed_logged = false;
       last_standby_entry_ms = now;
       if (mode == POWER_MODE_AUTO) {
         /* Re-evaluate current hardware trigger state on returning to AUTO */
@@ -533,7 +552,12 @@ static void trigger_monitor_task(void *arg) {
     } else if (mode == POWER_MODE_FORCE_ON) {
       off_delay_active = false;
       if (!relay_on) {
-        if (cooldown_active) {
+        if (ota_active) {
+          if (!ota_suppressed_logged) {
+            ESP_LOGW(TAG, "Force-on deferred while OTA update is in progress.");
+            ota_suppressed_logged = true;
+          }
+        } else if (cooldown_active) {
           if (!cooldown_suppressed_logged) {
             uint32_t rem = (uint32_t)(cooldown_end_ms - now);
             ESP_LOGW(TAG,
@@ -577,7 +601,14 @@ static void trigger_monitor_task(void *arg) {
         }
 
         if (!relay_on) {
-          if (cooldown_active) {
+          if (ota_active) {
+            if (!ota_suppressed_logged) {
+              ESP_LOGW(TAG,
+                       "Trigger %u deferred while OTA update is in progress.",
+                       (unsigned)debounced_trigger);
+              ota_suppressed_logged = true;
+            }
+          } else if (cooldown_active) {
             if (!cooldown_suppressed_logged) {
               uint32_t rem = (uint32_t)(cooldown_end_ms - now);
               ESP_LOGW(TAG,
@@ -771,11 +802,26 @@ static void trigger_monitor_task(void *arg) {
     /* Park in zero-polling event-driven Light Sleep when settled in OFF */
     bool can_park_standby =
         (current_state == POWER_STATE_OFF) &&
+        !ota_active &&
         (stable_samples >= TRIGGER_DEBOUNCE_SAMPLES) &&
         (mode != POWER_MODE_FORCE_ON) &&
         (mode != POWER_MODE_AUTO || debounced_trigger == 0U);
 
     if (can_park_standby) {
+      int current_levels[3] = {
+          gpio_get_level(k_trigger_pins[0]),
+          gpio_get_level(k_trigger_pins[1]),
+          gpio_get_level(k_trigger_pins[2]),
+      };
+      int expected_levels[3] = {1, 1, 1};
+      if (!power_compute_standby_expected_levels(
+              mode == POWER_MODE_AUTO, debounced_trigger, sampled_levels,
+              current_levels, expected_levels)) {
+        last_sample_ms = now_ms() - (int64_t)TRIGGER_POLL_INTERVAL_MS;
+        immediate_rescan = true;
+        continue;
+      }
+
       uint32_t pre_eco_seq = get_activity_seq();
       int64_t act_ms = get_last_activity_ms();
       int64_t idle_since_ms =
@@ -794,13 +840,31 @@ static void trigger_monitor_task(void *arg) {
           update_cached_status(current_state, relay_on, false, true,
                                debounced_trigger, 0U, 0U);
           notify_power_changed();
-          web_server_prepare_for_eco_sleep();
-          if (get_activity_seq() != eco_activity_seq ||
-              wifi_manager_enter_eco_sleep() != ESP_OK) {
+          web_server_flush_for_eco_sleep();
+
+          bool trigger_asserted =
+              (gpio_get_level(k_trigger_pins[0]) == 0) ||
+              (gpio_get_level(k_trigger_pins[1]) == 0) ||
+              (gpio_get_level(k_trigger_pins[2]) == 0);
+          bool still_eco_ok = !trigger_asserted &&
+                              !web_server_is_ota_in_progress() &&
+                              (power_control_get_mode() == POWER_MODE_AUTO) &&
+                              power_control_get_eco_sleep() &&
+                              (get_activity_seq() == eco_activity_seq) &&
+                              wifi_manager_can_eco_sleep();
+          if (still_eco_ok) {
+            web_server_close_all_clients();
+            if (get_activity_seq() != eco_activity_seq ||
+                wifi_manager_enter_eco_sleep() != ESP_OK) {
+              still_eco_ok = false;
+            }
+          }
+          if (!still_eco_ok) {
             wifi_manager_exit_eco_sleep();
             eco_sleep_active = false;
             prev_notified_eco_act = false;
             last_standby_entry_ms = now_ms();
+            idle_since_ms = last_standby_entry_ms;
             update_cached_status(current_state, relay_on, false, false,
                                  debounced_trigger, 0U, 0U);
             notify_power_changed();
@@ -811,13 +875,22 @@ static void trigger_monitor_task(void *arg) {
         }
       }
 
-      wifi_manager_set_low_power_standby(true);
+      /* Re-verify pin levels after any Eco Sleep prep wait so a trigger that
+       * asserted during the 60..80 ms flush/close window aborts Light Sleep
+       * entry and is sampled immediately instead of arming the wrong polarity. */
+      current_levels[0] = gpio_get_level(k_trigger_pins[0]);
+      current_levels[1] = gpio_get_level(k_trigger_pins[1]);
+      current_levels[2] = gpio_get_level(k_trigger_pins[2]);
+      if (!power_compute_standby_expected_levels(
+              mode == POWER_MODE_AUTO, debounced_trigger, sampled_levels,
+              current_levels, expected_levels) ||
+          web_server_is_ota_in_progress()) {
+        last_sample_ms = now_ms() - (int64_t)TRIGGER_POLL_INTERVAL_MS;
+        immediate_rescan = true;
+        continue;
+      }
 
-      int expected_levels[3] = {
-          gpio_get_level(k_trigger_pins[0]),
-          gpio_get_level(k_trigger_pins[1]),
-          gpio_get_level(k_trigger_pins[2]),
-      };
+      wifi_manager_set_low_power_standby(true);
 
       if (wdt_subscribed) {
         (void)esp_task_wdt_delete(NULL);
@@ -1053,6 +1126,16 @@ void power_control_get_status(power_status_t *out_status) {
 
 bool power_control_is_powered_on(void) {
   return gpio_get_level(POWER_RELAY_PIN) != 0;
+}
+
+bool power_control_has_vbus_fault(void) {
+  bool fault = false;
+  if (s_power_mutex != NULL &&
+      xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    fault = s_vbus_fault_latched;
+    xSemaphoreGive(s_power_mutex);
+  }
+  return fault;
 }
 
 void power_control_set_vbus_enabled(bool enable) {

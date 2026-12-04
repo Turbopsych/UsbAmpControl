@@ -80,6 +80,12 @@ DSP3_213_PRODUCT_CODES: Tuple[str, ...] = (
     "FA502",
     "FA503",
 )
+DSP3_224_PRODUCT_CODES: Tuple[str, ...] = (
+    "Unknown",
+    "OEM_DSP3_224",
+    "DSP3_224_Bare",
+    "DSP3_224_Digin",
+)
 
 
 def sanitize_shadow_settings(sim: bytearray) -> None:
@@ -640,6 +646,7 @@ def decode_device_info_0x06(buf: bytes) -> Dict[str, Any]:
     supported = [decode_source(s) for s in range(8) if (mask & (1 << s))]
     return {
         "product_id": f"0x{product_id:02X}",
+        "product_id_int": product_id,
         "fw_version": f"{fw_major}.{fw_minor}",
         "fw_build": fw_build,
         "bundle_version": bundle_ver,
@@ -805,11 +812,18 @@ def audit_hypex_traffic(
             code_idx = buf[11] & 0x1F
             if code_idx == 0x1F:
                 code_idx = 0
-            pcode = (
-                DSP3_213_PRODUCT_CODES[code_idx]
-                if code_idx < len(DSP3_213_PRODUCT_CODES)
-                else "Unknown"
+            cap_pid = (
+                device_capabilities.get("product_id_int", 0)
+                if device_capabilities is not None
+                else 0
             )
+            eff_product_id = cap_pid if cap_pid else buf[12]
+            code_table = (
+                DSP3_224_PRODUCT_CODES
+                if 0x20 <= eff_product_id <= 0x22
+                else DSP3_213_PRODUCT_CODES
+            )
+            pcode = code_table[code_idx] if code_idx < len(code_table) else "Unknown"
             ev["product_code"] = pcode
             if device_capabilities is not None:
                 device_capabilities["product_code"] = pcode

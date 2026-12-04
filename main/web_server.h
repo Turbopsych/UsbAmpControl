@@ -39,9 +39,21 @@ void web_server_notify_state_changed(const system_state_snapshot_t *snapshot);
 void web_server_broadcast_current_state(bool include_amp_state);
 
 /**
- * @brief Flush pending WebSocket broadcast and close active client sockets
- *        cleanly prior to suspending Wi-Fi for Eco Trigger Sleep.
+ * @brief Return true while an OTA firmware upload, verification, or pending
+ *        reboot is in progress (used to keep the mains relay safely OFF).
  */
-void web_server_prepare_for_eco_sleep(void);
+bool web_server_is_ota_in_progress(void);
+
+/**
+ * @brief Wait briefly for any queued Eco Sleep broadcast frame to flush over
+ *        TCP before deciding whether to close client sockets.
+ */
+void web_server_flush_for_eco_sleep(void);
+
+/**
+ * @brief Trigger clean TCP close (FIN) on all open HTTP/WebSocket sessions
+ *        and wait briefly for lwIP to flush before Eco Sleep or OTA reboot.
+ */
+void web_server_close_all_clients(void);
 
 #endif  // WEB_SERVER_H

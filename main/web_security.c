@@ -165,6 +165,36 @@ bool web_is_allowed_origin_header(const char *origin_hdr,
                                        ap_active, sta_ip_str);
 }
 
+bool web_is_allowed_lan_only_request(const char *host_hdr,
+                                     const char *origin_hdr,
+                                     const char *mdns_hostname,
+                                     const char *ap_ip_str, bool ap_active,
+                                     bool sta_connected,
+                                     const char *sta_ip_str) {
+  if (ap_active || !sta_connected) {
+    return false;
+  }
+  if (ap_ip_str != NULL && ap_ip_str[0] != '\0' &&
+      web_is_allowed_host_authority(host_hdr, NULL, ap_ip_str, true, NULL)) {
+    return false;
+  }
+  if (!web_is_allowed_host_authority(host_hdr, mdns_hostname, NULL, false,
+                                     sta_ip_str)) {
+    return false;
+  }
+  if (origin_hdr != NULL) {
+    if (ap_ip_str != NULL && ap_ip_str[0] != '\0' &&
+        web_is_allowed_origin_header(origin_hdr, NULL, ap_ip_str, true, NULL)) {
+      return false;
+    }
+    if (!web_is_allowed_origin_header(origin_hdr, mdns_hostname, NULL, false,
+                                      sta_ip_str)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool web_parse_bounded_double_int(double d, int min_val, int max_val,
                                   int *out_val) {
   if (out_val == NULL || !isfinite(d) || d < (double)min_val ||

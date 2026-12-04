@@ -92,6 +92,11 @@ void power_control_get_status(power_status_t *out_status);
 bool power_control_is_powered_on(void);
 
 /**
+ * @brief Return true while a latched USB VBUS overcurrent/thermal fault is active.
+ */
+bool power_control_has_vbus_fault(void);
+
+/**
  * @brief Enable or inhibit the dedicated USB VBUS switch (GPIO 21, Rev 2.3+).
  *
  * Used by usb_driver during root-port power-cycle recovery so VBUS can be

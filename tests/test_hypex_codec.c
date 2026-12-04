@@ -210,26 +210,26 @@ static void test_settings_packet_sanitization_and_preservation(void) {
 
   /* Preset switch MUST preserve current volume (-500 centi-dB) */
   control_action_t cmd_preset = {.action = ACTION_SET_PRESET, .value = PRESET_3};
-  hypex_apply_command_to_packet(out_pkt, cmd_preset);
+  hypex_apply_command_to_packet(out_pkt, cmd_preset, 3U);
   TEST_ASSERT_EQ_INT(out_pkt[2], PRESET_3);
   TEST_ASSERT_EQ_INT(hypex_decode_volume(out_pkt), -500);
 
   /* Source & EQ edits on FA251 MUST preserve upper 0x80 subwoofer flag */
   control_action_t cmd_src = {.action = ACTION_SET_SOURCE_P2,
                               .value = SOURCE_XLR};
-  hypex_apply_command_to_packet(out_pkt, cmd_src);
+  hypex_apply_command_to_packet(out_pkt, cmd_src, 1U);
   TEST_ASSERT_EQ_INT(out_pkt[13], 0x81);
 
   control_action_t cmd_eq = {.action = ACTION_SET_EQ_P2, .value = 1};
-  hypex_apply_command_to_packet(out_pkt, cmd_eq);
+  hypex_apply_command_to_packet(out_pkt, cmd_eq, 1U);
   TEST_ASSERT_EQ_INT(out_pkt[13], 0x91);
 
   /* Mute toggle MUST preserve DSP3-213 lower bits [0..2] of byte[6] */
   control_action_t cmd_mute = {.action = ACTION_SET_MUTE, .value = 1};
-  hypex_apply_command_to_packet(out_pkt, cmd_mute);
+  hypex_apply_command_to_packet(out_pkt, cmd_mute, 3U);
   TEST_ASSERT_EQ_INT(out_pkt[6], 0x85);
   cmd_mute.value = 0;
-  hypex_apply_command_to_packet(out_pkt, cmd_mute);
+  hypex_apply_command_to_packet(out_pkt, cmd_mute, 3U);
   TEST_ASSERT_EQ_INT(out_pkt[6], 0x05);
 }
 
@@ -282,27 +282,52 @@ static void test_fir_codec_and_toggle_commands(void) {
 
   /* Toggle P1 Input FIR bypass -> 0x80, then re-enable -> 0x88 */
   control_action_t cmd = {.action = ACTION_SET_FIR_P1, .value = 0};
-  hypex_apply_command_to_packet(pkt, cmd);
+  hypex_apply_command_to_packet(pkt, cmd, 3U);
   TEST_ASSERT_EQ_INT(pkt[28], 0x80);
   cmd.value = 1;
-  hypex_apply_command_to_packet(pkt, cmd);
+  hypex_apply_command_to_packet(pkt, cmd, 3U);
   TEST_ASSERT_EQ_INT(pkt[28], 0x88);
 
   /* Toggle P2 Output FIR (loaded on Ch1+Ch2 = 0x31): enable -> 0x33, bypass -> 0x30 */
   pkt[29] = 0x31U;
   cmd.action = ACTION_SET_FIR_P2;
   cmd.value = 1;
-  hypex_apply_command_to_packet(pkt, cmd);
+  hypex_apply_command_to_packet(pkt, cmd, 3U);
   TEST_ASSERT_EQ_INT(pkt[29], 0x33);
   cmd.value = 0;
-  hypex_apply_command_to_packet(pkt, cmd);
+  hypex_apply_command_to_packet(pkt, cmd, 3U);
   TEST_ASSERT_EQ_INT(pkt[29], 0x30);
+
+  /* Channel-limited Output FIR enablement (1-ch and 2-ch amps):
+   * On a 2-ch amp with loaded bits 0x70 (Ch1+Ch2+Ch3), enabling FIR must only
+   * enable Ch1+Ch2 (0x03 -> 0x73), not nonexistent Ch3 (0x77).
+   * On a 1-ch amp with only Ch2/Ch3 loaded bits (0x60), enabling FIR must be a
+   * safe no-op (0x60), matching hypex_is_preset_fir_loaded(). */
+  pkt[29] = 0x70U;
+  cmd.action = ACTION_SET_FIR_P2;
+  cmd.value = 1;
+  hypex_apply_command_to_packet(pkt, cmd, 2U);
+  TEST_ASSERT_EQ_INT(pkt[29], 0x73);
+
+  pkt[29] = 0x70U;
+  hypex_apply_command_to_packet(pkt, cmd, 1U);
+  TEST_ASSERT_EQ_INT(pkt[29], 0x71);
+
+  pkt[29] = 0x60U;
+  TEST_ASSERT(!hypex_is_preset_fir_loaded(pkt, PRESET_2, 1U));
+  hypex_apply_command_to_packet(pkt, cmd, 1U);
+  TEST_ASSERT_EQ_INT(pkt[29], 0x60);
+
+  /* Unknown channel count (0) falls back to full 3-channel mask */
+  pkt[29] = 0x70U;
+  hypex_apply_command_to_packet(pkt, cmd, 0U);
+  TEST_ASSERT_EQ_INT(pkt[29], 0x77);
 
   /* Attempting to enable unloaded P3 FIR (0x00) must be a safe no-op */
   pkt[30] = 0x00U;
   cmd.action = ACTION_SET_FIR_P3;
   cmd.value = 1;
-  hypex_apply_command_to_packet(pkt, cmd);
+  hypex_apply_command_to_packet(pkt, cmd, 3U);
   TEST_ASSERT_EQ_INT(pkt[30], 0x00);
 }
 
@@ -478,11 +503,11 @@ static void test_command_edge_cases_and_dsp3_224_tables(void) {
   pkt[12] = 0x11U; /* EQ on + XLR */
   control_action_t src_cmd = {.action = ACTION_SET_SOURCE_P1,
                               .value = SOURCE_EXT};
-  hypex_apply_command_to_packet(pkt, src_cmd);
+  hypex_apply_command_to_packet(pkt, src_cmd, 3U);
   TEST_ASSERT_EQ_INT(pkt[12], 0x17U); /* EQ on preserved + EXT (7) */
 
   control_action_t vol_cmd = {.action = ACTION_SET_VOLUME, .value = -2550};
-  hypex_apply_command_to_packet(pkt, vol_cmd);
+  hypex_apply_command_to_packet(pkt, vol_cmd, 3U);
   TEST_ASSERT_EQ_INT(hypex_decode_volume(pkt), -2550);
   for (size_t i = HYPEX_SETTINGS_PAYLOAD_LEN; i < 64U; i++) {
     TEST_ASSERT_EQ_INT(pkt[i], 0x00U);
@@ -548,7 +573,7 @@ static void test_volume_while_muted_sync_and_telemetry_decode(void) {
   pkt[0] = HYPEX_REPORT_ID_STATE;
   pkt[6] = 0x85U;
   control_action_t vol_cmd = {.action = ACTION_SET_VOLUME, .value = -2400};
-  hypex_apply_command_to_packet(pkt, vol_cmd);
+  hypex_apply_command_to_packet(pkt, vol_cmd, 3U);
   TEST_ASSERT_EQ_INT(hypex_decode_volume(pkt), -2400);
   TEST_ASSERT_EQ_INT(pkt[6], 0x05);
 

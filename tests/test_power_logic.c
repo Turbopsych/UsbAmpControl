@@ -260,11 +260,50 @@ static void test_vbus_fault_latched_shutoff_and_vbus_enable_gate(void) {
   TEST_ASSERT(!st.active);
 }
 
+static void test_standby_wakeup_expected_levels_and_race_abort(void) {
+  int expected[3] = {0, 0, 0};
+  const int all_high[3] = {1, 1, 1};
+  const int p2_low[3] = {1, 0, 1};
+  const int p1_low[3] = {0, 1, 1};
+
+  /* AUTO mode with debounced_trigger == 0 and all pins HIGH -> arms {1,1,1} */
+  TEST_ASSERT(power_compute_standby_expected_levels(true, 0U, all_high,
+                                                    all_high, expected));
+  TEST_ASSERT_EQ_INT(expected[0], 1);
+  TEST_ASSERT_EQ_INT(expected[1], 1);
+  TEST_ASSERT_EQ_INT(expected[2], 1);
+
+  /* AUTO mode: trigger asserts LOW between sampling and arming -> MUST abort */
+  TEST_ASSERT(!power_compute_standby_expected_levels(true, 0U, all_high, p2_low,
+                                                     expected));
+  TEST_ASSERT_EQ_INT(expected[0], 1);
+  TEST_ASSERT_EQ_INT(expected[1], 1);
+  TEST_ASSERT_EQ_INT(expected[2], 1);
+
+  /* AUTO mode with non-zero debounced trigger -> MUST refuse standby */
+  TEST_ASSERT(!power_compute_standby_expected_levels(true, 1U, all_high,
+                                                     all_high, expected));
+
+  /* FORCE_OFF mode with a steady held trigger (P2 LOW) -> arms {1,0,1} */
+  TEST_ASSERT(
+      power_compute_standby_expected_levels(false, 2U, p2_low, p2_low, expected));
+  TEST_ASSERT_EQ_INT(expected[0], 1);
+  TEST_ASSERT_EQ_INT(expected[1], 0);
+  TEST_ASSERT_EQ_INT(expected[2], 1);
+
+  /* FORCE_OFF mode: trigger changes between sampling and arming -> MUST abort */
+  TEST_ASSERT(!power_compute_standby_expected_levels(false, 2U, p2_low,
+                                                     all_high, expected));
+  TEST_ASSERT(!power_compute_standby_expected_levels(false, 0U, all_high,
+                                                     p1_low, expected));
+}
+
 int main(void) {
   RUN_TEST(test_trigger_priority_truth_table);
   RUN_TEST(test_debounce_glitch_rejection_and_1_to_3_fallback);
   RUN_TEST(test_rtc_cooldown_guard_integrity_and_en_reset_survival);
   RUN_TEST(test_vbus_fault_blanking_debounce_and_relay_gating);
   RUN_TEST(test_vbus_fault_latched_shutoff_and_vbus_enable_gate);
+  RUN_TEST(test_standby_wakeup_expected_levels_and_race_abort);
   TEST_MAIN_END("test_power_logic");
 }

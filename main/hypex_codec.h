@@ -60,9 +60,11 @@ int16_t hypex_decode_volume(const uint8_t *pkt);
 void hypex_build_settings_packet(const uint8_t *shadow44, uint8_t *out_pkt64);
 
 /**
- * @brief Apply @p command onto an already-initialized 64-byte OUT 0x05 packet.
+ * @brief Apply @p command onto an already-initialized 64-byte OUT 0x05 packet
+ *        (respecting @p amp_channels when 1..3 for Output FIR enablement).
  */
-void hypex_apply_command_to_packet(uint8_t *pkt64, control_action_t command);
+void hypex_apply_command_to_packet(uint8_t *pkt64, control_action_t command,
+                                   uint8_t amp_channels);
 
 /**
  * @brief Return true if at least one FIR filter slot is loaded on @p preset

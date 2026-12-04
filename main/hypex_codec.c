@@ -88,7 +88,8 @@ bool hypex_is_preset_fir_loaded(const uint8_t *pkt64, preset_t preset,
   return (raw_fir & HYPEX_FIR_IN_LD_BIT) != 0U;
 }
 
-void hypex_apply_command_to_packet(uint8_t *pkt64, control_action_t command) {
+void hypex_apply_command_to_packet(uint8_t *pkt64, control_action_t command,
+                                   uint8_t amp_channels) {
   if (pkt64 == NULL) {
     return;
   }
@@ -154,8 +155,8 @@ void hypex_apply_command_to_packet(uint8_t *pkt64, control_action_t command) {
       bool is_out =
           (pkt64[HYPEX_STATE_FIR_MODE_OFFSET] & (1U << idx)) != 0U;
       if (is_out) {
-        uint8_t loaded_ch =
-            (uint8_t)((pkt64[byte_idx] >> 4) & HYPEX_FIR_OUT_EN_MASK);
+        uint8_t ch_limit = fir_channel_limit_mask(amp_channels);
+        uint8_t loaded_ch = (uint8_t)((pkt64[byte_idx] >> 4) & ch_limit);
         if (command.value != 0) {
           if (loaded_ch != 0U) {
             pkt64[byte_idx] =

@@ -26,6 +26,20 @@ bool web_is_allowed_origin_header(const char *origin_hdr,
                                   const char *sta_ip_str);
 
 /**
+ * @brief Validate that a privileged LAN-only endpoint (/ws, /api/ota/...) is
+ *        accessed strictly over STA LAN (not while Setup SoftAP is active,
+ *        not while STA is disconnected, and never via the SoftAP IP).
+ *
+ * @p origin_hdr may be NULL when no Origin header was sent (non-browser clients).
+ */
+bool web_is_allowed_lan_only_request(const char *host_hdr,
+                                     const char *origin_hdr,
+                                     const char *mdns_hostname,
+                                     const char *ap_ip_str, bool ap_active,
+                                     bool sta_connected,
+                                     const char *sta_ip_str);
+
+/**
  * @brief Validate that an IEEE-754 double represents an exact integer in
  *        [@p min_val .. @p max_val] (rejecting NaN, Inf, fractions, and out-of-range).
  */

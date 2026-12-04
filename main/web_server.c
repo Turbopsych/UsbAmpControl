@@ -1,6 +1,7 @@
 #include "web_server.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -64,6 +65,7 @@ static bool s_ota_in_progress = false;
 static esp_pm_lock_handle_t s_ota_no_ls_lock = NULL;
 static esp_pm_lock_handle_t s_ota_cpu_lock = NULL;
 static esp_timer_handle_t s_ota_reboot_timer = NULL;
+static char s_asset_etag[20] = {0};
 
 extern const uint8_t index_html_start[] asm("_binary_index_html_start");
 extern const uint8_t index_html_end[] asm("_binary_index_html_end");
@@ -92,6 +94,12 @@ static void sanitize_utf8_string(const char *src, char *dst, size_t dst_size) {
   utf8_sanitize_cstr(src, dst, dst_size);
 }
 
+static esp_err_t send_json_error(httpd_req_t *req, const char *http_status,
+                                 const char *message);
+static esp_err_t send_json_error_closing(httpd_req_t *req,
+                                         const char *http_status,
+                                         const char *message);
+
 static bool is_allowed_host_authority(const char *authority) {
   char sta_ip[20] = {0};
   const char *sta_ip_ptr = NULL;
@@ -116,29 +124,75 @@ static bool is_allowed_origin_header(const char *origin_hdr) {
       wifi_manager_is_ap_active(), sta_ip_ptr);
 }
 
-static esp_err_t validate_ws_handshake_headers(httpd_req_t *req) {
+static bool check_lan_only_access(httpd_req_t *req, const char **out_reason) {
+  bool ap_active = wifi_manager_is_ap_active();
+  bool sta_connected = wifi_manager_is_connected();
+  if (ap_active) {
+    if (out_reason != NULL) {
+      *out_reason = "Disabled while Setup SoftAP is active.";
+    }
+    return false;
+  }
+  if (!sta_connected) {
+    if (out_reason != NULL) {
+      *out_reason = "Requires active LAN Wi-Fi connection.";
+    }
+    return false;
+  }
+
   char host_hdr[96] = {0};
-  esp_err_t host_err =
-      httpd_req_get_hdr_value_str(req, "Host", host_hdr, sizeof(host_hdr));
-  if (host_err != ESP_OK || !is_allowed_host_authority(host_hdr)) {
-    ESP_LOGW(TAG, "Rejected WS handshake with untrusted Host header: '%s'",
-             host_hdr);
-    return ESP_ERR_INVALID_STATE;
+  if (httpd_req_get_hdr_value_str(req, "Host", host_hdr, sizeof(host_hdr)) !=
+      ESP_OK) {
+    if (out_reason != NULL) {
+      *out_reason = "Forbidden Host";
+    }
+    return false;
   }
 
   char origin_hdr[128] = {0};
+  const char *origin_ptr = NULL;
   esp_err_t origin_err = httpd_req_get_hdr_value_str(
       req, "Origin", origin_hdr, sizeof(origin_hdr));
-  if (origin_err == ESP_ERR_NOT_FOUND) {
-    /* Non-browser LAN clients (e.g. CLI/automation) omit Origin */
-    return ESP_OK;
-  }
-  if (origin_err != ESP_OK || !is_allowed_origin_header(origin_hdr)) {
-    ESP_LOGW(TAG, "Rejected cross-origin WS handshake from Origin: '%s'",
-             origin_hdr);
-    return ESP_ERR_INVALID_STATE;
+  if (origin_err == ESP_OK) {
+    origin_ptr = origin_hdr;
+  } else if (origin_err != ESP_ERR_NOT_FOUND) {
+    if (out_reason != NULL) {
+      *out_reason = "Invalid Origin";
+    }
+    return false;
   }
 
+  char sta_ip[20] = {0};
+  const char *sta_ip_ptr = NULL;
+  if (wifi_manager_get_ip_str(sta_ip, sizeof(sta_ip)) == ESP_OK &&
+      sta_ip[0] != '\0') {
+    sta_ip_ptr = sta_ip;
+  }
+
+  if (!web_is_allowed_lan_only_request(host_hdr, origin_ptr, WIFI_MDNS_HOSTNAME,
+                                       WIFI_SETUP_AP_IP_STR, ap_active,
+                                       sta_connected, sta_ip_ptr)) {
+    if (out_reason != NULL) {
+      *out_reason = (origin_ptr != NULL &&
+                     web_is_allowed_lan_only_request(
+                         host_hdr, NULL, WIFI_MDNS_HOSTNAME,
+                         WIFI_SETUP_AP_IP_STR, ap_active, sta_connected,
+                         sta_ip_ptr))
+                        ? "Forbidden Origin"
+                        : "Forbidden Host";
+    }
+    return false;
+  }
+  return true;
+}
+
+static esp_err_t validate_ws_handshake_headers(httpd_req_t *req) {
+  const char *reason = "Forbidden";
+  if (!check_lan_only_access(req, &reason)) {
+    ESP_LOGW(TAG, "Rejected WS handshake (%s).", reason);
+    (void)httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, reason);
+    return ESP_ERR_INVALID_STATE;
+  }
   return ESP_OK;
 }
 
@@ -147,6 +201,21 @@ static esp_err_t ws_pre_handshake_cb(httpd_req_t *req) {
   return validate_ws_handshake_headers(req);
 }
 #endif
+
+static esp_err_t validate_lan_http_api_request(httpd_req_t *req,
+                                               bool closing_on_error) {
+  const char *reason = "Forbidden";
+  if (!check_lan_only_access(req, &reason)) {
+    ESP_LOGW(TAG, "Rejected LAN-only API request '%s' (%s).", req->uri, reason);
+    if (closing_on_error) {
+      (void)send_json_error_closing(req, "403 Forbidden", reason);
+    } else {
+      (void)send_json_error(req, "403 Forbidden", reason);
+    }
+    return ESP_FAIL;
+  }
+  return ESP_OK;
+}
 
 static esp_err_t validate_http_api_request(httpd_req_t *req,
                                            bool require_json_post) {
@@ -524,13 +593,19 @@ void web_server_broadcast_current_state(bool include_amp_state) {
   web_server_notify_state_changed(&snapshot);
 }
 
-void web_server_prepare_for_eco_sleep(void) {
+void web_server_flush_for_eco_sleep(void) {
   if (s_server == NULL) {
     return;
   }
-  /* Allow queued eco_sleeping broadcast frame to flush over TCP, then close
-   * open client sockets so lwIP has zero active SO_KEEPALIVE timers asleep. */
+  /* Allow queued eco_sleeping broadcast frame to flush over TCP while client
+   * sockets remain open so late activity can still abort Eco Sleep cleanly. */
   vTaskDelay(pdMS_TO_TICKS(60));
+}
+
+void web_server_close_all_clients(void) {
+  if (s_server == NULL) {
+    return;
+  }
   int fds[HTTPD_EFFECTIVE_OPEN_SOCKETS];
   size_t count = HTTPD_EFFECTIVE_OPEN_SOCKETS;
   if (httpd_get_client_list(s_server, &count, fds) == ESP_OK) {
@@ -538,7 +613,8 @@ void web_server_prepare_for_eco_sleep(void) {
       (void)httpd_sess_trigger_close(s_server, fds[i]);
     }
   }
-  vTaskDelay(pdMS_TO_TICKS(20));
+  /* Yield so httpd + lwIP transmit TCP FIN packets before Wi-Fi stop / reboot */
+  vTaskDelay(pdMS_TO_TICKS(50));
 }
 
 static void send_unicast_state_to_client(httpd_req_t *req) {
@@ -603,9 +679,10 @@ static bool json_parse_bool_flag(const cJSON *item, bool *out_val) {
 static void dispatch_ws_command(httpd_req_t *req, const char *action,
                                 const cJSON *value_json) {
   control_action_t cmd = {0};
-  power_control_notify_activity();
   wifi_manager_notify_client_activity();
 
+  /* Foreground browser heartbeats must NOT reset the Eco Trigger Sleep idle
+   * timer so an open idle tab still lets the controller enter Eco Sleep. */
   if (strcmp(action, "ping") == 0) {
     static const char k_pong[] = "{\"pong\":true}";
     httpd_ws_frame_t pong_pkt = {
@@ -616,6 +693,8 @@ static void dispatch_ws_command(httpd_req_t *req, const char *action,
     (void)httpd_ws_send_frame(req, &pong_pkt);
     return;
   }
+
+  power_control_notify_activity();
 
   if (strcmp(action, "get_state") == 0) {
     send_unicast_state_to_client(req);
@@ -894,6 +973,9 @@ static esp_err_t websocket_handler(httpd_req_t *req) {
     int sockfd = httpd_req_to_sockfd(req);
     if (httpd_ws_get_fd_info(req->handle, sockfd) !=
         HTTPD_WS_CLIENT_WEBSOCKET) {
+      if (validate_ws_handshake_headers(req) != ESP_OK) {
+        return ESP_FAIL;
+      }
       httpd_resp_set_status(req, "426 Upgrade Required");
       httpd_resp_set_hdr(req, "Upgrade", "websocket");
       return httpd_resp_send(req, "WebSocket Upgrade Required",
@@ -920,6 +1002,11 @@ static esp_err_t websocket_handler(httpd_req_t *req) {
     power_control_notify_activity();
     wifi_manager_notify_client_activity();
     return ESP_OK;
+  }
+
+  if (wifi_manager_is_ap_active()) {
+    ESP_LOGW(TAG, "Closing WS session because Setup SoftAP is active.");
+    return ESP_FAIL;
   }
 
   httpd_ws_frame_t ws_pkt = {0};
@@ -1382,11 +1469,13 @@ static esp_err_t wifi_reset_post_handler(httpd_req_t *req) {
 
 static void ota_reboot_timer_cb(void *arg) {
   (void)arg;
-  ESP_LOGI(TAG, "Rebooting into updated OTA firmware partition...");
+  ESP_LOGI(TAG, "Closing active HTTP/WS sessions and rebooting into updated "
+                "OTA firmware partition...");
+  web_server_close_all_clients();
   esp_restart();
 }
 
-static bool is_ota_in_progress(void) {
+bool web_server_is_ota_in_progress(void) {
   bool busy = false;
   if (s_bcast_mutex != NULL &&
       xSemaphoreTake(s_bcast_mutex, portMAX_DELAY) == pdTRUE) {
@@ -1397,7 +1486,7 @@ static bool is_ota_in_progress(void) {
 }
 
 static esp_err_t ota_info_get_handler(httpd_req_t *req) {
-  if (validate_http_api_request(req, false) != ESP_OK) {
+  if (validate_lan_http_api_request(req, false) != ESP_OK) {
     return ESP_OK;
   }
   power_control_notify_activity();
@@ -1431,12 +1520,13 @@ static esp_err_t ota_info_get_handler(httpd_req_t *req) {
   cJSON_AddNumberToObject(root, "max_size",
                           (next != NULL) ? (double)next->size : 0.0);
   cJSON_AddBoolToObject(root, "relay_on", power_control_is_powered_on());
-  cJSON_AddBoolToObject(root, "ota_in_progress", is_ota_in_progress());
+  cJSON_AddBoolToObject(root, "ota_in_progress",
+                        web_server_is_ota_in_progress());
   return send_json_response(req, "200 OK", root);
 }
 
 static esp_err_t ota_upload_post_handler(httpd_req_t *req) {
-  if (validate_http_api_request(req, false) != ESP_OK) {
+  if (validate_lan_http_api_request(req, true) != ESP_OK) {
     return ESP_FAIL;
   }
 
@@ -1483,6 +1573,14 @@ static esp_err_t ota_upload_post_handler(httpd_req_t *req) {
   esp_ota_handle_t ota_hdl = 0;
   uint8_t *rx_buf = NULL;
   char new_version[32] = {0};
+
+  /* Re-check after latching s_ota_in_progress so power_control cannot have
+   * energized the mains relay in the narrow window before acquisition. */
+  if (power_control_is_powered_on()) {
+    http_status = "409 Conflict";
+    err_msg = "Turn amplifier OFF before starting a firmware update.";
+    goto fail;
+  }
 
   const esp_partition_t *update_part = esp_ota_get_next_update_partition(NULL);
   const esp_app_desc_t *running_desc = esp_app_get_description();
@@ -1648,6 +1746,15 @@ static esp_err_t ota_upload_post_handler(httpd_req_t *req) {
     goto fail;
   }
 
+  /* Final relay-OFF check immediately before committing the boot partition */
+  if (power_control_is_powered_on()) {
+    ESP_LOGW(TAG,
+             "Amplifier powered on during OTA verification; aborting reboot.");
+    http_status = "409 Conflict";
+    err_msg = "Amplifier powered on during verification; update canceled.";
+    goto fail;
+  }
+
   esp_err_t boot_err = esp_ota_set_boot_partition(update_part);
   if (boot_err != ESP_OK) {
     ESP_LOGE(TAG, "esp_ota_set_boot_partition failed: %s",
@@ -1686,6 +1793,9 @@ static esp_err_t ota_upload_post_handler(httpd_req_t *req) {
     (void)httpd_resp_set_hdr(req, "Connection", "close");
     (void)send_json_response(req, "200 OK", resp);
   } else {
+    httpd_resp_set_status(req, "200 OK");
+    httpd_resp_set_type(req, "application/json; charset=utf-8");
+    set_common_security_headers(req, "no-store");
     (void)httpd_resp_set_hdr(req, "Connection", "close");
     (void)httpd_resp_send(req, "{\"ok\":true,\"rebooting\":true}",
                           HTTPD_RESP_USE_STRLEN);
@@ -1697,6 +1807,7 @@ static esp_err_t ota_upload_post_handler(httpd_req_t *req) {
     return ESP_OK;
   }
   vTaskDelay(pdMS_TO_TICKS(500));
+  web_server_close_all_clients();
   esp_restart();
   return ESP_OK;
 
@@ -1725,6 +1836,23 @@ fail:
  * 6. Static Embedded Asset HTTP Handlers & Server Lifecycle                  *
  * ========================================================================== */
 
+static esp_err_t send_etag_asset(httpd_req_t *req, const char *content_type,
+                                 const char *body, size_t body_len) {
+  set_common_security_headers(req, "no-cache");
+  if (s_asset_etag[0] != '\0') {
+    (void)httpd_resp_set_hdr(req, "ETag", s_asset_etag);
+    char inm_hdr[64] = {0};
+    if (httpd_req_get_hdr_value_str(req, "If-None-Match", inm_hdr,
+                                    sizeof(inm_hdr)) == ESP_OK &&
+        strstr(inm_hdr, s_asset_etag) != NULL) {
+      httpd_resp_set_status(req, "304 Not Modified");
+      return httpd_resp_send(req, NULL, 0);
+    }
+  }
+  httpd_resp_set_type(req, content_type);
+  return httpd_resp_send(req, body, (ssize_t)body_len);
+}
+
 static esp_err_t favicon_get_handler(httpd_req_t *req) {
   httpd_resp_set_type(req, "image/x-icon");
   set_common_security_headers(req, "public, max-age=86400");
@@ -1735,11 +1863,14 @@ static esp_err_t favicon_get_handler(httpd_req_t *req) {
 static esp_err_t root_get_handler(httpd_req_t *req) {
   if (wifi_manager_is_ap_active()) {
     char host_hdr[96] = {0};
-    bool foreign_probe_host =
+    bool has_host =
         (httpd_req_get_hdr_value_str(req, "Host", host_hdr,
-                                     sizeof(host_hdr)) == ESP_OK) &&
-        !is_allowed_host_authority(host_hdr);
-    if (!wifi_manager_is_connected() || foreign_probe_host) {
+                                     sizeof(host_hdr)) == ESP_OK);
+    bool is_ap_host = has_host &&
+                      web_is_allowed_host_authority(
+                          host_hdr, NULL, WIFI_SETUP_AP_IP_STR, true, NULL);
+    bool foreign_probe_host = has_host && !is_allowed_host_authority(host_hdr);
+    if (!wifi_manager_is_connected() || is_ap_host || foreign_probe_host) {
       return send_captive_redirect(req);
     }
   }
@@ -1753,17 +1884,15 @@ static esp_err_t root_get_handler(httpd_req_t *req) {
 }
 
 static esp_err_t root_css_get_handler(httpd_req_t *req) {
-  httpd_resp_set_type(req, "text/css; charset=utf-8");
-  set_common_security_headers(req, "public, max-age=600");
-  return httpd_resp_send(req, (const char *)index_css_start,
-                         index_css_end - index_css_start - 1);
+  return send_etag_asset(req, "text/css; charset=utf-8",
+                         (const char *)index_css_start,
+                         (size_t)(index_css_end - index_css_start - 1));
 }
 
 static esp_err_t root_js_get_handler(httpd_req_t *req) {
-  httpd_resp_set_type(req, "application/javascript; charset=utf-8");
-  set_common_security_headers(req, "public, max-age=600");
-  return httpd_resp_send(req, (const char *)index_js_start,
-                         index_js_end - index_js_start - 1);
+  return send_etag_asset(req, "application/javascript; charset=utf-8",
+                         (const char *)index_js_start,
+                         (size_t)(index_js_end - index_js_start - 1));
 }
 
 esp_err_t web_server_init(void) {
@@ -1776,6 +1905,16 @@ esp_err_t web_server_init(void) {
   s_bcast_work_queued = false;
   s_prev_masked_state = false;
   s_ota_in_progress = false;
+
+  const esp_app_desc_t *app_desc = esp_app_get_description();
+  if (app_desc != NULL) {
+    (void)snprintf(s_asset_etag, sizeof(s_asset_etag),
+                   "\"%02x%02x%02x%02x%02x%02x%02x%02x\"",
+                   app_desc->app_elf_sha256[0], app_desc->app_elf_sha256[1],
+                   app_desc->app_elf_sha256[2], app_desc->app_elf_sha256[3],
+                   app_desc->app_elf_sha256[4], app_desc->app_elf_sha256[5],
+                   app_desc->app_elf_sha256[6], app_desc->app_elf_sha256[7]);
+  }
 
   (void)esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "ota_ls",
                            &s_ota_no_ls_lock);
