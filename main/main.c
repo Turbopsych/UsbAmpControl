@@ -2,6 +2,7 @@
 #include <stdint.h>
 
 #include "blind_test.h"
+#include "diag.h"
 #include "driver/gpio.h"
 #include "esp_err.h"
 #include "esp_log.h"
@@ -120,6 +121,7 @@ void app_main(void) {
     nvs_err = nvs_flash_init();
   }
   ESP_ERROR_CHECK(nvs_err);
+  diag_init();
 
   /* Install shared GPIO ISR service & enable Light Sleep GPIO wakeup across
    * both RTC IOs (GPIO 0, 1, 2) and digital IO (GPIO 42). */

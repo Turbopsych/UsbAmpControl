@@ -8,6 +8,7 @@ idf_component_register(
     "usb_driver.c"
     "wifi_manager.c"
     "blind_test.c"
+    "diag.c"
     "web_server.c"
   INCLUDE_DIRS "."
   EMBED_TXTFILES

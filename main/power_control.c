@@ -82,6 +82,7 @@ static bool s_vbus_fault_latched = false;
 static bool s_vbus_stagger_ready = false;
 static bool s_vbus_rearm_blanking = false;
 static bool s_ota_relay_inhibit = false;
+static uint32_t s_relay_cycles = 0U;
 
 static power_status_t s_status = {
     .mode = POWER_MODE_AUTO,
@@ -388,10 +389,12 @@ static bool energize_relay(int64_t now, bool *relay_on,
     s_vbus_rearm_blanking = false;
     set_vbus_en_level(false);
     set_relay_level(true);
+    s_relay_cycles++;
     xSemaphoreGive(s_power_mutex);
   } else {
     set_vbus_en_level(false);
     set_relay_level(true);
+    s_relay_cycles++;
   }
 
   set_active_pm_locks(true);
@@ -1194,6 +1197,16 @@ bool power_control_has_vbus_fault(void) {
     xSemaphoreGive(s_power_mutex);
   }
   return fault;
+}
+
+uint32_t power_control_get_relay_cycles(void) {
+  uint32_t cycles = 0U;
+  if (s_power_mutex != NULL &&
+      xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    cycles = s_relay_cycles;
+    xSemaphoreGive(s_power_mutex);
+  }
+  return cycles;
 }
 
 bool power_control_try_acquire_ota_lock(void) {

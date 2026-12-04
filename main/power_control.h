@@ -97,6 +97,11 @@ bool power_control_is_powered_on(void);
 bool power_control_has_vbus_fault(void);
 
 /**
+ * @brief Return the number of mains relay energize transitions since boot.
+ */
+uint32_t power_control_get_relay_cycles(void);
+
+/**
  * @brief Atomically inhibit mains relay energize for an OTA update if the relay is OFF.
  *
  * Returns true if the OTA relay-inhibit lock was acquired (caller must call

@@ -8,6 +8,7 @@
 #include <sys/socket.h>
 
 #include "cJSON.h"
+#include "diag.h"
 #include "esp_app_desc.h"
 #include "esp_app_format.h"
 #include "esp_http_server.h"
@@ -1525,6 +1526,30 @@ static esp_err_t ota_info_get_handler(httpd_req_t *req) {
   return send_json_response(req, "200 OK", root);
 }
 
+static esp_err_t diag_get_handler(httpd_req_t *req) {
+  if (validate_lan_http_api_request(req, false) != ESP_OK) {
+    return ESP_FAIL;
+  }
+
+  /* Intentionally does NOT call power_control_notify_activity() so periodic
+   * /api/diag polling never inhibits Eco Trigger Sleep. */
+  bool include_pm = false;
+  char query[64] = {0};
+  char pm_val[8] = {0};
+  if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
+      httpd_query_key_value(query, "pm", pm_val, sizeof(pm_val)) == ESP_OK &&
+      strcmp(pm_val, "1") == 0) {
+    include_pm = true;
+  }
+
+  cJSON *root = diag_build_json(include_pm);
+  if (root == NULL) {
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Out of memory");
+  }
+  return send_json_response(req, "200 OK", root);
+}
+
 static esp_err_t ota_upload_post_handler(httpd_req_t *req) {
   if (validate_lan_http_api_request(req, true) != ESP_OK) {
     return ESP_FAIL;
@@ -1989,6 +2014,9 @@ esp_err_t web_server_start(void) {
       {.uri = "/api/ota/info",
        .method = HTTP_GET,
        .handler = ota_info_get_handler},
+      {.uri = "/api/diag",
+       .method = HTTP_GET,
+       .handler = diag_get_handler},
       {.uri = "/api/ota/upload",
        .method = HTTP_POST,
        .handler = ota_upload_post_handler},
