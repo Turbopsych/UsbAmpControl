@@ -45,3 +45,11 @@ add_amp_unit_test(test_blind_test_math test_blind_test_math.c)
 add_amp_unit_test(test_utf8_and_security test_utf8_and_security.c)
 add_amp_unit_test(test_power_logic test_power_logic.c)
 add_amp_unit_test(test_webhook_http test_webhook_http.c)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package(Threads REQUIRED)
+  add_executable(test_webhook_client test_webhook_client.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../main/webhook_client.c)
+  target_link_libraries(test_webhook_client PRIVATE amp_pure_logic Threads::Threads)
+  add_test(NAME test_webhook_client COMMAND test_webhook_client)
+endif()
