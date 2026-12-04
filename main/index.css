@@ -627,288 +627,58 @@ body.connected .presets-grid .fir-btn.fir-empty:disabled {
 }
 
 /* ========================================================================== *
- * Subtle Footer Navigation (Wi-Fi Onboarding Portal)                         *
+ * Top Bar & Settings Navigation                                              *
  * ========================================================================== */
 
-.app-footer {
-    margin-top: 14px;
-    padding-top: 10px;
-    border-top: 1px solid #2c2c2c;
+.app-topbar {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 8px;
-}
-
-.app-footer[hidden] {
-    display: none;
-}
-
-.wifi-setup-link {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    min-height: 44px;
-    padding: 8px 14px;
-    border-radius: 6px;
-    color: #b5b5b5;
-    text-decoration: none;
-    font-size: 0.88rem;
-    font-weight: 600;
-    transition: color 0.15s ease, background-color 0.15s ease;
-}
-
-.wifi-setup-link:hover {
-    color: #03dac6;
-    background-color: #272727;
-}
-
-.footer-link-btn {
-    width: auto;
-    border: none;
-    background-color: transparent;
-}
-
-.footer-link-btn:hover:not(:disabled) {
-    color: #03dac6;
-    background-color: #272727;
-    border-color: transparent;
-}
-
-.ota-file-row {
-    margin-bottom: 8px;
-}
-
-.ota-file-row input[type="file"] {
-    width: 100%;
-    padding: 8px;
-    border-radius: 6px;
-    border: 1px dashed #555;
-    background-color: #191919;
-    color: #d8d8d8;
-    font-size: 0.9rem;
-}
-
-.ota-meta {
-    margin: 0 0 10px;
-}
-
-.ota-progress-wrap {
-    margin-top: 10px;
-}
-
-.ota-progress-track {
-    width: 100%;
-    height: 10px;
-    background-color: #2a2a2a;
-    border-radius: 999px;
-    overflow: hidden;
-    border: 1px solid #424242;
-}
-
-.ota-progress-bar {
-    height: 100%;
-    background-color: #03dac6;
-    transition: width 0.12s linear;
-}
-
-.ota-status-text {
-    margin: 6px 0 0;
-    font-size: 0.86rem;
-    color: #cfcfcf;
-    font-variant-numeric: tabular-nums;
-}
-
-.ota-success-msg {
-    margin: 10px 0 0;
-    padding: 9px 12px;
-    border-radius: 6px;
-    background-color: #143832;
-    border: 1px solid #1f7a6d;
-    color: #5ef2df;
-    font-size: 0.88rem;
-    font-weight: 600;
-}
-
-.wifi-icon {
-    flex-shrink: 0;
-}
-
-.diag-top-actions {
-    margin-bottom: 12px;
-}
-
-.diag-hostname-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-}
-
-.diag-hostname-row input[type="text"] {
-    flex: 1 1 auto;
-    min-width: 0;
-    padding: 9px 10px;
-    border-radius: 6px;
-    border: 1px solid #444;
-    background-color: #191919;
-    color: #e8e8e8;
-    font-size: 0.95rem;
-}
-
-.diag-hostname-suffix {
-    color: #9e9e9e;
-    font-size: 0.92rem;
-    font-family: monospace;
-    flex-shrink: 0;
-}
-
-.diag-save-btn {
-    width: auto;
-    padding: 9px 14px;
-    flex-shrink: 0;
-}
-
-.diag-inline-msg {
-    margin-top: 8px;
-    margin-bottom: 0;
-}
-
-.diag-host-link {
-    color: #03dac6;
-    font-weight: 700;
-    margin-left: 6px;
-    word-break: break-all;
-}
-
-.diag-subheading {
-    display: block;
-    margin: 10px 0 6px;
-}
-
-.diag-coredump-grid {
-    margin-top: 8px;
-}
-
-.diag-bt-pre {
-    margin: 0 0 8px;
-    padding: 8px 10px;
-    border-radius: 6px;
-    background-color: #161616;
-    border: 1px solid #333;
-    color: #d8d8d8;
-    font-family: monospace;
-    font-size: 0.8rem;
-    white-space: pre-wrap;
-    word-break: break-all;
-    overflow-x: auto;
-}
-
-.diag-copy-btn {
-    width: auto;
-    padding: 8px 12px;
-    font-size: 0.88rem;
-}
-
-.webhook-stats {
-    margin: 0 0 12px;
-    color: #9e9e9e;
-    font-size: 0.85rem;
-    text-align: center;
-}
-
-.webhook-row {
-    padding-top: 10px;
-    margin-top: 10px;
-    border-top: 1px solid #2e2e2e;
-}
-
-.webhook-row:first-of-type {
-    padding-top: 0;
-    margin-top: 0;
-    border-top: none;
-}
-
-.webhook-row-head {
-    display: flex;
-    align-items: center;
     justify-content: space-between;
+    align-items: center;
     gap: 8px;
-    margin-bottom: 6px;
+    margin-bottom: 10px;
 }
 
-.webhook-row-label {
-    font-size: 0.92rem;
-    font-weight: 600;
-    color: #e8e8e8;
+.app-title {
+    font-size: 1.05rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    color: #cfcfcf;
 }
 
-.webhook-toggle {
+body.connected .app-title {
+    color: #e6d2ff;
+}
+
+.settings-icon-btn {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    padding: 0;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    font-size: 0.86rem;
+    justify-content: center;
+    border-radius: 8px;
+    background-color: #262626;
+    border: 1px solid #3c3c3c;
     color: #cfcfcf;
-    cursor: pointer;
+    text-decoration: none;
+    touch-action: manipulation;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.webhook-row-controls {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.webhook-url-input {
-    width: 100%;
-    box-sizing: border-box;
-    padding: 9px 10px;
-    border-radius: 6px;
-    border: 1px solid #444;
-    background-color: #191919;
-    color: #e8e8e8;
-    font-size: 0.88rem;
-    font-family: monospace;
-}
-
-.webhook-row-actions {
-    display: flex;
-    gap: 8px;
-}
-
-.webhook-action-btn {
-    width: auto;
-    flex: 1 1 0;
-    padding: 8px 12px;
-    font-size: 0.9rem;
-}
-
-.webhook-status {
-    margin: 6px 0 0;
-    font-size: 0.82rem;
-    color: #9e9e9e;
-    word-break: break-word;
-}
-
-.webhook-status.ok {
+.settings-icon-btn:hover {
+    background-color: #343434;
+    border-color: #5a5a5a;
     color: #03dac6;
 }
 
-.webhook-status.err {
-    color: #cf6679;
+.settings-icon-btn:focus-visible {
+    outline: 2px solid #03dac6;
+    outline-offset: 2px;
 }
 
-.webhook-row-msg {
-    margin: 6px 0 0;
-    font-size: 0.84rem;
-    word-break: break-word;
-}
-
-.webhook-row-msg.ok {
-    color: #03dac6;
-}
-
-.webhook-row-msg.err {
-    color: #cf6679;
+.settings-icon-btn[hidden] {
+    display: none;
 }
 
 /* ========================================================================== *

@@ -1,0 +1,3322 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#1e1e1e">
+    <title>Settings — UsbAmpControl</title>
+    <link rel="icon" href="/favicon.ico" type="image/x-icon">
+    <style>
+        *,
+        *::before,
+        *::after {
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+            background-color: #121212;
+            color: #e4e4e4;
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            min-height: 100vh;
+            min-height: 100dvh;
+            margin: 0;
+            padding: 12px 0 24px;
+        }
+
+        .container {
+            background-color: #1e1e1e;
+            padding: 16px;
+            border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.55);
+            width: min(94%, 500px);
+            margin: auto 0;
+        }
+
+        .header-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 12px;
+        }
+
+        h1 {
+            margin: 0;
+            font-size: 1.25rem;
+            color: #cf9fff;
+        }
+
+        h2 {
+            margin: 0;
+            font-size: 1.02rem;
+            color: #03dac6;
+        }
+
+        .back-link {
+            display: inline-flex;
+            align-items: center;
+            min-height: 40px;
+            padding: 6px 12px;
+            border-radius: 6px;
+            border: 1px solid #4a4a4a;
+            background-color: #2a2a2a;
+            color: #e4e4e4;
+            text-decoration: none;
+            font-size: 0.88rem;
+            font-weight: 600;
+            white-space: nowrap;
+            touch-action: manipulation;
+        }
+
+        .back-link:hover {
+            background-color: #383838;
+            border-color: #03dac6;
+            color: #03dac6;
+        }
+
+        /* Segmented 3-Tab Navigation Bar */
+        .tab-bar {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 6px;
+            padding: 4px;
+            margin-bottom: 14px;
+            background-color: #161616;
+            border: 1px solid #323232;
+            border-radius: 8px;
+        }
+
+        .tab-btn {
+            min-height: 40px;
+            padding: 8px 6px;
+            border-radius: 6px;
+            border: 1px solid transparent;
+            background-color: transparent;
+            color: #bdbdbd;
+            font-size: 0.9rem;
+            font-weight: 600;
+            cursor: pointer;
+            touch-action: manipulation;
+            transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        }
+
+        .tab-btn:hover:not(:disabled) {
+            background-color: #262626;
+            border-color: #424242;
+            color: #f0f0f0;
+        }
+
+        .tab-btn[aria-selected="true"] {
+            background-color: #2c203c;
+            border-color: #bb86fc;
+            color: #ffffff;
+        }
+
+        .tab-panel {
+            display: block;
+        }
+
+        .tab-panel[hidden] {
+            display: none;
+        }
+
+        .tab-top-actions {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 12px;
+        }
+
+        .tab-top-actions .refresh-btn {
+            width: auto;
+            min-width: 96px;
+            padding: 8px 14px;
+            font-size: 0.9rem;
+        }
+
+        .panel {
+            margin-bottom: 14px;
+            padding: 14px;
+            border: 1px solid #343434;
+            border-radius: 8px;
+            background-color: #232323;
+        }
+
+        .panel:last-child {
+            margin-bottom: 0;
+        }
+
+        .status-top {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 8px;
+        }
+
+        .section-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 0.84rem;
+            font-weight: 700;
+        }
+
+        .badge-ap {
+            background-color: #312344;
+            color: #dfbeff;
+            border: 1px solid #7952a8;
+        }
+
+        .badge-connecting {
+            background-color: #3b3019;
+            color: #ffd37a;
+            border: 1px solid #8a6d2f;
+        }
+
+        .badge-connected {
+            background-color: #143832;
+            color: #5ef2df;
+            border: 1px solid #1f7a6d;
+        }
+
+        .badge-failed {
+            background-color: #3a2327;
+            color: #ff9aa8;
+            border: 1px solid #8c3d4b;
+        }
+
+        .meta-line {
+            font-size: 0.9rem;
+            color: #c6c6c6;
+            margin: 4px 0 0;
+            word-break: break-word;
+            line-height: 1.4;
+        }
+
+        .meta-line strong {
+            color: #f0f0f0;
+        }
+
+        .lock-note {
+            margin: 10px 0 0;
+            padding-top: 9px;
+            border-top: 1px solid #323232;
+            font-size: 0.82rem;
+            color: #a8a8a8;
+            line-height: 1.4;
+        }
+
+        .alert-box {
+            margin: 0 0 12px;
+            padding: 10px 12px;
+            border-radius: 8px;
+            font-size: 0.9rem;
+            line-height: 1.4;
+        }
+
+        .alert-error {
+            background-color: #3b1d23;
+            border: 1px solid #a8485a;
+            color: #ffb3c0;
+            font-weight: 600;
+        }
+
+        .alert-warn {
+            background-color: #362c18;
+            border: 1px solid #7d632c;
+            color: #ffd88a;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .alert-success {
+            background-color: #13332d;
+            border: 1px solid #228b7b;
+            color: #d7fff9;
+        }
+
+        .alert-success h3 {
+            margin: 0 0 6px;
+            color: #5ef2df;
+            font-size: 0.98rem;
+        }
+
+        .success-links {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            margin-top: 10px;
+        }
+
+        .link-btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 44px;
+            padding: 10px 12px;
+            border-radius: 6px;
+            text-decoration: none;
+            font-weight: 700;
+            font-size: 0.92rem;
+            word-break: break-all;
+            text-align: center;
+        }
+
+        .link-btn-primary {
+            background-color: #03dac6;
+            color: #121212;
+        }
+
+        .link-btn-secondary {
+            background-color: #292929;
+            border: 1px solid #555;
+            color: #e4e4e4;
+        }
+
+        button,
+        input[type="text"],
+        input[type="password"] {
+            font-family: inherit;
+            font-size: 0.96rem;
+            border-radius: 6px;
+            min-height: 44px;
+        }
+
+        button {
+            cursor: pointer;
+            border: 1px solid #555;
+            background-color: #303030;
+            color: #f0f0f0;
+            padding: 10px 14px;
+            font-weight: 600;
+            touch-action: manipulation;
+        }
+
+        button:hover:not(:disabled) {
+            background-color: #3e3e3e;
+            border-color: #787878;
+        }
+
+        button:disabled {
+            background-color: #252525;
+            border-color: #3a3a3a;
+            color: #8a8a8a;
+            cursor: not-allowed;
+        }
+
+        button:focus-visible,
+        input:focus-visible,
+        a:focus-visible {
+            outline: 2px solid #03dac6;
+            outline-offset: 2px;
+        }
+
+        .rescan-btn {
+            width: auto;
+            padding: 8px 12px;
+            font-size: 0.9rem;
+        }
+
+        .network-list {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            max-height: 256px;
+            overflow-y: auto;
+            padding-right: 2px;
+        }
+
+        .network-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            width: 100%;
+            min-height: 48px;
+            padding: 9px 12px;
+            background-color: #191919;
+            border: 1px solid #383838;
+            border-radius: 6px;
+            text-align: left;
+            font-weight: 600;
+            color: #ececec;
+        }
+
+        .network-item:hover:not(:disabled) {
+            background-color: #272727;
+            border-color: #5e5e5e;
+        }
+
+        .network-item.selected {
+            background-color: #2c203c;
+            border-color: #bb86fc;
+            color: #ffffff;
+        }
+
+        .net-ssid {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            flex: 1 1 auto;
+        }
+
+        .net-meta {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            flex-shrink: 0;
+            font-size: 0.8rem;
+            color: #b8b8b8;
+        }
+
+        .lock-pill {
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 0.75rem;
+            font-weight: 700;
+            background-color: #2c2c2c;
+            border: 1px solid #484848;
+            color: #cfcfcf;
+        }
+
+        .lock-pill.open {
+            background-color: #1e3328;
+            border-color: #36694e;
+            color: #9be7bd;
+        }
+
+        .signal-bars {
+            display: inline-flex;
+            align-items: flex-end;
+            gap: 2px;
+            width: 18px;
+            height: 14px;
+        }
+
+        .signal-bar {
+            width: 3px;
+            background-color: #444;
+            border-radius: 1px;
+        }
+
+        .signal-bar.active {
+            background-color: #03dac6;
+        }
+
+        .empty-state {
+            padding: 14px 10px;
+            text-align: center;
+            color: #adadad;
+            font-size: 0.92rem;
+            background-color: #1a1a1a;
+            border-radius: 6px;
+            border: 1px dashed #3a3a3a;
+        }
+
+        .field-group {
+            margin-bottom: 12px;
+        }
+
+        label {
+            display: block;
+            font-size: 0.92rem;
+            font-weight: 600;
+            margin-bottom: 6px;
+            color: #e4e4e4;
+        }
+
+        .field-hint {
+            display: block;
+            font-size: 0.82rem;
+            color: #b0b0b0;
+            margin-top: 4px;
+            line-height: 1.35;
+        }
+
+        .field-caption {
+            display: block;
+            font-size: 0.78rem;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            color: #a8a8a8;
+        }
+
+        input[type="text"],
+        input[type="password"] {
+            width: 100%;
+            padding: 10px 12px;
+            background-color: #161616;
+            color: #f0f0f0;
+            border: 1px solid #555;
+        }
+
+        input[type="text"]:focus,
+        input[type="password"]:focus {
+            border-color: #03dac6;
+        }
+
+        .password-row {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            gap: 8px;
+            align-items: center;
+        }
+
+        .toggle-pw-btn {
+            min-width: 72px;
+            padding: 10px 12px;
+            font-size: 0.9rem;
+        }
+
+        .primary-btn {
+            width: 100%;
+            background-color: #03dac6;
+            border-color: #03dac6;
+            color: #121212;
+            font-weight: 700;
+            font-size: 1rem;
+        }
+
+        .primary-btn:hover:not(:disabled) {
+            background-color: #2ce8d6;
+            border-color: #2ce8d6;
+        }
+
+        .danger-zone {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .danger-btn {
+            width: 100%;
+            background-color: #382025;
+            border-color: #8c4351;
+            color: #ffadb9;
+        }
+
+        .danger-btn:hover:not(:disabled) {
+            background-color: #4a282f;
+        }
+
+        .confirm-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+        }
+
+        .confirm-danger-btn {
+            background-color: #cf6679;
+            border-color: #cf6679;
+            color: #121212;
+            font-weight: 700;
+        }
+
+        /* Key-Value Grids (OTA & Diagnostics) */
+        .info-grid {
+            margin: 10px 0 0;
+            padding: 9px 11px;
+            border-radius: 6px;
+            background-color: #191919;
+            border: 1px solid #343434;
+            display: grid;
+            gap: 4px;
+        }
+
+        .info-grid.has-bottom-gap {
+            margin-bottom: 12px;
+        }
+
+        .info-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 12px;
+            font-size: 0.88rem;
+            line-height: 1.35;
+        }
+
+        .info-row dt {
+            color: #b0b0b0;
+            font-weight: 500;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+
+        .info-row dd {
+            margin: 0;
+            color: #eaeaea;
+            font-weight: 600;
+            text-align: right;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .info-row dd.wrap-val {
+            white-space: normal;
+            word-break: break-word;
+        }
+
+        /* Device Hostname (mDNS) Section */
+        .mdns-row {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            gap: 8px;
+            align-items: stretch;
+            margin-top: 8px;
+        }
+
+        .mdns-input-wrap {
+            display: flex;
+            align-items: stretch;
+            border: 1px solid #555;
+            border-radius: 6px;
+            background-color: #161616;
+            overflow: hidden;
+        }
+
+        .mdns-input-wrap:focus-within {
+            border-color: #03dac6;
+        }
+
+        .mdns-input-wrap input[type="text"] {
+            border: none;
+            border-radius: 0;
+            background-color: transparent;
+            min-width: 0;
+            flex: 1 1 auto;
+        }
+
+        .mdns-input-wrap input[type="text"]:focus {
+            outline: none;
+        }
+
+        .mdns-suffix {
+            display: inline-flex;
+            align-items: center;
+            padding: 0 10px;
+            background-color: #202020;
+            border-left: 1px solid #383838;
+            color: #9e9e9e;
+            font-size: 0.9rem;
+            font-weight: 600;
+            user-select: none;
+        }
+
+        .mdns-save-btn {
+            min-width: 78px;
+            background-color: #03dac6;
+            border-color: #03dac6;
+            color: #121212;
+            font-weight: 700;
+        }
+
+        .mdns-save-btn:hover:not(:disabled) {
+            background-color: #2ce8d6;
+            border-color: #2ce8d6;
+        }
+
+        .mdns-msg {
+            margin: 10px 0 0;
+        }
+
+        /* Firmware / OTA Section */
+        .ota-turn-off-btn {
+            width: 100%;
+            min-height: 40px;
+            padding: 8px 12px;
+            font-size: 0.9rem;
+            font-weight: 700;
+            background-color: #cf6679;
+            border-color: #cf6679;
+            color: #121212;
+        }
+
+        .ota-turn-off-btn:hover:not(:disabled) {
+            background-color: #dc7b8d;
+            border-color: #dc7b8d;
+        }
+
+        .ota-file-row {
+            margin-bottom: 6px;
+        }
+
+        .ota-file-row input[type="file"] {
+            width: 100%;
+            padding: 9px;
+            border-radius: 6px;
+            border: 1px dashed #555;
+            background-color: #191919;
+            color: #d8d8d8;
+            font-size: 0.9rem;
+        }
+
+        .ota-progress-wrap {
+            margin: 10px 0 12px;
+        }
+
+        .ota-progress-track {
+            width: 100%;
+            height: 10px;
+            background-color: #2a2a2a;
+            border-radius: 999px;
+            overflow: hidden;
+            border: 1px solid #424242;
+        }
+
+        .ota-progress-bar {
+            height: 100%;
+            background-color: #03dac6;
+            transition: width 0.12s linear;
+        }
+
+        .ota-status-text {
+            margin: 6px 0 0;
+            font-size: 0.85rem;
+            color: #cfcfcf;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .ota-msg {
+            margin: 10px 0 12px;
+        }
+
+        .ota-actions {
+            margin-top: 12px;
+        }
+
+        /* Trigger Webhooks Tab */
+        .webhook-stats {
+            margin: 0;
+            color: #b0b0b0;
+            font-size: 0.84rem;
+            font-variant-numeric: tabular-nums;
+            text-align: right;
+        }
+
+        .webhook-row {
+            padding-top: 10px;
+            margin-top: 10px;
+            border-top: 1px solid #323232;
+        }
+
+        .webhook-row:first-of-type {
+            padding-top: 0;
+            margin-top: 10px;
+            border-top: none;
+        }
+
+        .webhook-row-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 6px;
+        }
+
+        .webhook-row-label {
+            font-size: 0.92rem;
+            font-weight: 600;
+            color: #eaeaea;
+        }
+
+        .webhook-toggle {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            margin: 0;
+            font-size: 0.86rem;
+            font-weight: 500;
+            color: #cfcfcf;
+            cursor: pointer;
+        }
+
+        .webhook-toggle input[type="checkbox"] {
+            width: 18px;
+            height: 18px;
+            margin: 0;
+            accent-color: #03dac6;
+        }
+
+        .webhook-row-controls {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .webhook-url-input {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 0.86rem;
+        }
+
+        .webhook-row-actions {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+        }
+
+        .webhook-action-btn {
+            min-height: 40px;
+            padding: 8px 12px;
+            font-size: 0.9rem;
+        }
+
+        .webhook-status {
+            margin: 6px 0 0;
+            font-size: 0.82rem;
+            color: #9e9e9e;
+            word-break: break-word;
+        }
+
+        .webhook-status.ok {
+            color: #5ef2df;
+        }
+
+        .webhook-status.err {
+            color: #ff9aa8;
+        }
+
+        .webhook-row-msg {
+            margin: 6px 0 0;
+            font-size: 0.84rem;
+            font-weight: 600;
+            word-break: break-word;
+        }
+
+        .webhook-row-msg.ok {
+            color: #5ef2df;
+        }
+
+        .webhook-row-msg.err {
+            color: #ffb3c0;
+        }
+
+        /* Diagnostics Tab */
+        .diag-subheading {
+            margin: 12px 0 6px;
+        }
+
+        .diag-bt-pre {
+            margin: 0 0 8px;
+            padding: 8px 10px;
+            border-radius: 6px;
+            background-color: #161616;
+            border: 1px solid #333;
+            color: #d8d8d8;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 0.8rem;
+            white-space: pre-wrap;
+            word-break: break-all;
+            overflow-x: auto;
+        }
+
+        .diag-copy-btn {
+            width: auto;
+            min-height: 40px;
+            padding: 8px 12px;
+            font-size: 0.88rem;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        @media (max-width: 380px) {
+            .container {
+                width: 96%;
+                padding: 12px;
+            }
+
+            .panel {
+                padding: 11px;
+            }
+
+            .tab-btn {
+                font-size: 0.84rem;
+                padding: 8px 4px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <main class="container">
+        <div class="header-row">
+            <h1>Settings</h1>
+            <a id="backToControlLink" href="/" class="back-link hidden">&lsaquo; Amp Control</a>
+        </div>
+
+        <!-- 3-Tab Navigation (shown on LAN; hidden during Setup SoftAP onboarding) -->
+        <div id="settingsTabBar" class="tab-bar hidden" role="tablist" aria-label="Settings sections">
+            <button type="button" id="tabSettings" class="tab-btn" role="tab"
+                data-tab="settings" aria-selected="true" aria-controls="panelSettings" tabindex="0">Settings</button>
+            <button type="button" id="tabWebhooks" class="tab-btn" role="tab"
+                data-tab="webhooks" aria-selected="false" aria-controls="panelWebhooks" tabindex="-1">Webhooks</button>
+            <button type="button" id="tabDiagnostics" class="tab-btn" role="tab"
+                data-tab="diagnostics" aria-selected="false" aria-controls="panelDiagnostics" tabindex="-1">Diagnostics</button>
+        </div>
+
+        <!-- ============================================================== -->
+        <!-- Tab 1: Settings (WLAN / Wi-Fi, Device Name mDNS, Firmware OTA) -->
+        <!-- ============================================================== -->
+        <div id="panelSettings" class="tab-panel" role="tabpanel" aria-labelledby="tabSettings">
+            <!-- Section 1: WLAN / Wi-Fi -->
+            <section id="wifiStatusPanel" class="panel" aria-live="polite">
+                <div class="status-top">
+                    <h2>WLAN / Wi-Fi</h2>
+                    <span id="statusBadge" class="badge badge-ap">Checking…</span>
+                </div>
+                <p id="statusSummary" class="meta-line">Loading network status…</p>
+                <p id="apInfoLine" class="meta-line hidden"></p>
+                <p id="lanLockedNote" class="lock-note hidden">
+                    Changing or erasing Wi-Fi credentials is locked on LAN. Hold the physical
+                    <strong>BOOT</strong> button for <strong>5 seconds</strong> to activate the Setup Hotspot.
+                </p>
+            </section>
+
+            <div id="errorBanner" class="alert-box alert-error hidden" role="alert"></div>
+
+            <section id="connectedCard" class="alert-box alert-success hidden" aria-live="polite">
+                <h3>Connected to Home Wi-Fi</h3>
+                <p id="connectedDetails" class="meta-line"></p>
+                <p id="apShutdownHint" class="field-hint hidden">
+                    The temporary setup hotspot turns off automatically after a few seconds so your phone rejoins home Wi-Fi.
+                </p>
+                <div class="success-links">
+                    <a id="openMdnsBtn" href="http://amp.local/" class="link-btn link-btn-primary">
+                        Open http://amp.local
+                    </a>
+                    <a id="openIpBtn" href="/" class="link-btn link-btn-secondary">
+                        Open Controller by IP
+                    </a>
+                </div>
+            </section>
+
+            <section id="scanPanel" class="panel hidden">
+                <div class="section-header">
+                    <h2>Available Networks</h2>
+                    <button type="button" id="rescanBtn" class="rescan-btn">Rescan</button>
+                </div>
+                <div id="networkList" class="network-list" role="listbox" aria-label="Detected 2.4 GHz Wi-Fi networks">
+                    <div class="empty-state">Scanning nearby 2.4 GHz networks…</div>
+                </div>
+            </section>
+
+            <form id="wifiForm" class="panel hidden" novalidate>
+                <h2 style="margin-bottom: 12px;">Join 2.4 GHz Network</h2>
+
+                <div class="field-group">
+                    <label for="ssidInput">Network Name (SSID)</label>
+                    <input type="text" id="ssidInput" name="ssid" maxlength="32" autocomplete="off"
+                        autocapitalize="none" spellcheck="false" placeholder="Select above or type hidden SSID">
+                </div>
+
+                <div class="field-group">
+                    <label for="passwordInput">Wi-Fi Password</label>
+                    <div class="password-row">
+                        <input type="password" id="passwordInput" name="password" maxlength="63"
+                            autocomplete="current-password" placeholder="Leave empty for open networks">
+                        <button type="button" id="togglePwBtn" class="toggle-pw-btn" aria-pressed="false">Show</button>
+                    </div>
+                    <span id="securityHint" class="field-hint">ESP32-S3 supports 2.4 GHz Wi-Fi networks (8–63 char WPA2/WPA3 password).</span>
+                </div>
+
+                <button type="submit" id="connectBtn" class="primary-btn">Save &amp; Connect</button>
+            </form>
+
+            <section id="resetPanel" class="panel hidden">
+                <div class="danger-zone">
+                    <button type="button" id="forgetBtn" class="danger-btn">Forget Saved Wi-Fi Credentials</button>
+                    <div id="confirmResetRow" class="confirm-row hidden">
+                        <button type="button" id="confirmResetBtn" class="confirm-danger-btn">Confirm Forget</button>
+                        <button type="button" id="cancelResetBtn">Cancel</button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Section 2: Device Hostname (mDNS, LAN-only) -->
+            <form id="mdnsForm" class="panel hidden" novalidate>
+                <div class="status-top">
+                    <h2>Device Name (mDNS)</h2>
+                </div>
+                <div class="mdns-row">
+                    <div class="mdns-input-wrap">
+                        <input type="text" id="mdnsInput" name="hostname" maxlength="32"
+                            autocomplete="off" autocapitalize="none" spellcheck="false"
+                            placeholder="amp" aria-label="mDNS hostname">
+                        <span class="mdns-suffix">.local</span>
+                    </div>
+                    <button type="submit" id="mdnsSaveBtn" class="mdns-save-btn" disabled>Save</button>
+                </div>
+                <span class="field-hint">
+                    Lowercase letters, numbers, and hyphens (1–32 chars). URL:
+                    <strong id="mdnsPreviewUrl">http://amp.local</strong>
+                </span>
+                <div id="mdnsErrorMsg" class="alert-box alert-error mdns-msg hidden" role="alert"></div>
+                <div id="mdnsSuccessMsg" class="alert-box alert-success mdns-msg hidden" role="status" aria-live="polite">
+                    <p id="mdnsSuccessText" class="meta-line" style="margin-top:0;color:#d7fff9;"></p>
+                    <div class="success-links">
+                        <a id="mdnsNewLink" href="http://amp.local/settings" class="link-btn link-btn-primary">
+                            Open http://amp.local/settings
+                        </a>
+                        <a id="mdnsIpLink" href="/settings" class="link-btn link-btn-secondary hidden">
+                            Open by IP
+                        </a>
+                    </div>
+                </div>
+            </form>
+
+            <!-- Section 3: Firmware Update (LAN OTA, LAN-only) -->
+            <section id="otaPanel" class="panel hidden" aria-labelledby="otaHeading">
+                <div class="status-top">
+                    <h2 id="otaHeading">Firmware Update</h2>
+                    <span id="otaSlotBadge" class="badge badge-ap hidden">--</span>
+                </div>
+
+                <dl class="info-grid has-bottom-gap">
+                    <div class="info-row">
+                        <dt>Version</dt>
+                        <dd id="otaCurrentVersion">--</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>Build</dt>
+                        <dd id="otaBuildDate">--</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>Active Slot</dt>
+                        <dd id="otaRunningPart">--</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>Target Slot</dt>
+                        <dd id="otaNextPart">--</dd>
+                    </div>
+                </dl>
+
+                <div id="otaRelayWarning" class="alert-box alert-warn hidden" role="status">
+                    <span>Turn amplifier OFF before uploading firmware so the reboot does not interrupt audio.</span>
+                    <button type="button" id="otaTurnOffBtn" class="ota-turn-off-btn">Turn Amp Off</button>
+                </div>
+
+                <div class="ota-file-row">
+                    <label for="otaFileInput">Firmware Binary (.bin)</label>
+                    <input type="file" id="otaFileInput" accept=".bin,application/octet-stream">
+                </div>
+                <span id="otaFileMeta" class="field-hint">Select usb_amp_control.bin from your build folder.</span>
+
+                <div id="otaProgressWrap" class="ota-progress-wrap hidden">
+                    <div class="ota-progress-track">
+                        <div id="otaProgressBar" class="ota-progress-bar" style="width:0%"></div>
+                    </div>
+                    <p id="otaStatusText" class="ota-status-text" role="status" aria-live="polite"></p>
+                </div>
+
+                <div id="otaErrorMsg" class="alert-box alert-error ota-msg hidden" role="alert"></div>
+                <div id="otaSuccessMsg" class="alert-box alert-success ota-msg hidden" role="status" aria-live="polite"></div>
+
+                <div class="ota-actions">
+                    <button type="button" id="otaUploadBtn" class="primary-btn" disabled>Upload &amp; Flash</button>
+                </div>
+            </section>
+        </div>
+
+        <!-- ============================================================== -->
+        <!-- Tab 2: Trigger Webhooks (LAN-only, lazy-loaded)                -->
+        <!-- ============================================================== -->
+        <div id="panelWebhooks" class="tab-panel" role="tabpanel" aria-labelledby="tabWebhooks" hidden>
+            <div class="tab-top-actions">
+                <button type="button" id="webhookRefreshBtn" class="primary-btn refresh-btn">Refresh</button>
+                <p id="webhookStats" class="webhook-stats hidden"></p>
+            </div>
+
+            <div id="webhookErrorMsg" class="alert-box alert-error hidden" role="alert"></div>
+
+            <section class="panel">
+                <h2>Trigger 1</h2>
+                <div class="webhook-row" data-trigger="1" data-event="on">
+                    <div class="webhook-row-head">
+                        <span class="webhook-row-label">Trigger 1 on</span>
+                        <label class="webhook-toggle">
+                            <input type="checkbox" id="webhookEnabled_1_on">
+                            <span>Enabled</span>
+                        </label>
+                    </div>
+                    <div class="webhook-row-controls">
+                        <input type="text" id="webhookUrl_1_on" class="webhook-url-input" maxlength="256"
+                            autocomplete="off" autocapitalize="none" spellcheck="false"
+                            placeholder="http://192.168.1.50/rpc/Switch.Set?id=0&amp;on=true"
+                            aria-label="Trigger 1 on URL">
+                        <div class="webhook-row-actions">
+                            <button type="button" id="webhookSave_1_on" class="primary-btn webhook-action-btn" disabled>Save</button>
+                            <button type="button" id="webhookTest_1_on" class="webhook-action-btn">Test</button>
+                        </div>
+                    </div>
+                    <p id="webhookStatus_1_on" class="webhook-status">Never sent</p>
+                    <p id="webhookMsg_1_on" class="webhook-row-msg hidden" role="status" aria-live="polite"></p>
+                </div>
+
+                <div class="webhook-row" data-trigger="1" data-event="off">
+                    <div class="webhook-row-head">
+                        <span class="webhook-row-label">Trigger 1 off</span>
+                        <label class="webhook-toggle">
+                            <input type="checkbox" id="webhookEnabled_1_off">
+                            <span>Enabled</span>
+                        </label>
+                    </div>
+                    <div class="webhook-row-controls">
+                        <input type="text" id="webhookUrl_1_off" class="webhook-url-input" maxlength="256"
+                            autocomplete="off" autocapitalize="none" spellcheck="false"
+                            placeholder="http://192.168.1.50/rpc/Switch.Set?id=0&amp;on=false"
+                            aria-label="Trigger 1 off URL">
+                        <div class="webhook-row-actions">
+                            <button type="button" id="webhookSave_1_off" class="primary-btn webhook-action-btn" disabled>Save</button>
+                            <button type="button" id="webhookTest_1_off" class="webhook-action-btn">Test</button>
+                        </div>
+                    </div>
+                    <p id="webhookStatus_1_off" class="webhook-status">Never sent</p>
+                    <p id="webhookMsg_1_off" class="webhook-row-msg hidden" role="status" aria-live="polite"></p>
+                </div>
+            </section>
+
+            <section class="panel">
+                <h2>Trigger 2</h2>
+                <div class="webhook-row" data-trigger="2" data-event="on">
+                    <div class="webhook-row-head">
+                        <span class="webhook-row-label">Trigger 2 on</span>
+                        <label class="webhook-toggle">
+                            <input type="checkbox" id="webhookEnabled_2_on">
+                            <span>Enabled</span>
+                        </label>
+                    </div>
+                    <div class="webhook-row-controls">
+                        <input type="text" id="webhookUrl_2_on" class="webhook-url-input" maxlength="256"
+                            autocomplete="off" autocapitalize="none" spellcheck="false"
+                            placeholder="http://host/path" aria-label="Trigger 2 on URL">
+                        <div class="webhook-row-actions">
+                            <button type="button" id="webhookSave_2_on" class="primary-btn webhook-action-btn" disabled>Save</button>
+                            <button type="button" id="webhookTest_2_on" class="webhook-action-btn">Test</button>
+                        </div>
+                    </div>
+                    <p id="webhookStatus_2_on" class="webhook-status">Never sent</p>
+                    <p id="webhookMsg_2_on" class="webhook-row-msg hidden" role="status" aria-live="polite"></p>
+                </div>
+
+                <div class="webhook-row" data-trigger="2" data-event="off">
+                    <div class="webhook-row-head">
+                        <span class="webhook-row-label">Trigger 2 off</span>
+                        <label class="webhook-toggle">
+                            <input type="checkbox" id="webhookEnabled_2_off">
+                            <span>Enabled</span>
+                        </label>
+                    </div>
+                    <div class="webhook-row-controls">
+                        <input type="text" id="webhookUrl_2_off" class="webhook-url-input" maxlength="256"
+                            autocomplete="off" autocapitalize="none" spellcheck="false"
+                            placeholder="http://host/path" aria-label="Trigger 2 off URL">
+                        <div class="webhook-row-actions">
+                            <button type="button" id="webhookSave_2_off" class="primary-btn webhook-action-btn" disabled>Save</button>
+                            <button type="button" id="webhookTest_2_off" class="webhook-action-btn">Test</button>
+                        </div>
+                    </div>
+                    <p id="webhookStatus_2_off" class="webhook-status">Never sent</p>
+                    <p id="webhookMsg_2_off" class="webhook-row-msg hidden" role="status" aria-live="polite"></p>
+                </div>
+            </section>
+
+            <section class="panel">
+                <h2>Trigger 3</h2>
+                <div class="webhook-row" data-trigger="3" data-event="on">
+                    <div class="webhook-row-head">
+                        <span class="webhook-row-label">Trigger 3 on</span>
+                        <label class="webhook-toggle">
+                            <input type="checkbox" id="webhookEnabled_3_on">
+                            <span>Enabled</span>
+                        </label>
+                    </div>
+                    <div class="webhook-row-controls">
+                        <input type="text" id="webhookUrl_3_on" class="webhook-url-input" maxlength="256"
+                            autocomplete="off" autocapitalize="none" spellcheck="false"
+                            placeholder="http://host/path" aria-label="Trigger 3 on URL">
+                        <div class="webhook-row-actions">
+                            <button type="button" id="webhookSave_3_on" class="primary-btn webhook-action-btn" disabled>Save</button>
+                            <button type="button" id="webhookTest_3_on" class="webhook-action-btn">Test</button>
+                        </div>
+                    </div>
+                    <p id="webhookStatus_3_on" class="webhook-status">Never sent</p>
+                    <p id="webhookMsg_3_on" class="webhook-row-msg hidden" role="status" aria-live="polite"></p>
+                </div>
+
+                <div class="webhook-row" data-trigger="3" data-event="off">
+                    <div class="webhook-row-head">
+                        <span class="webhook-row-label">Trigger 3 off</span>
+                        <label class="webhook-toggle">
+                            <input type="checkbox" id="webhookEnabled_3_off">
+                            <span>Enabled</span>
+                        </label>
+                    </div>
+                    <div class="webhook-row-controls">
+                        <input type="text" id="webhookUrl_3_off" class="webhook-url-input" maxlength="256"
+                            autocomplete="off" autocapitalize="none" spellcheck="false"
+                            placeholder="http://host/path" aria-label="Trigger 3 off URL">
+                        <div class="webhook-row-actions">
+                            <button type="button" id="webhookSave_3_off" class="primary-btn webhook-action-btn" disabled>Save</button>
+                            <button type="button" id="webhookTest_3_off" class="webhook-action-btn">Test</button>
+                        </div>
+                    </div>
+                    <p id="webhookStatus_3_off" class="webhook-status">Never sent</p>
+                    <p id="webhookMsg_3_off" class="webhook-row-msg hidden" role="status" aria-live="polite"></p>
+                </div>
+            </section>
+        </div>
+
+        <!-- ============================================================== -->
+        <!-- Tab 3: Diagnostics (LAN-only, lazy-loaded)                     -->
+        <!-- ============================================================== -->
+        <div id="panelDiagnostics" class="tab-panel" role="tabpanel" aria-labelledby="tabDiagnostics" hidden>
+            <div class="tab-top-actions">
+                <button type="button" id="diagRefreshBtn" class="primary-btn refresh-btn">Refresh</button>
+            </div>
+
+            <div id="diagErrorMsg" class="alert-box alert-error hidden" role="alert"></div>
+
+            <section class="panel">
+                <h2>Resets</h2>
+                <dl class="info-grid">
+                    <div class="info-row">
+                        <dt>Uptime</dt>
+                        <dd id="diagUptime">--</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>Boots</dt>
+                        <dd id="diagBoots">--</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>Last Reason</dt>
+                        <dd id="diagResetReason">--</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>Counts</dt>
+                        <dd id="diagResetCounts" class="wrap-val">--</dd>
+                    </div>
+                </dl>
+            </section>
+
+            <section class="panel">
+                <h2>Power</h2>
+                <dl class="info-grid">
+                    <div class="info-row">
+                        <dt>Relay Cycles</dt>
+                        <dd id="diagRelayCycles">--</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>Crash Streak</dt>
+                        <dd id="diagCrashStreak">--</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>Crash Lockout</dt>
+                        <dd id="diagCrashLockout">--</dd>
+                    </div>
+                </dl>
+            </section>
+
+            <section class="panel">
+                <h2>Memory</h2>
+                <dl class="info-grid">
+                    <div class="info-row">
+                        <dt>Free Heap</dt>
+                        <dd id="diagHeapFree">--</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>Min Free Heap</dt>
+                        <dd id="diagHeapMin">--</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>Largest Block</dt>
+                        <dd id="diagHeapLargest">--</dd>
+                    </div>
+                </dl>
+                <span class="field-caption diag-subheading">Task Stack Min Free</span>
+                <dl id="diagStackList" class="info-grid"></dl>
+            </section>
+
+            <section class="panel">
+                <h2>Wi-Fi</h2>
+                <dl class="info-grid">
+                    <div class="info-row">
+                        <dt>Connected</dt>
+                        <dd id="diagWifiConnected">--</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>RSSI</dt>
+                        <dd id="diagWifiRssi">--</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>Channel</dt>
+                        <dd id="diagWifiChannel">--</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>Disconnects</dt>
+                        <dd id="diagWifiDisconnects">--</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>Last Reason</dt>
+                        <dd id="diagWifiLastReason">--</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>Connect Errors</dt>
+                        <dd id="diagWifiConnectErrs">--</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>Restarts</dt>
+                        <dd id="diagWifiRestarts">--</dd>
+                    </div>
+                </dl>
+            </section>
+
+            <section class="panel">
+                <h2>USB</h2>
+                <dl class="info-grid">
+                    <div class="info-row">
+                        <dt>Port Cycles</dt>
+                        <dd id="diagUsbPortCycles">--</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>Reopens</dt>
+                        <dd id="diagUsbReopens">--</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>EP Recoveries</dt>
+                        <dd id="diagUsbEpRecoveries">--</dd>
+                    </div>
+                </dl>
+            </section>
+
+            <section class="panel">
+                <h2>Liveness</h2>
+                <dl class="info-grid">
+                    <div class="info-row">
+                        <dt>Rounds</dt>
+                        <dd id="diagLivenessRounds">--</dd>
+                    </div>
+                </dl>
+                <span class="field-caption diag-subheading">Max Answer Latency</span>
+                <dl id="diagLivenessList" class="info-grid"></dl>
+            </section>
+
+            <section class="panel">
+                <h2>Core Dump</h2>
+                <dl class="info-grid">
+                    <div class="info-row">
+                        <dt>Present</dt>
+                        <dd id="diagCoredumpPresent">--</dd>
+                    </div>
+                </dl>
+                <div id="diagCoredumpDetails" class="hidden">
+                    <dl class="info-grid">
+                        <div class="info-row">
+                            <dt>Task</dt>
+                            <dd id="diagCoredumpTask">--</dd>
+                        </div>
+                        <div class="info-row">
+                            <dt>PC</dt>
+                            <dd id="diagCoredumpPc">--</dd>
+                        </div>
+                        <div class="info-row">
+                            <dt>App SHA-256</dt>
+                            <dd id="diagCoredumpSha" class="wrap-val">--</dd>
+                        </div>
+                    </dl>
+                    <span class="field-caption diag-subheading">Backtrace</span>
+                    <pre id="diagCoredumpBt" class="diag-bt-pre"></pre>
+                    <button type="button" id="diagCopyBtBtn" class="diag-copy-btn">Copy Backtrace</button>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <script>
+        (function () {
+            'use strict';
+
+            const STATE_IDLE = 0;
+            const STATE_AP_ACTIVE = 1;
+            const STATE_CONNECTING = 2;
+            const STATE_CONNECTED = 3;
+            const STATE_FAILED = 4;
+
+            /* ============================================================== *
+             * Shared Fetch & Formatting Helpers                              *
+             * ============================================================== */
+
+            async function fetchWithTimeout(url, options, timeoutMs) {
+                const ctrl = new AbortController();
+                const tid = setTimeout(() => ctrl.abort(), timeoutMs);
+                try {
+                    return await fetch(url, Object.assign({}, options, { signal: ctrl.signal }));
+                } finally {
+                    clearTimeout(tid);
+                }
+            }
+
+            /* ============================================================== *
+             * 0. Tab Controller (Settings | Webhooks | Diagnostics)          *
+             * ============================================================== */
+
+            const TAB_IDS = ['settings', 'webhooks', 'diagnostics'];
+            const tabBar = document.getElementById('settingsTabBar');
+            const tabButtons = {
+                settings: document.getElementById('tabSettings'),
+                webhooks: document.getElementById('tabWebhooks'),
+                diagnostics: document.getElementById('tabDiagnostics'),
+            };
+            const tabPanels = {
+                settings: document.getElementById('panelSettings'),
+                webhooks: document.getElementById('panelWebhooks'),
+                diagnostics: document.getElementById('panelDiagnostics'),
+            };
+
+            let activeTab = 'settings';
+            let lanFeaturesEnabled = false;
+
+            function tabFromHash() {
+                const raw = (window.location.hash || '').replace(/^#/, '').toLowerCase();
+                if (TAB_IDS.includes(raw)) {
+                    return raw;
+                }
+                return 'settings';
+            }
+
+            function selectTab(nextTab, opts) {
+                const options = opts || {};
+                const target = lanFeaturesEnabled && TAB_IDS.includes(nextTab) ? nextTab : 'settings';
+                const prev = activeTab;
+
+                if (prev !== target) {
+                    if (prev === 'webhooks') {
+                        WebhookTab.onLeave();
+                    } else if (prev === 'diagnostics') {
+                        DiagTab.onLeave();
+                    }
+                }
+
+                activeTab = target;
+                TAB_IDS.forEach((id) => {
+                    const isSelected = id === target;
+                    const btn = tabButtons[id];
+                    const panel = tabPanels[id];
+                    if (btn) {
+                        btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+                        btn.tabIndex = isSelected ? 0 : -1;
+                    }
+                    if (panel) {
+                        panel.hidden = !isSelected;
+                    }
+                });
+
+                if (options.updateHash !== false && lanFeaturesEnabled) {
+                    const desiredHash = target === 'settings' ? '' : '#' + target;
+                    if (window.location.hash !== desiredHash) {
+                        try {
+                            const newUrl = window.location.pathname + window.location.search + desiredHash;
+                            window.history.replaceState(null, '', newUrl);
+                        } catch (_) {
+                            /* ignore history errors on restricted browsers */
+                        }
+                    }
+                }
+
+                if (options.focusTab && tabButtons[target]) {
+                    tabButtons[target].focus();
+                }
+
+                if (lanFeaturesEnabled && (prev !== target || options.forceEnter)) {
+                    if (target === 'settings' && !otaState.isUploading && !otaState.awaitingReboot) {
+                        fetchOtaInfo().catch(() => {
+                            otaState.online = false;
+                            syncOtaUi();
+                        });
+                    } else if (target === 'webhooks') {
+                        WebhookTab.onEnter();
+                    } else if (target === 'diagnostics') {
+                        DiagTab.onEnter();
+                    }
+                }
+            }
+
+            TAB_IDS.forEach((id, idx) => {
+                const btn = tabButtons[id];
+                if (!btn) return;
+                btn.addEventListener('click', () => selectTab(id));
+                btn.addEventListener('keydown', (ev) => {
+                    if (ev.key === 'ArrowRight') {
+                        ev.preventDefault();
+                        selectTab(TAB_IDS[(idx + 1) % TAB_IDS.length], { focusTab: true });
+                    } else if (ev.key === 'ArrowLeft') {
+                        ev.preventDefault();
+                        selectTab(TAB_IDS[(idx - 1 + TAB_IDS.length) % TAB_IDS.length], { focusTab: true });
+                    } else if (ev.key === 'Home') {
+                        ev.preventDefault();
+                        selectTab(TAB_IDS[0], { focusTab: true });
+                    } else if (ev.key === 'End') {
+                        ev.preventDefault();
+                        selectTab(TAB_IDS[TAB_IDS.length - 1], { focusTab: true });
+                    }
+                });
+            });
+
+            window.addEventListener('hashchange', () => {
+                if (lanFeaturesEnabled) {
+                    selectTab(tabFromHash(), { updateHash: false });
+                }
+            });
+
+            /* ============================================================== *
+             * 1. WLAN / Wi-Fi Setup Controller                               *
+             * ============================================================== */
+
+            let selectedSsid = '';
+            let isSubmitting = false;
+            let currentHostname = 'amp';
+            let lastMdnsHost = 'amp.local';
+            let mdnsDirty = false;
+            let mdnsSaving = false;
+            let mdnsRedirectTimer = null;
+            let lastKnownStaIp = '';
+            let pollTimer = null;
+            let pollStartedMs = 0;
+            let pollGen = 0;
+
+            const statusBadge = document.getElementById('statusBadge');
+            const statusSummary = document.getElementById('statusSummary');
+            const apInfoLine = document.getElementById('apInfoLine');
+            const lanLockedNote = document.getElementById('lanLockedNote');
+            const backToControlLink = document.getElementById('backToControlLink');
+            const errorBanner = document.getElementById('errorBanner');
+            const connectedCard = document.getElementById('connectedCard');
+            const connectedDetails = document.getElementById('connectedDetails');
+            const apShutdownHint = document.getElementById('apShutdownHint');
+            const openMdnsBtn = document.getElementById('openMdnsBtn');
+            const openIpBtn = document.getElementById('openIpBtn');
+            const scanPanel = document.getElementById('scanPanel');
+            const rescanBtn = document.getElementById('rescanBtn');
+            const networkList = document.getElementById('networkList');
+            const wifiForm = document.getElementById('wifiForm');
+            const ssidInput = document.getElementById('ssidInput');
+            const passwordInput = document.getElementById('passwordInput');
+            const togglePwBtn = document.getElementById('togglePwBtn');
+            const securityHint = document.getElementById('securityHint');
+            const connectBtn = document.getElementById('connectBtn');
+            const resetPanel = document.getElementById('resetPanel');
+            const forgetBtn = document.getElementById('forgetBtn');
+            const confirmResetRow = document.getElementById('confirmResetRow');
+            const confirmResetBtn = document.getElementById('confirmResetBtn');
+            const cancelResetBtn = document.getElementById('cancelResetBtn');
+            const mdnsForm = document.getElementById('mdnsForm');
+            const mdnsInput = document.getElementById('mdnsInput');
+            const mdnsSaveBtn = document.getElementById('mdnsSaveBtn');
+            const mdnsPreviewUrl = document.getElementById('mdnsPreviewUrl');
+            const mdnsErrorMsg = document.getElementById('mdnsErrorMsg');
+            const mdnsSuccessMsg = document.getElementById('mdnsSuccessMsg');
+            const mdnsSuccessText = document.getElementById('mdnsSuccessText');
+            const mdnsNewLink = document.getElementById('mdnsNewLink');
+            const mdnsIpLink = document.getElementById('mdnsIpLink');
+            const otaPanel = document.getElementById('otaPanel');
+
+            function showWifiError(msg) {
+                if (!msg) {
+                    errorBanner.textContent = '';
+                    errorBanner.classList.add('hidden');
+                    return;
+                }
+                errorBanner.textContent = msg;
+                errorBanner.classList.remove('hidden');
+            }
+
+            function rssiToBars(rssi) {
+                if (rssi >= -55) return 4;
+                if (rssi >= -67) return 3;
+                if (rssi >= -78) return 2;
+                return 1;
+            }
+
+            function createSignalBarsEl(rssi) {
+                const bars = rssiToBars(rssi);
+                const wrap = document.createElement('span');
+                wrap.className = 'signal-bars';
+                wrap.setAttribute('title', rssi + ' dBm');
+                wrap.setAttribute('aria-hidden', 'true');
+                const heights = [4, 7, 10, 14];
+                for (let i = 0; i < 4; i++) {
+                    const bar = document.createElement('span');
+                    bar.className = 'signal-bar' + (i < bars ? ' active' : '');
+                    bar.style.height = heights[i] + 'px';
+                    wrap.appendChild(bar);
+                }
+                return wrap;
+            }
+
+            function applyLanModeVisibility(enableLan) {
+                const prev = lanFeaturesEnabled;
+                lanFeaturesEnabled = Boolean(enableLan);
+                tabBar.classList.toggle('hidden', !lanFeaturesEnabled);
+                mdnsForm.classList.toggle('hidden', !lanFeaturesEnabled);
+                otaPanel.classList.toggle('hidden', !lanFeaturesEnabled);
+
+                if (!lanFeaturesEnabled) {
+                    selectTab('settings', { updateHash: false });
+                } else if (!prev) {
+                    selectTab(tabFromHash(), { updateHash: false, forceEnter: true });
+                }
+            }
+
+            function renderWifiStatus(st) {
+                if (!st) return;
+
+                if (typeof st.mdns_host === 'string' && st.mdns_host.trim() !== '') {
+                    lastMdnsHost = st.mdns_host.trim();
+                }
+
+                if (st.ap_active && st.ap_ssid) {
+                    apInfoLine.textContent = 'Setup Hotspot: ' + st.ap_ssid + ' (192.168.4.1)';
+                    apInfoLine.classList.remove('hidden');
+                } else {
+                    apInfoLine.classList.add('hidden');
+                }
+
+                const onLanHost = window.location.hostname !== '192.168.4.1';
+                const apActive = Boolean(st.ap_active);
+                const staConnected = Boolean(st.sta_connected);
+
+                if (st.sta_ip) {
+                    lastKnownStaIp = st.sta_ip;
+                }
+
+                const reportedHost =
+                    typeof st.hostname === 'string' && st.hostname.trim() !== ''
+                        ? st.hostname.trim()
+                        : normalizeMdnsClient(lastMdnsHost);
+                if (reportedHost) {
+                    currentHostname = reportedHost;
+                    if (!mdnsDirty) {
+                        mdnsInput.value = currentHostname;
+                        syncMdnsUi();
+                    }
+                }
+
+                backToControlLink.classList.toggle('hidden', !(staConnected && onLanHost));
+                lanLockedNote.classList.toggle('hidden', apActive);
+                scanPanel.classList.toggle('hidden', !apActive);
+                wifiForm.classList.toggle('hidden', !apActive);
+                resetPanel.classList.toggle('hidden', !(apActive && st.has_saved_creds));
+
+                /* LAN-only tabs & forms are enabled strictly when STA is connected and Setup AP is off */
+                applyLanModeVisibility(!apActive && staConnected && onLanHost);
+
+                if (staConnected && st.sta_ip) {
+                    statusBadge.className = 'badge badge-connected';
+                    statusBadge.textContent = 'Connected';
+                    const ssidLabel = st.configured_ssid || 'Wi-Fi';
+                    const mdnsHost = lastMdnsHost || 'amp.local';
+                    statusSummary.textContent =
+                        'Joined "' + ssidLabel + '" \u00B7 ' + st.sta_ip + ' (' + mdnsHost + ')';
+
+                    /* Show full handoff card during SoftAP onboarding; keep LAN view compact */
+                    if (apActive || !onLanHost) {
+                        const mdnsUrl = 'http://' + mdnsHost + '/';
+                        const ipUrl = 'http://' + st.sta_ip + '/';
+                        connectedDetails.textContent =
+                            'Amplifier UI is live at ' + mdnsUrl + ' and ' + ipUrl;
+                        openMdnsBtn.href = mdnsUrl;
+                        openMdnsBtn.textContent = 'Open ' + mdnsUrl.replace(/\/$/, '');
+                        openIpBtn.href = ipUrl;
+                        openIpBtn.textContent = 'Open http://' + st.sta_ip;
+                        apShutdownHint.classList.toggle('hidden', !apActive);
+                        connectedCard.classList.remove('hidden');
+                    } else {
+                        connectedCard.classList.add('hidden');
+                    }
+
+                    if (!ssidInput.value && st.configured_ssid) {
+                        ssidInput.value = st.configured_ssid;
+                    }
+                    return;
+                }
+
+                connectedCard.classList.add('hidden');
+
+                if (st.state === STATE_CONNECTING) {
+                    statusBadge.className = 'badge badge-connecting';
+                    statusBadge.textContent = 'Connecting…';
+                    statusSummary.textContent = st.configured_ssid
+                        ? 'Connecting to "' + st.configured_ssid + '"…'
+                        : 'Testing Wi-Fi credentials…';
+                } else if (st.state === STATE_FAILED) {
+                    statusBadge.className = 'badge badge-failed';
+                    statusBadge.textContent = 'Connection Failed';
+                    statusSummary.textContent = st.configured_ssid
+                        ? 'Could not join "' + st.configured_ssid + '".'
+                        : 'Wi-Fi connection failed.';
+                    if (st.fail_reason) {
+                        showWifiError(st.fail_reason);
+                    }
+                } else if (apActive || st.state === STATE_AP_ACTIVE || st.state === STATE_IDLE) {
+                    statusBadge.className = 'badge badge-ap';
+                    statusBadge.textContent = 'Setup Mode';
+                    statusSummary.textContent = 'Select a 2.4 GHz Wi-Fi network below to connect your amplifier.';
+                } else {
+                    statusBadge.className = 'badge badge-ap';
+                    statusBadge.textContent = 'Checking…';
+                }
+            }
+
+            async function fetchWifiStatus() {
+                const resp = await fetchWithTimeout('/api/wifi/status', { cache: 'no-store' }, 5000);
+                if (!resp.ok) {
+                    throw new Error('Status HTTP ' + resp.status);
+                }
+                const data = await resp.json();
+                renderWifiStatus(data);
+                return data;
+            }
+
+            function renderNetworkList(networks) {
+                networkList.textContent = '';
+                if (!Array.isArray(networks) || networks.length === 0) {
+                    const empty = document.createElement('div');
+                    empty.className = 'empty-state';
+                    empty.textContent = 'No 2.4 GHz networks detected. Tap Rescan or type your SSID below.';
+                    networkList.appendChild(empty);
+                    return;
+                }
+
+                networks.forEach((net) => {
+                    const item = document.createElement('button');
+                    item.type = 'button';
+                    item.className = 'network-item' + (net.ssid === selectedSsid ? ' selected' : '');
+                    item.setAttribute('role', 'option');
+                    item.setAttribute('aria-selected', net.ssid === selectedSsid ? 'true' : 'false');
+
+                    const ssidSpan = document.createElement('span');
+                    ssidSpan.className = 'net-ssid';
+                    ssidSpan.textContent = net.ssid;
+
+                    const meta = document.createElement('span');
+                    meta.className = 'net-meta';
+
+                    const pill = document.createElement('span');
+                    pill.className = 'lock-pill' + (net.open ? ' open' : '');
+                    pill.textContent = net.open ? 'Open' : 'WPA';
+
+                    meta.appendChild(pill);
+                    meta.appendChild(createSignalBarsEl(Number(net.rssi) || -90));
+
+                    item.appendChild(ssidSpan);
+                    item.appendChild(meta);
+
+                    item.addEventListener('click', () => {
+                        selectedSsid = net.ssid;
+                        ssidInput.value = net.ssid;
+                        networkList.querySelectorAll('.network-item').forEach((el) => {
+                            const active = el === item;
+                            el.classList.toggle('selected', active);
+                            el.setAttribute('aria-selected', active ? 'true' : 'false');
+                        });
+                        if (net.open) {
+                            passwordInput.value = '';
+                            securityHint.textContent = 'Open network selected — leave password empty.';
+                        } else {
+                            securityHint.textContent = 'Enter the Wi-Fi password (8–63 characters) for "' + net.ssid + '".';
+                            passwordInput.focus();
+                        }
+                        showWifiError('');
+                    });
+
+                    networkList.appendChild(item);
+                });
+            }
+
+            async function scanNetworks() {
+                rescanBtn.disabled = true;
+                rescanBtn.textContent = 'Scanning…';
+                networkList.textContent = '';
+                const loading = document.createElement('div');
+                loading.className = 'empty-state';
+                loading.textContent = 'Scanning nearby 2.4 GHz networks…';
+                networkList.appendChild(loading);
+
+                try {
+                    const resp = await fetchWithTimeout('/api/wifi/scan', { cache: 'no-store' }, 15000);
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok || data.ok === false) {
+                        throw new Error(data.error || 'Scan failed (HTTP ' + resp.status + ').');
+                    }
+                    renderNetworkList(data.networks || []);
+                } catch (err) {
+                    networkList.textContent = '';
+                    const empty = document.createElement('div');
+                    empty.className = 'empty-state';
+                    empty.textContent = (err && err.message) || 'Unable to scan Wi-Fi networks.';
+                    networkList.appendChild(empty);
+                } finally {
+                    rescanBtn.disabled = false;
+                    rescanBtn.textContent = 'Rescan';
+                }
+            }
+
+            function setWifiFormBusy(busy, label) {
+                isSubmitting = busy;
+                ssidInput.disabled = busy;
+                passwordInput.disabled = busy;
+                connectBtn.disabled = busy;
+                rescanBtn.disabled = busy;
+                connectBtn.textContent = label || (busy ? 'Connecting…' : 'Save & Connect');
+            }
+
+            function stopWifiPolling() {
+                pollGen++;
+                if (pollTimer !== null) {
+                    clearTimeout(pollTimer);
+                    pollTimer = null;
+                }
+            }
+
+            function startConnectPolling() {
+                stopWifiPolling();
+                const myGen = ++pollGen;
+                pollStartedMs = Date.now();
+
+                const runPoll = async () => {
+                    if (myGen !== pollGen) return;
+                    if (Date.now() - pollStartedMs > 28000) {
+                        stopWifiPolling();
+                        setWifiFormBusy(false, 'Save & Connect');
+                        showWifiError(
+                            'Timed out waiting for status. If your phone already switched back to home Wi-Fi, open http://' +
+                                lastMdnsHost +
+                                '.'
+                        );
+                        return;
+                    }
+                    try {
+                        const st = await fetchWifiStatus();
+                        if (myGen !== pollGen) return;
+                        if (st.sta_connected && st.sta_ip) {
+                            stopWifiPolling();
+                            setWifiFormBusy(false, 'Save & Connect');
+                            showWifiError('');
+                            return;
+                        }
+                        if (st.state === STATE_FAILED) {
+                            stopWifiPolling();
+                            setWifiFormBusy(false, 'Save & Connect');
+                            showWifiError(st.fail_reason || 'Failed to connect. Check your Wi-Fi password and try again.');
+                            return;
+                        }
+                    } catch (_e) {
+                        /* Transient radio blip while ESP32 associates on STA; keep polling */
+                    }
+                    if (myGen === pollGen) {
+                        pollTimer = setTimeout(runPoll, 1000);
+                    }
+                };
+
+                pollTimer = setTimeout(runPoll, 1000);
+            }
+
+            togglePwBtn.addEventListener('click', () => {
+                const reveal = passwordInput.type === 'password';
+                passwordInput.type = reveal ? 'text' : 'password';
+                togglePwBtn.textContent = reveal ? 'Hide' : 'Show';
+                togglePwBtn.setAttribute('aria-pressed', reveal ? 'true' : 'false');
+            });
+
+            ssidInput.addEventListener('input', () => {
+                if (ssidInput.value !== selectedSsid) {
+                    selectedSsid = '';
+                    networkList.querySelectorAll('.network-item.selected').forEach((el) => {
+                        el.classList.remove('selected');
+                        el.setAttribute('aria-selected', 'false');
+                    });
+                }
+            });
+
+            rescanBtn.addEventListener('click', () => {
+                if (!isSubmitting) {
+                    scanNetworks();
+                }
+            });
+
+            wifiForm.addEventListener('submit', async (ev) => {
+                ev.preventDefault();
+                if (isSubmitting) return;
+
+                const ssid = ssidInput.value;
+                const password = passwordInput.value;
+
+                if (ssid.length < 1 || ssid.length > 32 || ssid.trim().length === 0) {
+                    showWifiError('Please enter a valid Wi-Fi SSID (1 to 32 characters).');
+                    ssidInput.focus();
+                    return;
+                }
+                if (password.length > 0 && (password.length < 8 || password.length > 63)) {
+                    showWifiError('Wi-Fi password must be 8 to 63 characters (or empty for an open network).');
+                    passwordInput.focus();
+                    return;
+                }
+
+                showWifiError('');
+                connectedCard.classList.add('hidden');
+                setWifiFormBusy(true, 'Connecting…');
+                statusBadge.className = 'badge badge-connecting';
+                statusBadge.textContent = 'Connecting…';
+                statusSummary.textContent = 'Connecting to "' + ssid + '"…';
+
+                try {
+                    const resp = await fetchWithTimeout(
+                        '/api/wifi/connect',
+                        {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ ssid: ssid, password: password }),
+                        },
+                        8000
+                    );
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok || data.ok === false) {
+                        setWifiFormBusy(false, 'Save & Connect');
+                        showWifiError(data.error || 'Controller rejected Wi-Fi credentials.');
+                        return;
+                    }
+                    startConnectPolling();
+                } catch (_err) {
+                    setWifiFormBusy(false, 'Save & Connect');
+                    showWifiError('Network request failed. Verify you are connected to the UsbAmpControl hotspot.');
+                }
+            });
+
+            forgetBtn.addEventListener('click', () => {
+                forgetBtn.classList.add('hidden');
+                confirmResetRow.classList.remove('hidden');
+            });
+
+            cancelResetBtn.addEventListener('click', () => {
+                confirmResetRow.classList.add('hidden');
+                forgetBtn.classList.remove('hidden');
+            });
+
+            confirmResetBtn.addEventListener('click', async () => {
+                confirmResetBtn.disabled = true;
+                try {
+                    const resp = await fetchWithTimeout(
+                        '/api/wifi/reset',
+                        {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: '{}',
+                        },
+                        8000
+                    );
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok || data.ok === false) {
+                        throw new Error(data.error || 'Could not clear saved Wi-Fi credentials.');
+                    }
+                    passwordInput.value = '';
+                    ssidInput.value = '';
+                    connectedCard.classList.add('hidden');
+                    showWifiError('');
+                    await fetchWifiStatus().catch(() => {});
+                } catch (err) {
+                    showWifiError((err && err.message) || 'Could not clear saved Wi-Fi credentials.');
+                } finally {
+                    confirmResetBtn.disabled = false;
+                    confirmResetRow.classList.add('hidden');
+                    forgetBtn.classList.remove('hidden');
+                }
+            });
+
+            /* ============================================================== *
+             * 1b. Device Hostname (mDNS) Controller (POST /api/hostname)     *
+             * ============================================================== */
+
+            function normalizeMdnsClient(raw) {
+                let s = String(raw || '').trim().toLowerCase();
+                if (s.endsWith('.')) {
+                    s = s.slice(0, -1);
+                }
+                if (s.endsWith('.local')) {
+                    s = s.slice(0, -6);
+                }
+                return s;
+            }
+
+            function isValidMdnsClient(norm) {
+                if (!norm || norm.length > 32 || norm === 'localhost') {
+                    return false;
+                }
+                return /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(norm);
+            }
+
+            function clearMdnsRedirect() {
+                if (mdnsRedirectTimer !== null) {
+                    clearTimeout(mdnsRedirectTimer);
+                    mdnsRedirectTimer = null;
+                }
+            }
+
+            function showMdnsError(msg) {
+                clearMdnsRedirect();
+                mdnsSuccessMsg.classList.add('hidden');
+                if (!msg) {
+                    mdnsErrorMsg.textContent = '';
+                    mdnsErrorMsg.classList.add('hidden');
+                    return;
+                }
+                mdnsErrorMsg.textContent = msg;
+                mdnsErrorMsg.classList.remove('hidden');
+            }
+
+            function syncMdnsUi() {
+                const norm = normalizeMdnsClient(mdnsInput.value);
+                mdnsPreviewUrl.textContent = 'http://' + (norm || currentHostname || 'amp') + '.local';
+                const changed = norm !== currentHostname;
+                mdnsSaveBtn.disabled = mdnsSaving || !changed || !isValidMdnsClient(norm);
+                mdnsSaveBtn.textContent = mdnsSaving ? 'Saving…' : 'Save';
+                mdnsInput.disabled = mdnsSaving;
+            }
+
+            mdnsInput.addEventListener('input', () => {
+                mdnsDirty = true;
+                showMdnsError('');
+                syncMdnsUi();
+            });
+
+            mdnsForm.addEventListener('submit', async (ev) => {
+                ev.preventDefault();
+                if (mdnsSaving) return;
+
+                const norm = normalizeMdnsClient(mdnsInput.value);
+                if (!isValidMdnsClient(norm)) {
+                    showMdnsError(
+                        'Hostname must be 1–32 characters using a–z, 0–9, or "-" (no leading/trailing hyphen, not "localhost").'
+                    );
+                    mdnsInput.focus();
+                    return;
+                }
+
+                clearMdnsRedirect();
+                mdnsSaving = true;
+                showMdnsError('');
+                mdnsSuccessMsg.classList.add('hidden');
+                syncMdnsUi();
+
+                const prevHost = currentHostname;
+
+                try {
+                    const resp = await fetchWithTimeout(
+                        '/api/hostname',
+                        {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ hostname: norm }),
+                        },
+                        8000
+                    );
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok || data.ok === false) {
+                        throw new Error(data.error || 'Failed to update hostname (HTTP ' + resp.status + ').');
+                    }
+
+                    currentHostname =
+                        typeof data.hostname === 'string' && data.hostname ? data.hostname : norm;
+                    lastMdnsHost = currentHostname + '.local';
+                    mdnsDirty = false;
+                    mdnsInput.value = currentHostname;
+
+                    const newSettingsUrl = 'http://' + lastMdnsHost + '/settings';
+                    const newRootUrl =
+                        typeof data.url === 'string' && data.url.startsWith('http://')
+                            ? data.url
+                            : 'http://' + lastMdnsHost + '/';
+                    const ipStr =
+                        typeof data.sta_ip === 'string' && data.sta_ip ? data.sta_ip : lastKnownStaIp;
+                    if (ipStr) {
+                        lastKnownStaIp = ipStr;
+                    }
+
+                    const isMdnsPage = window.location.hostname.toLowerCase().endsWith('.local');
+                    const hostChanged =
+                        prevHost !== '' && currentHostname.toLowerCase() !== prevHost.toLowerCase();
+                    const shouldRedirect = isMdnsPage && hostChanged;
+
+                    if (isMdnsPage) {
+                        backToControlLink.href = newRootUrl;
+                    }
+
+                    mdnsSuccessText.textContent = shouldRedirect
+                        ? 'Hostname saved! Redirecting in 3 s to the new address below:'
+                        : 'Hostname saved! Address updated:';
+                    mdnsNewLink.href = newSettingsUrl;
+                    mdnsNewLink.textContent = 'Open ' + newSettingsUrl;
+                    if (ipStr) {
+                        const ipUrl = 'http://' + ipStr + '/settings';
+                        mdnsIpLink.href = ipUrl;
+                        mdnsIpLink.textContent = 'Open ' + ipUrl;
+                        mdnsIpLink.classList.remove('hidden');
+                    } else {
+                        mdnsIpLink.classList.add('hidden');
+                    }
+                    mdnsSuccessMsg.classList.remove('hidden');
+
+                    if (shouldRedirect) {
+                        mdnsRedirectTimer = setTimeout(() => {
+                            mdnsRedirectTimer = null;
+                            window.location.href = newSettingsUrl;
+                        }, 3000);
+                    }
+                } catch (err) {
+                    const msg =
+                        err && err.name === 'AbortError'
+                            ? 'Hostname update timed out.'
+                            : (err && err.message) || 'Failed to save hostname.';
+                    showMdnsError(msg);
+                } finally {
+                    mdnsSaving = false;
+                    syncMdnsUi();
+                }
+            });
+
+            /* ============================================================== *
+             * 2. Firmware Update (LAN HTTP OTA) Controller                   *
+             * ============================================================== */
+
+            const otaSlotBadge = document.getElementById('otaSlotBadge');
+            const otaCurrentVersion = document.getElementById('otaCurrentVersion');
+            const otaBuildDate = document.getElementById('otaBuildDate');
+            const otaRunningPart = document.getElementById('otaRunningPart');
+            const otaNextPart = document.getElementById('otaNextPart');
+            const otaRelayWarning = document.getElementById('otaRelayWarning');
+            const otaTurnOffBtn = document.getElementById('otaTurnOffBtn');
+            const otaFileInput = document.getElementById('otaFileInput');
+            const otaFileMeta = document.getElementById('otaFileMeta');
+            const otaProgressWrap = document.getElementById('otaProgressWrap');
+            const otaProgressBar = document.getElementById('otaProgressBar');
+            const otaStatusText = document.getElementById('otaStatusText');
+            const otaErrorMsg = document.getElementById('otaErrorMsg');
+            const otaSuccessMsg = document.getElementById('otaSuccessMsg');
+            const otaUploadBtn = document.getElementById('otaUploadBtn');
+
+            const otaState = {
+                online: false,
+                relayOn: false,
+                isUploading: false,
+                awaitingReboot: false,
+                turningOff: false,
+                maxSize: 1740800,
+                runningPartition: '',
+                targetPartition: null,
+                rebootSentAtMs: 0,
+                selectedFile: null,
+                rebootPollTimer: null,
+                relayPollTimer: null,
+            };
+
+            function formatKb(bytes) {
+                return (bytes / 1024).toFixed(1) + ' KB';
+            }
+
+            function clearOtaMessages() {
+                otaErrorMsg.textContent = '';
+                otaErrorMsg.classList.add('hidden');
+                otaSuccessMsg.textContent = '';
+                otaSuccessMsg.classList.add('hidden');
+            }
+
+            function showOtaError(msg) {
+                otaSuccessMsg.classList.add('hidden');
+                otaErrorMsg.textContent = msg;
+                otaErrorMsg.classList.remove('hidden');
+            }
+
+            function showOtaSuccess(msg) {
+                otaErrorMsg.classList.add('hidden');
+                otaSuccessMsg.textContent = msg;
+                otaSuccessMsg.classList.remove('hidden');
+            }
+
+            function setOtaProgress(pct, text) {
+                otaProgressWrap.classList.remove('hidden');
+                otaProgressBar.style.width = Math.max(0, Math.min(100, pct)) + '%';
+                otaStatusText.textContent = text;
+            }
+
+            function renderOtaFileMeta() {
+                if (!otaState.selectedFile) {
+                    otaFileMeta.textContent = 'Select usb_amp_control.bin from your build folder.';
+                    return;
+                }
+                const maxStr = otaState.maxSize > 0 ? ' / max ' + formatKb(otaState.maxSize) : '';
+                otaFileMeta.textContent =
+                    otaState.selectedFile.name + ' (' + formatKb(otaState.selectedFile.size) + maxStr + ')';
+            }
+
+            function syncOtaUi() {
+                const busy = otaState.isUploading || otaState.awaitingReboot;
+                otaRelayWarning.classList.toggle('hidden', !otaState.relayOn);
+                otaTurnOffBtn.disabled = busy || otaState.turningOff;
+                otaTurnOffBtn.textContent = otaState.turningOff ? 'Turning Amp Off…' : 'Turn Amp Off';
+                otaFileInput.disabled = busy;
+                const fileOk =
+                    otaState.selectedFile !== null &&
+                    otaState.selectedFile.size > 0 &&
+                    (otaState.maxSize === 0 || otaState.selectedFile.size <= otaState.maxSize);
+                otaUploadBtn.disabled =
+                    busy || !otaState.online || otaState.relayOn || otaState.turningOff || !fileOk;
+                otaUploadBtn.textContent = otaState.isUploading
+                    ? 'Uploading…'
+                    : otaState.awaitingReboot
+                        ? 'Rebooting…'
+                        : 'Upload & Flash';
+            }
+
+            function applyOtaInfo(info) {
+                otaState.online = true;
+                otaState.relayOn = Boolean(info.relay_on);
+                otaState.runningPartition = info.running_partition || '';
+                if (Number(info.max_size) > 0) {
+                    otaState.maxSize = Number(info.max_size);
+                }
+
+                otaCurrentVersion.textContent = info.version || '--';
+                otaBuildDate.textContent = info.build_date
+                    ? info.build_date + (info.build_time ? ' ' + info.build_time : '')
+                    : '--';
+                otaRunningPart.textContent = otaState.runningPartition || '--';
+                otaNextPart.textContent = info.next_partition
+                    ? info.next_partition + ' (' + Math.round(otaState.maxSize / 1024) + ' KB)'
+                    : '--';
+
+                if (otaState.runningPartition) {
+                    otaSlotBadge.textContent = otaState.runningPartition;
+                    otaSlotBadge.classList.remove('hidden');
+                }
+                renderOtaFileMeta();
+                syncOtaUi();
+            }
+
+            async function fetchOtaInfo() {
+                const resp = await fetchWithTimeout('/api/ota/info', { cache: 'no-store' }, 5000);
+                if (!resp.ok) {
+                    throw new Error('OTA info HTTP ' + resp.status);
+                }
+                const data = await resp.json();
+                if (data && data.ok) {
+                    applyOtaInfo(data);
+                }
+                return data;
+            }
+
+            function clearOtaRebootTimer() {
+                if (otaState.rebootPollTimer !== null) {
+                    clearTimeout(otaState.rebootPollTimer);
+                    otaState.rebootPollTimer = null;
+                }
+            }
+
+            function clearOtaRelayTimer() {
+                if (otaState.relayPollTimer !== null) {
+                    clearTimeout(otaState.relayPollTimer);
+                    otaState.relayPollTimer = null;
+                }
+            }
+
+            function startRebootReconnectPoll(expectedPartition) {
+                clearOtaRebootTimer();
+                otaState.targetPartition = expectedPartition || null;
+                otaState.rebootSentAtMs = Date.now();
+                const deadline = otaState.rebootSentAtMs + 45000;
+
+                const checkBackOnline = async () => {
+                    if (!otaState.awaitingReboot) return;
+                    if (Date.now() > deadline) {
+                        otaState.awaitingReboot = false;
+                        otaState.targetPartition = null;
+                        showOtaError(
+                            'Controller is taking longer than expected to reconnect. Reload this page to check status.'
+                        );
+                        syncOtaUi();
+                        return;
+                    }
+                    try {
+                        const info = await fetchOtaInfo();
+                        if (info && info.ok) {
+                            const elapsedMs = Date.now() - otaState.rebootSentAtMs;
+                            const runningPart = info.running_partition
+                                ? String(info.running_partition)
+                                : '';
+                            const inProgress = Boolean(info.ota_in_progress);
+                            const expectedPart = otaState.targetPartition;
+                            const matchedTarget =
+                                expectedPart !== null
+                                    ? runningPart === expectedPart
+                                    : elapsedMs >= 1500;
+
+                            if (!inProgress && matchedTarget) {
+                                otaState.awaitingReboot = false;
+                                otaState.targetPartition = null;
+                                otaState.selectedFile = null;
+                                otaFileInput.value = '';
+                                renderOtaFileMeta();
+                                setOtaProgress(100, 'Reconnect complete.');
+                                showOtaSuccess(
+                                    'Firmware update complete — now running ' +
+                                        (info.version || 'updated firmware') +
+                                        ' (' + (runningPart || expectedPart || 'updated slot') + ').'
+                                );
+                                fetchWifiStatus().catch(() => {});
+                                syncOtaUi();
+                                return;
+                            }
+
+                            /* Still inside pre-reboot window or OTA finalize: retry */
+                            if (inProgress || elapsedMs < 4000) {
+                                otaState.rebootPollTimer = setTimeout(checkBackOnline, 1500);
+                                return;
+                            }
+
+                            /* Controller returned after reboot window on the previous slot (rollback) */
+                            otaState.awaitingReboot = false;
+                            otaState.targetPartition = null;
+                            setOtaProgress(100, 'Rollback detected.');
+                            showOtaError(
+                                'Controller restarted on ' +
+                                    (runningPart || 'previous partition') +
+                                    ' instead of ' +
+                                    (expectedPart || 'the new slot') +
+                                    ' (rollback occurred).'
+                            );
+                            syncOtaUi();
+                            return;
+                        }
+                    } catch (_e) {
+                        /* Expected while ESP32 is rebooting */
+                    }
+                    otaState.rebootPollTimer = setTimeout(checkBackOnline, 1500);
+                };
+
+                otaState.rebootPollTimer = setTimeout(checkBackOnline, 2500);
+            }
+
+            otaFileInput.addEventListener('change', (ev) => {
+                const files = ev.currentTarget.files;
+                otaState.selectedFile = files && files.length > 0 ? files[0] : null;
+                clearOtaMessages();
+                renderOtaFileMeta();
+                syncOtaUi();
+            });
+
+            otaTurnOffBtn.addEventListener('click', async () => {
+                if (otaState.turningOff || otaState.isUploading || otaState.awaitingReboot) return;
+                otaState.turningOff = true;
+                clearOtaMessages();
+                clearOtaRelayTimer();
+                syncOtaUi();
+
+                try {
+                    const resp = await fetchWithTimeout(
+                        '/api/power/off',
+                        {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: '{}',
+                        },
+                        5000
+                    );
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok || data.ok === false) {
+                        throw new Error(data.error || 'Could not turn amplifier off.');
+                    }
+
+                    const deadline = Date.now() + 20000;
+                    const pollOff = async () => {
+                        try {
+                            const info = await fetchOtaInfo();
+                            if (info && info.ok && !info.relay_on) {
+                                otaState.turningOff = false;
+                                syncOtaUi();
+                                return;
+                            }
+                        } catch (_e) {
+                            /* keep waiting until deadline */
+                        }
+                        if (Date.now() >= deadline) {
+                            otaState.turningOff = false;
+                            showOtaError('Timed out waiting for amplifier relay to turn off.');
+                            syncOtaUi();
+                            return;
+                        }
+                        otaState.relayPollTimer = setTimeout(pollOff, 1000);
+                    };
+                    otaState.relayPollTimer = setTimeout(pollOff, 500);
+                } catch (err) {
+                    otaState.turningOff = false;
+                    showOtaError((err && err.message) || 'Could not turn amplifier off.');
+                    syncOtaUi();
+                }
+            });
+
+            otaUploadBtn.addEventListener('click', () => {
+                if (otaState.isUploading || otaState.awaitingReboot || !otaState.selectedFile) return;
+                if (otaState.relayOn) {
+                    showOtaError('Turn amplifier OFF before uploading firmware.');
+                    return;
+                }
+                if (otaState.maxSize > 0 && otaState.selectedFile.size > otaState.maxSize) {
+                    showOtaError('File exceeds OTA slot limit (' + formatKb(otaState.maxSize) + ').');
+                    return;
+                }
+
+                clearOtaMessages();
+                otaState.isUploading = true;
+                syncOtaUi();
+                setOtaProgress(0, 'Starting upload…');
+
+                const file = otaState.selectedFile;
+                const xhr = new XMLHttpRequest();
+                xhr.open('POST', '/api/ota/upload', true);
+                xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+                xhr.timeout = 125000;
+
+                xhr.upload.onprogress = (ev) => {
+                    if (ev.lengthComputable && ev.total > 0) {
+                        const pct = Math.round((ev.loaded / ev.total) * 100);
+                        const label =
+                            pct >= 100
+                                ? 'Verifying image checksum…'
+                                : 'Uploading… ' + pct + '% (' + formatKb(ev.loaded) + ' / ' + formatKb(ev.total) + ')';
+                        setOtaProgress(pct, label);
+                    }
+                };
+
+                xhr.onload = () => {
+                    otaState.isUploading = false;
+                    let data = null;
+                    try {
+                        data = JSON.parse(xhr.responseText);
+                    } catch (_) {
+                        data = null;
+                    }
+
+                    if (xhr.status >= 200 && xhr.status < 300 && data && data.ok) {
+                        otaState.awaitingReboot = true;
+                        setOtaProgress(100, 'Rebooting into updated firmware…');
+                        showOtaSuccess(
+                            'Flashed ' +
+                                (data.version || 'firmware') +
+                                ' to ' +
+                                (data.partition || 'next slot') +
+                                '. Waiting for controller to reconnect…'
+                        );
+                        syncOtaUi();
+                        startRebootReconnectPoll(data.partition || '');
+                    } else {
+                        const msg =
+                            (data && data.error) || 'Firmware upload failed (HTTP ' + xhr.status + ').';
+                        showOtaError(msg);
+                        fetchOtaInfo().catch(() => {});
+                        syncOtaUi();
+                    }
+                };
+
+                xhr.onerror = () => {
+                    otaState.isUploading = false;
+                    showOtaError('Network error during firmware upload.');
+                    syncOtaUi();
+                };
+
+                xhr.ontimeout = () => {
+                    otaState.isUploading = false;
+                    showOtaError('Firmware upload timed out.');
+                    syncOtaUi();
+                };
+
+                xhr.send(file);
+            });
+
+            /* ============================================================== *
+             * 3. Trigger Webhooks Tab Controller (LAN-only, lazy-loaded)     *
+             * ============================================================== */
+
+            const WebhookTab = {
+                HOOK_SPECS: [
+                    { trigger: 1, event: 'on' },
+                    { trigger: 1, event: 'off' },
+                    { trigger: 2, event: 'on' },
+                    { trigger: 2, event: 'off' },
+                    { trigger: 3, event: 'on' },
+                    { trigger: 3, event: 'off' },
+                ],
+                fetchCtrl: null,
+                fetchAbortTimer: null,
+                pendingActions: new Map(),
+                savedConfigs: new Map(),
+                testRefreshTimer: null,
+
+                rowKey(trigger, eventName) {
+                    return trigger + '_' + eventName;
+                },
+
+                isRowDirty(key) {
+                    const saved = this.savedConfigs.get(key);
+                    if (!saved) return false;
+                    const enabledEl = document.getElementById('webhookEnabled_' + key);
+                    const urlEl = document.getElementById('webhookUrl_' + key);
+                    if (!enabledEl || !urlEl) return false;
+                    return (
+                        Boolean(enabledEl.checked) !== saved.enabled ||
+                        urlEl.value.trim() !== saved.url
+                    );
+                },
+
+                syncSaveButton(key) {
+                    const saveBtn = document.getElementById('webhookSave_' + key);
+                    if (!saveBtn) return;
+                    const saving = this.pendingActions.has('save_' + key);
+                    saveBtn.disabled = saving || !this.isRowDirty(key);
+                    saveBtn.textContent = saving ? 'Saving…' : 'Save';
+                },
+
+                syncAllSaveButtons() {
+                    this.HOOK_SPECS.forEach(({ trigger, event }) => {
+                        this.syncSaveButton(this.rowKey(trigger, event));
+                    });
+                },
+
+                init() {
+                    const refreshBtn = document.getElementById('webhookRefreshBtn');
+                    if (refreshBtn) {
+                        refreshBtn.addEventListener('click', () => this.refresh(false));
+                    }
+
+                    this.HOOK_SPECS.forEach(({ trigger, event }) => {
+                        const key = this.rowKey(trigger, event);
+                        const enabledEl = document.getElementById('webhookEnabled_' + key);
+                        const saveBtn = document.getElementById('webhookSave_' + key);
+                        const testBtn = document.getElementById('webhookTest_' + key);
+                        const urlInput = document.getElementById('webhookUrl_' + key);
+
+                        if (enabledEl) {
+                            enabledEl.addEventListener('change', () => {
+                                this.clearRowMsg(trigger, event);
+                                this.syncSaveButton(key);
+                            });
+                        }
+                        if (saveBtn) {
+                            saveBtn.addEventListener('click', () => this.saveHook(trigger, event));
+                        }
+                        if (testBtn) {
+                            testBtn.addEventListener('click', () => this.testHook(trigger, event));
+                        }
+                        if (urlInput) {
+                            urlInput.addEventListener('input', () => {
+                                this.clearRowMsg(trigger, event);
+                                this.syncSaveButton(key);
+                            });
+                            urlInput.addEventListener('keydown', (ev) => {
+                                if (ev.key === 'Enter') {
+                                    ev.preventDefault();
+                                    if (this.isRowDirty(key)) {
+                                        this.saveHook(trigger, event);
+                                    }
+                                }
+                            });
+                        }
+                    });
+                    this.syncAllSaveButtons();
+                },
+
+                onEnter() {
+                    this.clearMessages();
+                    this.refresh(false);
+                },
+
+                onLeave() {
+                    if (this.fetchAbortTimer !== null) {
+                        clearTimeout(this.fetchAbortTimer);
+                        this.fetchAbortTimer = null;
+                    }
+                    if (this.fetchCtrl) {
+                        this.fetchCtrl.abort();
+                        this.fetchCtrl = null;
+                    }
+                    this.pendingActions.forEach((entry) => {
+                        clearTimeout(entry.timer);
+                        entry.ctrl.abort();
+                    });
+                    this.pendingActions.clear();
+                    if (this.testRefreshTimer !== null) {
+                        clearTimeout(this.testRefreshTimer);
+                        this.testRefreshTimer = null;
+                    }
+                    this.syncAllSaveButtons();
+                },
+
+                clearMessages() {
+                    const errEl = document.getElementById('webhookErrorMsg');
+                    if (errEl) {
+                        errEl.classList.add('hidden');
+                        errEl.textContent = '';
+                    }
+                    this.HOOK_SPECS.forEach(({ trigger, event }) => {
+                        this.clearRowMsg(trigger, event);
+                    });
+                },
+
+                showError(msg) {
+                    const errEl = document.getElementById('webhookErrorMsg');
+                    if (errEl) {
+                        errEl.textContent = msg;
+                        errEl.classList.remove('hidden');
+                    }
+                },
+
+                showRowMsg(trigger, eventName, msg, isError) {
+                    const msgEl = document.getElementById('webhookMsg_' + this.rowKey(trigger, eventName));
+                    if (!msgEl) return;
+                    msgEl.textContent = msg;
+                    msgEl.classList.toggle('ok', !isError);
+                    msgEl.classList.toggle('err', Boolean(isError));
+                    msgEl.classList.remove('hidden');
+                },
+
+                clearRowMsg(trigger, eventName) {
+                    const msgEl = document.getElementById('webhookMsg_' + this.rowKey(trigger, eventName));
+                    if (!msgEl) return;
+                    msgEl.classList.add('hidden');
+                    msgEl.textContent = '';
+                    msgEl.classList.remove('ok', 'err');
+                },
+
+                formatAge(ageSec) {
+                    if (!Number.isFinite(ageSec) || ageSec < 0) return '0s ago';
+                    const s = Math.floor(ageSec);
+                    if (s < 60) return s + 's ago';
+                    const mins = Math.floor(s / 60);
+                    const remS = s % 60;
+                    if (mins < 60) return mins + 'm ' + remS + 's ago';
+                    const hrs = Math.floor(mins / 60);
+                    const remM = mins % 60;
+                    return hrs + 'h ' + remM + 'm ago';
+                },
+
+                formatLastStatus(last) {
+                    if (!last || typeof last !== 'object') {
+                        return { text: 'Never sent', cls: '' };
+                    }
+                    const ageStr = this.formatAge(Number(last.age_s));
+                    const status = Number(last.http_status) || 0;
+                    const attempts = Number(last.attempts) || 0;
+                    const attemptsStr = attempts === 1 ? '1 attempt' : attempts + ' attempts';
+                    const errClass = typeof last.error === 'string' && last.error ? last.error : 'error';
+
+                    if (last.ok) {
+                        return {
+                            text: 'OK (' + ageStr + ', HTTP ' + status + ', ' + attemptsStr + ')',
+                            cls: 'ok',
+                        };
+                    }
+                    const statusPart = status > 0 ? ', HTTP ' + status : '';
+                    return {
+                        text: 'Failed: ' + errClass + ' (' + ageStr + statusPart + ', ' + attemptsStr + ')',
+                        cls: 'err',
+                    };
+                },
+
+                renderWebhooks(data, preserveDirty) {
+                    if (!data || typeof data !== 'object' || !Array.isArray(data.hooks)) {
+                        this.showError('Webhooks unavailable (invalid response).');
+                        return;
+                    }
+
+                    const statsEl = document.getElementById('webhookStats');
+                    if (statsEl && data.stats && typeof data.stats === 'object') {
+                        const sent = Number(data.stats.sent) || 0;
+                        const failed = Number(data.stats.failed) || 0;
+                        const dropped = Number(data.stats.dropped) || 0;
+                        statsEl.textContent = 'Sent: ' + sent + ' \u00B7 Failed: ' + failed + ' \u00B7 Dropped: ' + dropped;
+                        statsEl.classList.remove('hidden');
+                    }
+
+                    const maxLen = Number(data.url_max_len);
+                    data.hooks.forEach((hook) => {
+                        if (!hook || typeof hook !== 'object') return;
+                        const trigger = Number(hook.trigger);
+                        const eventName = hook.event === 'on' || hook.event === 'off' ? hook.event : '';
+                        if (!eventName || trigger < 1 || trigger > 3) return;
+
+                        const key = this.rowKey(trigger, eventName);
+                        const wasDirty = this.isRowDirty(key);
+                        const nextEnabled = Boolean(hook.enabled);
+                        const nextUrl = typeof hook.url === 'string' ? hook.url : '';
+                        this.savedConfigs.set(key, { enabled: nextEnabled, url: nextUrl });
+
+                        const enabledEl = document.getElementById('webhookEnabled_' + key);
+                        const urlEl = document.getElementById('webhookUrl_' + key);
+                        const statusEl = document.getElementById('webhookStatus_' + key);
+                        const keepUserDraft = Boolean(preserveDirty && wasDirty);
+
+                        if (enabledEl && !keepUserDraft && document.activeElement !== enabledEl) {
+                            enabledEl.checked = nextEnabled;
+                        }
+                        if (urlEl) {
+                            if (Number.isFinite(maxLen) && maxLen > 0) {
+                                urlEl.maxLength = maxLen;
+                            }
+                            if (!keepUserDraft && document.activeElement !== urlEl) {
+                                urlEl.value = nextUrl;
+                            }
+                        }
+                        if (statusEl) {
+                            const formatted = this.formatLastStatus(hook.last);
+                            statusEl.textContent = formatted.text;
+                            statusEl.classList.toggle('ok', formatted.cls === 'ok');
+                            statusEl.classList.toggle('err', formatted.cls === 'err');
+                        }
+                        this.syncSaveButton(key);
+                    });
+                },
+
+                refresh(preserveDirty) {
+                    if (this.fetchAbortTimer !== null) {
+                        clearTimeout(this.fetchAbortTimer);
+                        this.fetchAbortTimer = null;
+                    }
+                    if (this.fetchCtrl) {
+                        this.fetchCtrl.abort();
+                    }
+
+                    const errEl = document.getElementById('webhookErrorMsg');
+                    if (errEl) {
+                        errEl.classList.add('hidden');
+                        errEl.textContent = '';
+                    }
+                    const refreshBtn = document.getElementById('webhookRefreshBtn');
+                    if (refreshBtn) {
+                        refreshBtn.disabled = true;
+                    }
+
+                    const ctrl = new AbortController();
+                    this.fetchCtrl = ctrl;
+                    const timer = setTimeout(() => ctrl.abort(), 4000);
+                    this.fetchAbortTimer = timer;
+
+                    fetch('/api/webhooks', { cache: 'no-store', signal: ctrl.signal })
+                        .then((resp) => {
+                            if (!resp.ok) {
+                                throw new Error('HTTP ' + resp.status);
+                            }
+                            return resp.json();
+                        })
+                        .then((data) => {
+                            clearTimeout(timer);
+                            if (this.fetchCtrl === ctrl) {
+                                this.fetchCtrl = null;
+                                this.fetchAbortTimer = null;
+                            }
+                            this.renderWebhooks(data, Boolean(preserveDirty));
+                        })
+                        .catch((err) => {
+                            clearTimeout(timer);
+                            if (this.fetchCtrl === ctrl) {
+                                this.fetchCtrl = null;
+                                this.fetchAbortTimer = null;
+                            }
+                            if (activeTab !== 'webhooks') return;
+                            const reason =
+                                err && err.name === 'AbortError'
+                                    ? 'Webhooks unavailable (request timed out).'
+                                    : 'Webhooks unavailable (controller offline or Setup AP active).';
+                            this.showError(reason);
+                        })
+                        .finally(() => {
+                            if (refreshBtn) {
+                                refreshBtn.disabled = false;
+                            }
+                        });
+                },
+
+                saveHook(trigger, eventName) {
+                    const key = this.rowKey(trigger, eventName);
+                    const enabledEl = document.getElementById('webhookEnabled_' + key);
+                    const urlEl = document.getElementById('webhookUrl_' + key);
+                    if (!enabledEl || !urlEl) return;
+
+                    const actionKey = 'save_' + key;
+                    if (!this.isRowDirty(key) || this.pendingActions.has(actionKey)) {
+                        this.syncSaveButton(key);
+                        return;
+                    }
+
+                    const nextEnabled = Boolean(enabledEl.checked);
+                    const nextUrl = urlEl.value.trim();
+
+                    this.clearRowMsg(trigger, eventName);
+
+                    const ctrl = new AbortController();
+                    const timer = setTimeout(() => ctrl.abort(), 4000);
+                    const entry = { ctrl, timer };
+                    this.pendingActions.set(actionKey, entry);
+                    this.syncSaveButton(key);
+
+                    fetch('/api/webhooks', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            trigger: trigger,
+                            event: eventName,
+                            enabled: nextEnabled,
+                            url: nextUrl,
+                        }),
+                        signal: ctrl.signal,
+                    })
+                        .then((resp) =>
+                            resp
+                                .json()
+                                .catch(() => ({}))
+                                .then((body) => ({ ok: resp.ok, status: resp.status, body: body }))
+                        )
+                        .then(({ ok, status, body }) => {
+                            clearTimeout(timer);
+                            if (this.pendingActions.get(actionKey) === entry) {
+                                this.pendingActions.delete(actionKey);
+                            }
+                            if (!ok || !body || !body.ok) {
+                                const msg =
+                                    body && typeof body.error === 'string' && body.error
+                                        ? body.error
+                                        : 'Failed to save webhook (HTTP ' + status + ').';
+                                this.showRowMsg(trigger, eventName, msg, true);
+                                return;
+                            }
+                            this.savedConfigs.set(key, { enabled: nextEnabled, url: nextUrl });
+                            if (urlEl.value.trim() === nextUrl) {
+                                urlEl.value = nextUrl;
+                            }
+                            this.showRowMsg(trigger, eventName, 'Saved.', false);
+                        })
+                        .catch((err) => {
+                            clearTimeout(timer);
+                            if (this.pendingActions.get(actionKey) === entry) {
+                                this.pendingActions.delete(actionKey);
+                            }
+                            if (activeTab !== 'webhooks') return;
+                            const msg =
+                                err && err.name === 'AbortError'
+                                    ? 'Save timed out.'
+                                    : 'Failed to reach controller.';
+                            this.showRowMsg(trigger, eventName, msg, true);
+                        })
+                        .finally(() => {
+                            this.syncSaveButton(key);
+                        });
+                },
+
+                testHook(trigger, eventName) {
+                    const key = this.rowKey(trigger, eventName);
+                    const testBtn = document.getElementById('webhookTest_' + key);
+                    this.clearRowMsg(trigger, eventName);
+
+                    const actionKey = 'test_' + key;
+                    const prev = this.pendingActions.get(actionKey);
+                    if (prev) {
+                        clearTimeout(prev.timer);
+                        prev.ctrl.abort();
+                        this.pendingActions.delete(actionKey);
+                    }
+
+                    const ctrl = new AbortController();
+                    const timer = setTimeout(() => ctrl.abort(), 4000);
+                    const entry = { ctrl, timer };
+                    this.pendingActions.set(actionKey, entry);
+                    if (testBtn) testBtn.disabled = true;
+
+                    fetch('/api/webhooks/test', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ trigger: trigger, event: eventName }),
+                        signal: ctrl.signal,
+                    })
+                        .then((resp) =>
+                            resp
+                                .json()
+                                .catch(() => ({}))
+                                .then((body) => ({ ok: resp.ok, status: resp.status, body: body }))
+                        )
+                        .then(({ ok, status, body }) => {
+                            clearTimeout(timer);
+                            if (this.pendingActions.get(actionKey) === entry) {
+                                this.pendingActions.delete(actionKey);
+                            }
+                            if (!ok || !body || !body.ok) {
+                                const msg =
+                                    body && typeof body.error === 'string' && body.error
+                                        ? body.error
+                                        : 'Test failed (HTTP ' + status + ').';
+                                this.showRowMsg(trigger, eventName, msg, true);
+                                return;
+                            }
+                            this.showRowMsg(trigger, eventName, 'Test queued.', false);
+                            if (this.testRefreshTimer !== null) {
+                                clearTimeout(this.testRefreshTimer);
+                            }
+                            this.testRefreshTimer = setTimeout(() => {
+                                this.testRefreshTimer = null;
+                                if (activeTab === 'webhooks') {
+                                    this.refresh(true);
+                                }
+                            }, 3000);
+                        })
+                        .catch((err) => {
+                            clearTimeout(timer);
+                            if (this.pendingActions.get(actionKey) === entry) {
+                                this.pendingActions.delete(actionKey);
+                            }
+                            if (activeTab !== 'webhooks') return;
+                            const msg =
+                                err && err.name === 'AbortError'
+                                    ? 'Test request timed out.'
+                                    : 'Failed to reach controller.';
+                            this.showRowMsg(trigger, eventName, msg, true);
+                        })
+                        .finally(() => {
+                            if (testBtn) testBtn.disabled = false;
+                        });
+                },
+            };
+
+            /* ============================================================== *
+             * 4. Diagnostics Tab Controller (LAN-only, lazy-loaded)          *
+             * ============================================================== */
+
+            const DiagTab = {
+                fetchCtrl: null,
+                fetchAbortTimer: null,
+                copyResetTimer: null,
+                lastBacktraceText: '',
+
+                init() {
+                    const refreshBtn = document.getElementById('diagRefreshBtn');
+                    const copyBtBtn = document.getElementById('diagCopyBtBtn');
+                    if (refreshBtn) {
+                        refreshBtn.addEventListener('click', () => this.refresh());
+                    }
+                    if (copyBtBtn) {
+                        copyBtBtn.addEventListener('click', () => this.copyBacktrace());
+                    }
+                },
+
+                onEnter() {
+                    this.clearError();
+                    this.refresh();
+                },
+
+                onLeave() {
+                    if (this.fetchAbortTimer !== null) {
+                        clearTimeout(this.fetchAbortTimer);
+                        this.fetchAbortTimer = null;
+                    }
+                    if (this.fetchCtrl) {
+                        this.fetchCtrl.abort();
+                        this.fetchCtrl = null;
+                    }
+                },
+
+                clearError() {
+                    const errEl = document.getElementById('diagErrorMsg');
+                    if (errEl) {
+                        errEl.classList.add('hidden');
+                        errEl.textContent = '';
+                    }
+                },
+
+                showError(msg) {
+                    const errEl = document.getElementById('diagErrorMsg');
+                    if (errEl) {
+                        errEl.textContent = msg;
+                        errEl.classList.remove('hidden');
+                    }
+                },
+
+                setText(id, val) {
+                    const el = document.getElementById(id);
+                    if (el) {
+                        el.textContent = val;
+                    }
+                },
+
+                formatUptime(sec) {
+                    if (!Number.isFinite(sec) || sec < 0) return '--';
+                    const s = Math.floor(sec);
+                    const days = Math.floor(s / 86400);
+                    const hrs = Math.floor((s % 86400) / 3600);
+                    const mins = Math.floor((s % 3600) / 60);
+                    const remS = s % 60;
+                    const pad = (n) => String(n).padStart(2, '0');
+                    if (days > 0) {
+                        return days + 'd ' + pad(hrs) + ':' + pad(mins) + ':' + pad(remS);
+                    }
+                    return pad(hrs) + ':' + pad(mins) + ':' + pad(remS);
+                },
+
+                formatBytes(bytes) {
+                    if (!Number.isFinite(bytes) || bytes < 0) return '--';
+                    const kib = bytes / 1024;
+                    return Math.round(bytes) + ' B (' + kib.toFixed(1) + ' KiB)';
+                },
+
+                renderKeyValueList(containerId, obj, unitSuffix) {
+                    const dl = document.getElementById(containerId);
+                    if (!dl) return;
+                    while (dl.firstChild) {
+                        dl.removeChild(dl.firstChild);
+                    }
+                    if (!obj || typeof obj !== 'object') return;
+                    Object.entries(obj).forEach(([key, val]) => {
+                        const row = document.createElement('div');
+                        row.className = 'info-row';
+                        const dt = document.createElement('dt');
+                        dt.textContent = String(key);
+                        const dd = document.createElement('dd');
+                        dd.textContent =
+                            val !== null && val !== undefined
+                                ? String(val) + (unitSuffix || '')
+                                : '--';
+                        row.appendChild(dt);
+                        row.appendChild(dd);
+                        dl.appendChild(row);
+                    });
+                },
+
+                renderDiag(data) {
+                    if (!data || typeof data !== 'object') {
+                        this.showError('Diagnostics unavailable (invalid response).');
+                        return;
+                    }
+
+                    /* 1. Resets */
+                    const reset = data.reset && typeof data.reset === 'object' ? data.reset : {};
+                    this.setText('diagUptime', this.formatUptime(Number(data.uptime_s)));
+                    this.setText(
+                        'diagBoots',
+                        Number.isFinite(Number(reset.boots)) ? String(reset.boots) : '--'
+                    );
+                    this.setText(
+                        'diagResetReason',
+                        typeof reset.reason === 'string' ? reset.reason : '--'
+                    );
+                    if (reset.counts && typeof reset.counts === 'object') {
+                        const parts = Object.entries(reset.counts).map(([k, v]) => k + ': ' + v);
+                        this.setText('diagResetCounts', parts.length > 0 ? parts.join(', ') : '--');
+                    } else {
+                        this.setText('diagResetCounts', '--');
+                    }
+
+                    /* 2. Power */
+                    const power = data.power && typeof data.power === 'object' ? data.power : {};
+                    this.setText(
+                        'diagRelayCycles',
+                        Number.isFinite(Number(power.relay_cycles)) ? String(power.relay_cycles) : '--'
+                    );
+                    this.setText(
+                        'diagCrashStreak',
+                        Number.isFinite(Number(power.crash_streak)) ? String(power.crash_streak) : '--'
+                    );
+                    this.setText(
+                        'diagCrashLockout',
+                        typeof power.crash_lockout === 'boolean'
+                            ? (power.crash_lockout ? 'Yes' : 'No')
+                            : '--'
+                    );
+
+                    /* 3. Memory */
+                    const heap = data.heap && typeof data.heap === 'object' ? data.heap : {};
+                    this.setText('diagHeapFree', this.formatBytes(Number(heap.free)));
+                    this.setText('diagHeapMin', this.formatBytes(Number(heap.min_free)));
+                    this.setText('diagHeapLargest', this.formatBytes(Number(heap.largest_block)));
+                    this.renderKeyValueList('diagStackList', data.stack_min_free, ' B');
+
+                    /* 4. Wi-Fi */
+                    const wifi = data.wifi && typeof data.wifi === 'object' ? data.wifi : {};
+                    this.setText(
+                        'diagWifiConnected',
+                        typeof wifi.connected === 'boolean' ? (wifi.connected ? 'Yes' : 'No') : '--'
+                    );
+                    this.setText(
+                        'diagWifiRssi',
+                        wifi.rssi !== undefined && Number.isFinite(Number(wifi.rssi))
+                            ? wifi.rssi + ' dBm'
+                            : '--'
+                    );
+                    this.setText(
+                        'diagWifiChannel',
+                        wifi.channel !== undefined && Number.isFinite(Number(wifi.channel))
+                            ? String(wifi.channel)
+                            : '--'
+                    );
+                    this.setText(
+                        'diagWifiDisconnects',
+                        Number.isFinite(Number(wifi.disconnects)) ? String(wifi.disconnects) : '--'
+                    );
+                    this.setText(
+                        'diagWifiLastReason',
+                        Number.isFinite(Number(wifi.last_disconnect_reason))
+                            ? String(wifi.last_disconnect_reason)
+                            : '--'
+                    );
+                    this.setText(
+                        'diagWifiConnectErrs',
+                        Number.isFinite(Number(wifi.connect_errors)) ? String(wifi.connect_errors) : '--'
+                    );
+                    this.setText(
+                        'diagWifiRestarts',
+                        Number.isFinite(Number(wifi.restarts)) ? String(wifi.restarts) : '--'
+                    );
+
+                    /* 5. USB */
+                    const usb = data.usb && typeof data.usb === 'object' ? data.usb : {};
+                    this.setText(
+                        'diagUsbPortCycles',
+                        Number.isFinite(Number(usb.port_cycles)) ? String(usb.port_cycles) : '--'
+                    );
+                    this.setText(
+                        'diagUsbReopens',
+                        Number.isFinite(Number(usb.reopens)) ? String(usb.reopens) : '--'
+                    );
+                    this.setText(
+                        'diagUsbEpRecoveries',
+                        Number.isFinite(Number(usb.ep_recoveries)) ? String(usb.ep_recoveries) : '--'
+                    );
+
+                    /* 6. Liveness */
+                    const liveness =
+                        data.liveness && typeof data.liveness === 'object' ? data.liveness : {};
+                    this.setText(
+                        'diagLivenessRounds',
+                        Number.isFinite(Number(liveness.rounds)) ? String(liveness.rounds) : '--'
+                    );
+                    this.renderKeyValueList('diagLivenessList', liveness.max_answer_ms, ' ms');
+
+                    /* 7. Core Dump */
+                    const cd =
+                        data.coredump && typeof data.coredump === 'object' ? data.coredump : {};
+                    const cdPresent = Boolean(cd.present);
+                    this.setText('diagCoredumpPresent', cdPresent ? 'Yes' : 'No');
+                    const cdDetails = document.getElementById('diagCoredumpDetails');
+                    if (cdDetails) {
+                        cdDetails.classList.toggle('hidden', !cdPresent);
+                    }
+                    if (cdPresent) {
+                        this.setText(
+                            'diagCoredumpTask',
+                            typeof cd.task === 'string' && cd.task ? cd.task : '--'
+                        );
+                        this.setText(
+                            'diagCoredumpPc',
+                            typeof cd.pc === 'string' && cd.pc ? cd.pc : '--'
+                        );
+                        this.setText(
+                            'diagCoredumpSha',
+                            typeof cd.app_sha256 === 'string' && cd.app_sha256 ? cd.app_sha256 : '--'
+                        );
+                        const btArr = Array.isArray(cd.backtrace) ? cd.backtrace : [];
+                        const btText = btArr.map((addr) => String(addr)).join(' ');
+                        this.lastBacktraceText = btText;
+                        this.setText('diagCoredumpBt', btText || '(no backtrace frames)');
+                    } else {
+                        this.lastBacktraceText = '';
+                        this.setText('diagCoredumpBt', '');
+                    }
+                },
+
+                refresh() {
+                    if (this.fetchAbortTimer !== null) {
+                        clearTimeout(this.fetchAbortTimer);
+                        this.fetchAbortTimer = null;
+                    }
+                    if (this.fetchCtrl) {
+                        this.fetchCtrl.abort();
+                    }
+                    this.clearError();
+
+                    const refreshBtn = document.getElementById('diagRefreshBtn');
+                    if (refreshBtn) {
+                        refreshBtn.disabled = true;
+                    }
+
+                    const ctrl = new AbortController();
+                    this.fetchCtrl = ctrl;
+                    const timer = setTimeout(() => ctrl.abort(), 4000);
+                    this.fetchAbortTimer = timer;
+
+                    fetch('/api/diag', { cache: 'no-store', signal: ctrl.signal })
+                        .then((resp) => {
+                            if (!resp.ok) {
+                                throw new Error('HTTP ' + resp.status);
+                            }
+                            return resp.json();
+                        })
+                        .then((data) => {
+                            clearTimeout(timer);
+                            if (this.fetchCtrl === ctrl) {
+                                this.fetchCtrl = null;
+                                this.fetchAbortTimer = null;
+                            }
+                            this.renderDiag(data);
+                        })
+                        .catch((err) => {
+                            clearTimeout(timer);
+                            if (this.fetchCtrl === ctrl) {
+                                this.fetchCtrl = null;
+                                this.fetchAbortTimer = null;
+                            }
+                            if (activeTab !== 'diagnostics') return;
+                            const reason =
+                                err && err.name === 'AbortError'
+                                    ? 'Request timed out.'
+                                    : 'Diagnostics unavailable (controller offline or Setup AP active).';
+                            this.showError(reason);
+                        })
+                        .finally(() => {
+                            if (refreshBtn) {
+                                refreshBtn.disabled = false;
+                            }
+                        });
+                },
+
+                copyBacktrace() {
+                    const text = this.lastBacktraceText;
+                    const btn = document.getElementById('diagCopyBtBtn');
+                    if (!text) return;
+
+                    const showCopied = () => {
+                        if (!btn) return;
+                        btn.textContent = 'Copied';
+                        if (this.copyResetTimer !== null) {
+                            clearTimeout(this.copyResetTimer);
+                        }
+                        this.copyResetTimer = setTimeout(() => {
+                            this.copyResetTimer = null;
+                            btn.textContent = 'Copy Backtrace';
+                        }, 1500);
+                    };
+
+                    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                        navigator.clipboard
+                            .writeText(text)
+                            .then(showCopied)
+                            .catch(() => this.fallbackCopyText(text, showCopied));
+                    } else {
+                        this.fallbackCopyText(text, showCopied);
+                    }
+                },
+
+                fallbackCopyText(text, onDone) {
+                    try {
+                        const ta = document.createElement('textarea');
+                        ta.value = text;
+                        ta.setAttribute('readonly', '');
+                        ta.style.position = 'fixed';
+                        ta.style.opacity = '0';
+                        document.body.appendChild(ta);
+                        ta.select();
+                        document.execCommand('copy');
+                        document.body.removeChild(ta);
+                        if (onDone) onDone();
+                    } catch (_) {
+                        /* Ignore clipboard failures on restricted browsers */
+                    }
+                },
+            };
+
+            /* Refresh relay/OTA status when returning to browser tab on Settings */
+            document.addEventListener('visibilitychange', () => {
+                if (
+                    document.visibilityState === 'visible' &&
+                    lanFeaturesEnabled &&
+                    activeTab === 'settings' &&
+                    !otaState.isUploading &&
+                    !otaState.awaitingReboot
+                ) {
+                    fetchOtaInfo().catch(() => {});
+                }
+            });
+
+            /* ============================================================== *
+             * 5. Page Bootstrap                                              *
+             * ============================================================== */
+
+            document.addEventListener('DOMContentLoaded', async () => {
+                WebhookTab.init();
+                DiagTab.init();
+
+                /* Pre-select requested hash tab immediately on LAN hosts to avoid
+                 * flashing the Wi-Fi panel before /api/wifi/status responds. */
+                const onLanHost = window.location.hostname !== '192.168.4.1';
+                const initialHashTab = tabFromHash();
+                if (onLanHost && initialHashTab !== 'settings') {
+                    tabBar.classList.remove('hidden');
+                    TAB_IDS.forEach((id) => {
+                        const isSelected = id === initialHashTab;
+                        if (tabButtons[id]) {
+                            tabButtons[id].setAttribute('aria-selected', isSelected ? 'true' : 'false');
+                            tabButtons[id].tabIndex = isSelected ? 0 : -1;
+                        }
+                        if (tabPanels[id]) {
+                            tabPanels[id].hidden = !isSelected;
+                        }
+                    });
+                    activeTab = initialHashTab;
+                }
+
+                let apActive = false;
+                try {
+                    const st = await fetchWifiStatus();
+                    apActive = Boolean(st && st.ap_active);
+                    if (st && st.state === STATE_CONNECTING) {
+                        setWifiFormBusy(true, 'Connecting…');
+                        startConnectPolling();
+                    }
+                } catch (_e) {
+                    applyLanModeVisibility(false);
+                    statusBadge.className = 'badge badge-failed';
+                    statusBadge.textContent = 'Offline';
+                    statusSummary.textContent = 'Unable to reach controller API.';
+                }
+
+                if (apActive) {
+                    scanNetworks();
+                }
+            });
+        })();
+    </script>
+</body>
+
+</html>

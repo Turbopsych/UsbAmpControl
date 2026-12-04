@@ -23,9 +23,12 @@ CONFIG_COMPILER_STACK_CHECK_MODE_NORM=y
 CONFIG_ESP_WIFI_SOFTAP_SUPPORT=y
 CONFIG_LWIP_DHCPS=y
 
-# HTTP & WebSocket Server (Origin/Host CSWSH pre-handshake hook)
+# HTTP & WebSocket Server (Origin/Host CSWSH pre-handshake hook; 2048 B header
+# buffer prevents HTTP 431 when mobile/desktop browsers send If-None-Match,
+# Cache-Control, Referer, and Sec-Fetch-* headers on page reload)
 CONFIG_HTTPD_WS_SUPPORT=y
 CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT=y
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=2048
 
 # FreeRTOS 1 kHz tick & task stack sizing
 CONFIG_FREERTOS_HZ=1000

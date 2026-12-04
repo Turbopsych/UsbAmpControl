@@ -16,7 +16,7 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
   - No hardcoded Wi-Fi credentials or recompilation required: on first boot (when unprovisioned), the controller opens a **`UsbAmpControl-XXXX`** Setup AP (`http://192.168.4.1/setup`) with automatic iOS/Android captive-portal pop-up, live network scan, NVS credential storage, and automatic handoff to **`http://amp.local`** (or your custom hostname). If left unprovisioned and idle for **10 minutes**, the Setup AP shuts down automatically so the MCU can enter Light Sleep (tap **`BOOT`** to reopen it for another 10 minutes).
   - Once provisioned, routine router reboots and power outages stay in low-power STA mode using all-channel RSSI-sorted roaming (`WIFI_ALL_CHANNEL_SCAN` + `WIFI_CONNECT_AP_BY_SIGNAL`), `1–30 s` reconnect backoff, and automatic STA restart after 10 minutes without an IP (never exposing an unencrypted SoftAP). To switch Wi-Fi networks later, hold the board's **`BOOT` (`GPIO 0`)** button for **5 seconds** to erase saved Wi-Fi credentials, reset power mode to `Auto`, and reopen the Setup AP (your custom mDNS hostname is preserved).
 - **Real-Time WebSocket Control (`http://amp.local` / Custom Hostname):**
-  - Responsive single-page web UI embedded directly into flash (`EMBED_TXTFILES` / `EMBED_FILES`) with automatic mDNS discovery (default `amp.local`, customizable via the **Diagnostics** view or `POST /api/hostname`, `_http._tcp` port 80) and `Origin`/`Host` validation.
+  - Responsive web UI embedded directly into flash (`EMBED_TXTFILES` / `EMBED_FILES`) with automatic mDNS discovery (default `amp.local`, customizable via **Settings** -> **Device Name (mDNS)** or `POST /api/hostname`, `_http._tcp` port 80), a unified 3-tab `/settings` page (**Settings**, **Webhooks**, **Diagnostics**) behind the top-bar gear icon, and `Origin`/`Host` validation.
   - Multi-client real-time state synchronization across phones, tablets, and desktop browsers.
 - **Full Amplifier DSP Control:**
   - **Presets (`1`–`3`):** Switch presets cleanly while preserving the current playback volume.
@@ -120,7 +120,7 @@ The ESP32 validates the `ESP32-S3` chip ID and `"usb_amp_control"` app descripto
 
 ### Custom mDNS Hostname
 
-When running multiple controllers on the same LAN, open **Diagnostics** in the Web UI footer, enter a hostname (`1–32` characters from `a-z`, `0-9`, `-`, not starting or ending with `-`), and click **Save** (or send `POST /api/hostname` with `{"hostname":"sub-left"}`). The name is stored in NVS namespace `"net_cfg"` (separate from `"wifi_cfg"`, so it survives reboots and 5 s `BOOT` Wi-Fi resets) and applied immediately to mDNS. Host/Origin validation also permits ESP-IDF's collision-mangled `B-<digits>.local` variants.
+When running multiple controllers on the same LAN, open the **Settings** gear icon (top right of the Web UI), enter a hostname under **Device Name (mDNS)** (`1–32` characters from `a-z`, `0-9`, `-`, not starting or ending with `-`), and click **Save** (or send `POST /api/hostname` with `{"hostname":"sub-left"}`). The name is stored in NVS namespace `"net_cfg"` (separate from `"wifi_cfg"`, so it survives reboots and 5 s `BOOT` Wi-Fi resets) and applied immediately to mDNS. Host/Origin validation also permits ESP-IDF's collision-mangled `B-<digits>.local` variants.
 
 ### Crash-Loop Relay Lockout
 
@@ -128,7 +128,7 @@ If the controller suffers **3 consecutive abnormal resets** (panic, interrupt/ta
 
 ### Diagnostics View, `/api/diag` & Flash Core Dumps
 
-- **Web UI:** Tap **Diagnostics** in the footer to view Resets, Power, Memory (heap + per-task stack watermarks), Wi-Fi, USB recovery counters, Task Liveness latency, and Flash Core Dump summaries (with a one-click **Copy Backtrace** button). Opening Diagnostics fetches `/api/diag` once on demand (no background polling) and never inhibits Eco Trigger Sleep.
+- **Web UI:** Tap the **Settings** gear icon -> **Diagnostics** tab (`/settings#diagnostics`) to view Resets, Power, Memory (heap + per-task stack watermarks), Wi-Fi, USB recovery counters, Task Liveness latency, and Flash Core Dump summaries (with a one-click **Copy Backtrace** button). Opening the Diagnostics tab fetches `/api/diag` once on demand (no background polling) and never inhibits Eco Trigger Sleep.
 - **HTTP API (`GET /api/diag`):** LAN-only (rejected while Setup AP is active) JSON snapshot of all runtime health counters. Calling `/api/diag` does not reset the Eco Trigger Sleep idle timer.
 - **Flash Core Dumps:** Panics, watchdog trips, and liveness aborts write an ELF core dump to the 256 KB `coredump` partition (`0x379000`). Its summary (`task`, `pc`, `backtrace`, `app_sha256`) appears directly in `/api/diag` and the Diagnostics view.
 - **Long-Run Polling (`tools/diag_poll.py`):** Stdlib-only host script that polls `/api/diag`, appends JSONL records with UTC timestamps, and alerts on boot count increases, new `heap.min_free` lows, stack watermarks `< 512 B`, crash lockout activation, or reachability changes:
@@ -143,7 +143,7 @@ If the controller suffers **3 consecutive abnormal resets** (panic, interrupt/ta
 
 ### Trigger Webhooks
 
-Each of the three 12V trigger inputs (`GPIO 1`, `GPIO 2`, and `GPIO 42`) has two configurable LAN webhooks — **on** (input becomes active) and **off** (input becomes inactive) — for **six hooks** total (`Trigger 1 on` through `Trigger 3 off`), stored in NVS namespace `"hook_cfg"` and configured via the **Webhooks** view in the Web UI footer (or the LAN-only `/api/webhooks` and `/api/webhooks/test` endpoints).
+Each of the three 12V trigger inputs (`GPIO 1`, `GPIO 2`, and `GPIO 42`) has two configurable LAN webhooks — **on** (input becomes active) and **off** (input becomes inactive) — for **six hooks** total (`Trigger 1 on` through `Trigger 3 off`), stored in NVS namespace `"hook_cfg"` and configured via the **Settings** gear icon -> **Webhooks** tab (`/settings#webhooks`, or the LAN-only `/api/webhooks` and `/api/webhooks/test` endpoints).
 
 - **Event Source & Request Format:** Hooks follow the independent 3-sample (`3 × 25 ms`) debounced state of each trigger input rather than the priority-encoded active preset. They fire in every power mode (`Auto`, `Force On`, `Force Off`), during crash-loop lockout, and during OTA uploads. At boot, all inputs start inactive so an input already held active fires its on-hook once debounced (boot never fires an off-hook). If multiple inputs change in the same debounce step, off-events are queued first and on-events second, each in ascending trigger order.
   - **Accepted URLs:** `http://<host>[:<port>][<path and query>]`, 1–256 printable ASCII bytes (`0x21`–`0x7E`, no `#`), lowercase `http://` scheme, lowercase host (`a-z`, `0-9`, `.`, `-`), optional port `1`–`65535` (default `80`).
@@ -174,7 +174,7 @@ Each of the three 12V trigger inputs (`GPIO 1`, `GPIO 2`, and `GPIO 42`) has two
 | `main/diag.c` | Core 0 | NVS `"diag"` per-boot reset-reason counter blob and `/api/diag` JSON diagnostics builder (heap, task stacks, Wi-Fi/USB/power/liveness stats, ELF core dump summary, optional `pm` dump). |
 | `main/liveness.c` | Core 0 | Priority-6 event-driven task liveness supervisor probing all 6 core tasks without blocking Tickless Light Sleep and aborting on deadlock. |
 | `main/blind_test.c` | Core 0 | Server-side Blind A/B & ABX test engine, preset identity masking, pop-free muted switching, and binomial *p*-value calculation. |
-| `main/web_server.c` | Core 0 | Embedded SPA & `/setup` onboarding HTTP/REST handlers (`index.html`, `index.css`, `index.js`, `onboarding.html`, `favicon.ico`), LAN-only `/ws`, `/api/ota/*`, `/api/diag`, & `/api/hostname` endpoints with `Origin`/`Host` validation, `httpd_queue_work` async broadcasts, and JSON RPC dispatch. |
+| `main/web_server.c` | Core 0 | Embedded control SPA & unified `/settings` (`/setup`) HTTP/REST handlers (`index.html`, `index.css`, `index.js`, `settings.html`, `favicon.ico` with ETag revalidation), LAN-only `/ws`, `/api/ota/*`, `/api/power/off`, `/api/diag`, `/api/hostname`, & `/api/webhooks{,/test}` endpoints with `Origin`/`Host` validation, `httpd_queue_work` async broadcasts, and JSON RPC dispatch. |
 
 ---
 
