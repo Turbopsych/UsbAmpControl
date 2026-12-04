@@ -65,4 +65,10 @@ void web_server_close_all_clients(void);
 bool web_server_liveness_wake(void);
 uint32_t web_server_get_liveness_count(void);
 
+/**
+ * @brief Re-queue a pending WebSocket state broadcast if at least 10 s have
+ *        elapsed since the last queue attempt (recovers dropped work items).
+ */
+void web_server_kick_stale_broadcast(void);
+
 #endif  // WEB_SERVER_H

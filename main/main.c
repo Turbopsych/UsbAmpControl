@@ -199,6 +199,9 @@ void app_main(void) {
       if ((notified_bits & EVENT_BIT_LIVENESS_HTTPD) != 0) {
         (void)web_server_liveness_wake();
       }
+      if ((notified_bits & EVENT_BIT_LIVENESS) != 0) {
+        web_server_kick_stale_broadcast();
+      }
       atomic_fetch_add_explicit(&s_main_liveness_count, 1U,
                                 memory_order_relaxed);
       if ((notified_bits & EVENT_BIT_NET_READY) != 0) {

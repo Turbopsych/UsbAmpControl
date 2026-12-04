@@ -40,7 +40,7 @@
 #define OTA_UPLOAD_DEADLINE_US ((int64_t)WEB_SERVER_OTA_UPLOAD_DEADLINE_MS * 1000LL)
 #define OTA_MAX_CONSECUTIVE_TIMEOUTS 6U
 #define OTA_REBOOT_DELAY_US (800LL * 1000LL)
-#define BCAST_REQUEUE_AFTER_US (30LL * 1000000LL)
+#define BCAST_STALE_US (10LL * 1000000LL)
 
 #define CAPTIVE_PORTAL_SETUP_URL "http://" WIFI_SETUP_AP_IP_STR "/setup"
 
@@ -365,8 +365,7 @@ static void queue_snapshot_broadcast(const system_state_snapshot_t *snapshot) {
   s_pending_snapshot.power = snapshot->power;
   s_pending_snapshot.blind_test = snapshot->blind_test;
   s_has_pending_bcast = true;
-  if (!s_bcast_work_queued ||
-      (now_us - s_bcast_queued_at_us) >= BCAST_REQUEUE_AFTER_US) {
+  if (!s_bcast_work_queued) {
     s_bcast_work_queued = true;
     s_bcast_queued_at_us = now_us;
     schedule_work = true;
@@ -379,11 +378,29 @@ static void queue_snapshot_broadcast(const system_state_snapshot_t *snapshot) {
       ESP_LOGW(TAG, "Failed to queue WS broadcast work: %s",
                esp_err_to_name(err));
       xSemaphoreTake(s_bcast_mutex, portMAX_DELAY);
-      s_has_pending_bcast = false;
-      s_pending_snapshot.include_amp_state = false;
       s_bcast_work_queued = false;
       xSemaphoreGive(s_bcast_mutex);
     }
+  }
+}
+
+void web_server_kick_stale_broadcast(void) {
+  if (s_server == NULL || s_bcast_mutex == NULL) {
+    return;
+  }
+
+  bool schedule_work = false;
+  int64_t now_us = esp_timer_get_time();
+  xSemaphoreTake(s_bcast_mutex, portMAX_DELAY);
+  if (s_has_pending_bcast && (now_us - s_bcast_queued_at_us) >= BCAST_STALE_US) {
+    s_bcast_work_queued = true;
+    s_bcast_queued_at_us = now_us;
+    schedule_work = true;
+  }
+  xSemaphoreGive(s_bcast_mutex);
+
+  if (schedule_work) {
+    (void)httpd_queue_work(s_server, ws_broadcast_work_cb, NULL);
   }
 }
 
