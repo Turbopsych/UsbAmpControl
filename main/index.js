@@ -15,6 +15,7 @@
         'abxResultsView',
         'otaView',
         'diagView',
+        'webhookView',
     ];
 
     const POWER_MODE = {
@@ -213,11 +214,15 @@
                     targetViewId === 'abActiveView' ||
                     targetViewId === 'abxActiveView' ||
                     targetViewId === 'otaView' ||
-                    targetViewId === 'diagView';
+                    targetViewId === 'diagView' ||
+                    targetViewId === 'webhookView';
             }
 
             if (targetViewId !== 'diagView' && AppState.activeView === 'diagView') {
                 DiagController.onLeave();
+            }
+            if (targetViewId !== 'webhookView' && AppState.activeView === 'webhookView') {
+                WebhookController.onLeave();
             }
 
             const enteringAbActive =
@@ -1429,7 +1434,8 @@
                     AppState.activeView !== 'abControlView' &&
                     AppState.activeView !== 'abxControlView' &&
                     AppState.activeView !== 'otaView' &&
-                    AppState.activeView !== 'diagView'
+                    AppState.activeView !== 'diagView' &&
+                    AppState.activeView !== 'webhookView'
                 ) {
                     Router.switchView('mainControlView');
                 }
@@ -1462,7 +1468,8 @@
                     stateChanged &&
                     !otaBusy &&
                     AppState.activeView !== 'otaView' &&
-                    AppState.activeView !== 'diagView',
+                    AppState.activeView !== 'diagView' &&
+                    AppState.activeView !== 'webhookView',
             };
 
             if (mode === BLIND_MODE.AB) {
@@ -3136,6 +3143,452 @@
         },
     };
 
+    const WebhookController = {
+        HOOK_SPECS: [
+            { trigger: 1, event: 'on' },
+            { trigger: 1, event: 'off' },
+            { trigger: 2, event: 'on' },
+            { trigger: 2, event: 'off' },
+            { trigger: 3, event: 'on' },
+            { trigger: 3, event: 'off' },
+        ],
+        fetchCtrl: null,
+        fetchAbortTimer: null,
+        pendingActions: new Map(),
+        testRefreshTimer: null,
+
+        rowKey(trigger, eventName) {
+            return `${trigger}_${eventName}`;
+        },
+
+        init() {
+            const openBtn = document.getElementById('openWebhookViewBtn');
+            const backBtn = document.getElementById('webhookBackBtn');
+            const refreshBtn = document.getElementById('webhookRefreshBtn');
+
+            if (openBtn) {
+                openBtn.addEventListener('click', () => this.open());
+            }
+            if (backBtn) {
+                backBtn.addEventListener('click', () => {
+                    Router.switchView('mainControlView');
+                });
+            }
+            if (refreshBtn) {
+                refreshBtn.addEventListener('click', () => this.refresh());
+            }
+
+            this.HOOK_SPECS.forEach(({ trigger, event }) => {
+                const key = this.rowKey(trigger, event);
+                const saveBtn = document.getElementById(`webhookSave_${key}`);
+                const testBtn = document.getElementById(`webhookTest_${key}`);
+                const urlInput = document.getElementById(`webhookUrl_${key}`);
+
+                if (saveBtn) {
+                    saveBtn.addEventListener('click', () => this.saveHook(trigger, event));
+                }
+                if (testBtn) {
+                    testBtn.addEventListener('click', () => this.testHook(trigger, event));
+                }
+                if (urlInput) {
+                    urlInput.addEventListener('keydown', (e) => {
+                        if (e.key === 'Enter') {
+                            e.preventDefault();
+                            this.saveHook(trigger, event);
+                        }
+                    });
+                }
+            });
+        },
+
+        onLeave() {
+            if (this.fetchAbortTimer !== null) {
+                clearTimeout(this.fetchAbortTimer);
+                this.fetchAbortTimer = null;
+            }
+            if (this.fetchCtrl) {
+                this.fetchCtrl.abort();
+                this.fetchCtrl = null;
+            }
+            this.pendingActions.forEach((entry) => {
+                clearTimeout(entry.timer);
+                entry.ctrl.abort();
+            });
+            this.pendingActions.clear();
+            if (this.testRefreshTimer !== null) {
+                clearTimeout(this.testRefreshTimer);
+                this.testRefreshTimer = null;
+            }
+        },
+
+        open() {
+            this.clearMessages();
+            Router.switchView('webhookView');
+            this.refresh();
+        },
+
+        clearMessages() {
+            const errEl = document.getElementById('webhookErrorMsg');
+            if (errEl) {
+                errEl.hidden = true;
+                errEl.textContent = '';
+            }
+            this.HOOK_SPECS.forEach(({ trigger, event }) => {
+                const msgEl = document.getElementById(
+                    `webhookMsg_${this.rowKey(trigger, event)}`
+                );
+                if (msgEl) {
+                    msgEl.hidden = true;
+                    msgEl.textContent = '';
+                    msgEl.classList.remove('ok', 'err');
+                }
+            });
+        },
+
+        showError(msg) {
+            const errEl = document.getElementById('webhookErrorMsg');
+            if (errEl) {
+                errEl.textContent = msg;
+                errEl.hidden = false;
+            }
+        },
+
+        showRowMsg(trigger, eventName, msg, isError) {
+            const msgEl = document.getElementById(
+                `webhookMsg_${this.rowKey(trigger, eventName)}`
+            );
+            if (!msgEl) {
+                return;
+            }
+            msgEl.textContent = msg;
+            msgEl.classList.toggle('ok', !isError);
+            msgEl.classList.toggle('err', Boolean(isError));
+            msgEl.hidden = false;
+        },
+
+        clearRowMsg(trigger, eventName) {
+            const msgEl = document.getElementById(
+                `webhookMsg_${this.rowKey(trigger, eventName)}`
+            );
+            if (!msgEl) {
+                return;
+            }
+            msgEl.hidden = true;
+            msgEl.textContent = '';
+            msgEl.classList.remove('ok', 'err');
+        },
+
+        formatAge(ageSec) {
+            if (!Number.isFinite(ageSec) || ageSec < 0) {
+                return '0s ago';
+            }
+            const s = Math.floor(ageSec);
+            if (s < 60) {
+                return `${s}s ago`;
+            }
+            const mins = Math.floor(s / 60);
+            const remS = s % 60;
+            if (mins < 60) {
+                return `${mins}m ${remS}s ago`;
+            }
+            const hrs = Math.floor(mins / 60);
+            const remM = mins % 60;
+            return `${hrs}h ${remM}m ago`;
+        },
+
+        formatLastStatus(last) {
+            if (!last || typeof last !== 'object') {
+                return { text: 'Never sent', cls: '' };
+            }
+            const ageStr = this.formatAge(Number(last.age_s));
+            const status = Number(last.http_status) || 0;
+            const attempts = Number(last.attempts) || 0;
+            const attemptsStr = attempts === 1 ? '1 attempt' : `${attempts} attempts`;
+            const errClass = typeof last.error === 'string' && last.error ? last.error : 'error';
+
+            if (last.ok) {
+                return {
+                    text: `OK (${ageStr}, HTTP ${status}, ${attemptsStr})`,
+                    cls: 'ok',
+                };
+            }
+            const statusPart = status > 0 ? `, HTTP ${status}` : '';
+            return {
+                text: `Failed: ${errClass} (${ageStr}${statusPart}, ${attemptsStr})`,
+                cls: 'err',
+            };
+        },
+
+        renderWebhooks(data) {
+            if (!data || typeof data !== 'object' || !Array.isArray(data.hooks)) {
+                this.showError('Webhooks unavailable (invalid response).');
+                return;
+            }
+
+            const statsEl = document.getElementById('webhookStats');
+            if (statsEl && data.stats && typeof data.stats === 'object') {
+                const sent = Number(data.stats.sent) || 0;
+                const failed = Number(data.stats.failed) || 0;
+                const dropped = Number(data.stats.dropped) || 0;
+                statsEl.textContent = `Sent: ${sent} · Failed: ${failed} · Dropped: ${dropped}`;
+                statsEl.hidden = false;
+            }
+
+            const maxLen = Number(data.url_max_len);
+            data.hooks.forEach((hook) => {
+                if (!hook || typeof hook !== 'object') {
+                    return;
+                }
+                const trigger = Number(hook.trigger);
+                const eventName = hook.event === 'on' || hook.event === 'off' ? hook.event : '';
+                if (!eventName || trigger < 1 || trigger > 3) {
+                    return;
+                }
+                const key = this.rowKey(trigger, eventName);
+                const enabledEl = document.getElementById(`webhookEnabled_${key}`);
+                const urlEl = document.getElementById(`webhookUrl_${key}`);
+                const statusEl = document.getElementById(`webhookStatus_${key}`);
+
+                if (enabledEl && document.activeElement !== enabledEl) {
+                    enabledEl.checked = Boolean(hook.enabled);
+                }
+                if (urlEl) {
+                    if (Number.isFinite(maxLen) && maxLen > 0) {
+                        urlEl.maxLength = maxLen;
+                    }
+                    if (document.activeElement !== urlEl) {
+                        urlEl.value = typeof hook.url === 'string' ? hook.url : '';
+                    }
+                }
+                if (statusEl) {
+                    const formatted = this.formatLastStatus(hook.last);
+                    statusEl.textContent = formatted.text;
+                    statusEl.classList.toggle('ok', formatted.cls === 'ok');
+                    statusEl.classList.toggle('err', formatted.cls === 'err');
+                }
+            });
+        },
+
+        refresh() {
+            if (this.fetchAbortTimer !== null) {
+                clearTimeout(this.fetchAbortTimer);
+                this.fetchAbortTimer = null;
+            }
+            if (this.fetchCtrl) {
+                this.fetchCtrl.abort();
+            }
+
+            const errEl = document.getElementById('webhookErrorMsg');
+            if (errEl) {
+                errEl.hidden = true;
+                errEl.textContent = '';
+            }
+            const refreshBtn = document.getElementById('webhookRefreshBtn');
+            if (refreshBtn) {
+                refreshBtn.disabled = true;
+            }
+
+            const ctrl = new AbortController();
+            this.fetchCtrl = ctrl;
+            const timer = setTimeout(() => ctrl.abort(), 4000);
+            this.fetchAbortTimer = timer;
+
+            fetch('/api/webhooks', { cache: 'no-store', signal: ctrl.signal })
+                .then((resp) => {
+                    if (!resp.ok) {
+                        throw new Error(`HTTP ${resp.status}`);
+                    }
+                    return resp.json();
+                })
+                .then((data) => {
+                    clearTimeout(timer);
+                    if (this.fetchCtrl === ctrl) {
+                        this.fetchCtrl = null;
+                        this.fetchAbortTimer = null;
+                    }
+                    this.renderWebhooks(data);
+                })
+                .catch((err) => {
+                    clearTimeout(timer);
+                    if (this.fetchCtrl === ctrl) {
+                        this.fetchCtrl = null;
+                        this.fetchAbortTimer = null;
+                    }
+                    if (AppState.activeView !== 'webhookView') {
+                        return;
+                    }
+                    const reason =
+                        err && err.name === 'AbortError'
+                            ? 'Webhooks unavailable (request timed out).'
+                            : 'Webhooks unavailable (controller offline, older firmware, or mock mode).';
+                    this.showError(reason);
+                })
+                .finally(() => {
+                    if (refreshBtn) {
+                        refreshBtn.disabled = false;
+                    }
+                });
+        },
+
+        saveHook(trigger, eventName) {
+            const key = this.rowKey(trigger, eventName);
+            const enabledEl = document.getElementById(`webhookEnabled_${key}`);
+            const urlEl = document.getElementById(`webhookUrl_${key}`);
+            const saveBtn = document.getElementById(`webhookSave_${key}`);
+            if (!enabledEl || !urlEl) {
+                return;
+            }
+
+            this.clearRowMsg(trigger, eventName);
+            const actionKey = `save_${key}`;
+            const prev = this.pendingActions.get(actionKey);
+            if (prev) {
+                clearTimeout(prev.timer);
+                prev.ctrl.abort();
+                this.pendingActions.delete(actionKey);
+            }
+
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 4000);
+            const entry = { ctrl, timer };
+            this.pendingActions.set(actionKey, entry);
+            if (saveBtn) {
+                saveBtn.disabled = true;
+            }
+
+            fetch('/api/webhooks', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    trigger,
+                    event: eventName,
+                    enabled: Boolean(enabledEl.checked),
+                    url: urlEl.value.trim(),
+                }),
+                signal: ctrl.signal,
+            })
+                .then((resp) =>
+                    resp
+                        .json()
+                        .catch(() => ({}))
+                        .then((body) => ({ ok: resp.ok, status: resp.status, body }))
+                )
+                .then(({ ok, status, body }) => {
+                    clearTimeout(timer);
+                    if (this.pendingActions.get(actionKey) === entry) {
+                        this.pendingActions.delete(actionKey);
+                    }
+                    if (!ok || !body || !body.ok) {
+                        const msg =
+                            body && typeof body.error === 'string' && body.error
+                                ? body.error
+                                : `Failed to save webhook (HTTP ${status}).`;
+                        this.showRowMsg(trigger, eventName, msg, true);
+                        return;
+                    }
+                    urlEl.value = urlEl.value.trim();
+                    this.showRowMsg(trigger, eventName, 'Saved.', false);
+                })
+                .catch((err) => {
+                    clearTimeout(timer);
+                    if (this.pendingActions.get(actionKey) === entry) {
+                        this.pendingActions.delete(actionKey);
+                    }
+                    if (AppState.activeView !== 'webhookView') {
+                        return;
+                    }
+                    const msg =
+                        err && err.name === 'AbortError'
+                            ? 'Save timed out.'
+                            : 'Failed to reach controller.';
+                    this.showRowMsg(trigger, eventName, msg, true);
+                })
+                .finally(() => {
+                    if (saveBtn) {
+                        saveBtn.disabled = false;
+                    }
+                });
+        },
+
+        testHook(trigger, eventName) {
+            const key = this.rowKey(trigger, eventName);
+            const testBtn = document.getElementById(`webhookTest_${key}`);
+            this.clearRowMsg(trigger, eventName);
+
+            const actionKey = `test_${key}`;
+            const prev = this.pendingActions.get(actionKey);
+            if (prev) {
+                clearTimeout(prev.timer);
+                prev.ctrl.abort();
+                this.pendingActions.delete(actionKey);
+            }
+
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 4000);
+            const entry = { ctrl, timer };
+            this.pendingActions.set(actionKey, entry);
+            if (testBtn) {
+                testBtn.disabled = true;
+            }
+
+            fetch('/api/webhooks/test', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ trigger, event: eventName }),
+                signal: ctrl.signal,
+            })
+                .then((resp) =>
+                    resp
+                        .json()
+                        .catch(() => ({}))
+                        .then((body) => ({ ok: resp.ok, status: resp.status, body }))
+                )
+                .then(({ ok, status, body }) => {
+                    clearTimeout(timer);
+                    if (this.pendingActions.get(actionKey) === entry) {
+                        this.pendingActions.delete(actionKey);
+                    }
+                    if (!ok || !body || !body.ok) {
+                        const msg =
+                            body && typeof body.error === 'string' && body.error
+                                ? body.error
+                                : `Test failed (HTTP ${status}).`;
+                        this.showRowMsg(trigger, eventName, msg, true);
+                        return;
+                    }
+                    this.showRowMsg(trigger, eventName, 'Test queued.', false);
+                    if (this.testRefreshTimer !== null) {
+                        clearTimeout(this.testRefreshTimer);
+                    }
+                    this.testRefreshTimer = setTimeout(() => {
+                        this.testRefreshTimer = null;
+                        if (AppState.activeView === 'webhookView') {
+                            this.refresh();
+                        }
+                    }, 3000);
+                })
+                .catch((err) => {
+                    clearTimeout(timer);
+                    if (this.pendingActions.get(actionKey) === entry) {
+                        this.pendingActions.delete(actionKey);
+                    }
+                    if (AppState.activeView !== 'webhookView') {
+                        return;
+                    }
+                    const msg =
+                        err && err.name === 'AbortError'
+                            ? 'Test request timed out.'
+                            : 'Failed to reach controller.';
+                    this.showRowMsg(trigger, eventName, msg, true);
+                })
+                .finally(() => {
+                    if (testBtn) {
+                        testBtn.disabled = false;
+                    }
+                });
+        },
+    };
+
     /* ====================================================================== *
      * 8. Application Bootstrap                                               *
      * ====================================================================== */
@@ -3146,6 +3599,7 @@
         BlindTestController.init();
         OtaController.init();
         DiagController.init();
+        WebhookController.init();
         AmpControls.syncBoostUi();
         Router.syncControlStates();
         WsClient.init();

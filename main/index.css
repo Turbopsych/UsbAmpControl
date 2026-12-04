@@ -810,6 +810,107 @@ body.connected .presets-grid .fir-btn.fir-empty:disabled {
     font-size: 0.88rem;
 }
 
+.webhook-stats {
+    margin: 0 0 12px;
+    color: #9e9e9e;
+    font-size: 0.85rem;
+    text-align: center;
+}
+
+.webhook-row {
+    padding-top: 10px;
+    margin-top: 10px;
+    border-top: 1px solid #2e2e2e;
+}
+
+.webhook-row:first-of-type {
+    padding-top: 0;
+    margin-top: 0;
+    border-top: none;
+}
+
+.webhook-row-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.webhook-row-label {
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: #e8e8e8;
+}
+
+.webhook-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.86rem;
+    color: #cfcfcf;
+    cursor: pointer;
+}
+
+.webhook-row-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.webhook-url-input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 9px 10px;
+    border-radius: 6px;
+    border: 1px solid #444;
+    background-color: #191919;
+    color: #e8e8e8;
+    font-size: 0.88rem;
+    font-family: monospace;
+}
+
+.webhook-row-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.webhook-action-btn {
+    width: auto;
+    flex: 1 1 0;
+    padding: 8px 12px;
+    font-size: 0.9rem;
+}
+
+.webhook-status {
+    margin: 6px 0 0;
+    font-size: 0.82rem;
+    color: #9e9e9e;
+    word-break: break-word;
+}
+
+.webhook-status.ok {
+    color: #03dac6;
+}
+
+.webhook-status.err {
+    color: #cf6679;
+}
+
+.webhook-row-msg {
+    margin: 6px 0 0;
+    font-size: 0.84rem;
+    word-break: break-word;
+}
+
+.webhook-row-msg.ok {
+    color: #03dac6;
+}
+
+.webhook-row-msg.err {
+    color: #cf6679;
+}
+
 /* ========================================================================== *
  * Compact Mobile Adjustments (< 380px Viewports)                             *
  * ========================================================================== */
