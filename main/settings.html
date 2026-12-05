@@ -2671,7 +2671,7 @@
 
                 onEnter() {
                     this.clearMessages();
-                    this.refresh(false);
+                    this.refresh(true);
                 },
 
                 onLeave() {
@@ -2862,11 +2862,13 @@
                         })
                         .catch((err) => {
                             clearTimeout(timer);
-                            if (this.fetchCtrl === ctrl) {
+                            const isCurrent = this.fetchCtrl === ctrl;
+                            if (isCurrent) {
                                 this.fetchCtrl = null;
                                 this.fetchAbortTimer = null;
                             }
-                            if (activeTab !== 'webhooks') return;
+                            /* A request replaced by a newer one reports nothing */
+                            if (!isCurrent || activeTab !== 'webhooks') return;
                             const reason =
                                 err && err.name === 'AbortError'
                                     ? 'Webhooks unavailable (request timed out).'
@@ -2874,7 +2876,7 @@
                             this.showError(reason);
                         })
                         .finally(() => {
-                            if (refreshBtn) {
+                            if (refreshBtn && this.fetchCtrl === null) {
                                 refreshBtn.disabled = false;
                             }
                         });
@@ -2960,6 +2962,11 @@
                     if (!lanFeaturesEnabled) return;
                     const key = this.rowKey(trigger, eventName);
                     const testBtn = document.getElementById('webhookTest_' + key);
+                    /* Test sends the saved configuration, not the edits in the row */
+                    if (this.isRowDirty(key)) {
+                        this.showRowMsg(trigger, eventName, 'Save changes before testing.', true);
+                        return;
+                    }
                     this.clearRowMsg(trigger, eventName);
 
                     const actionKey = 'test_' + key;
