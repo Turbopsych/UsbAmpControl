@@ -376,6 +376,7 @@
             this.renderStatusBadge();
             this.renderVbusFault();
             this.renderCrashLockout();
+            UiSummary.render();
         },
 
         renderVbusFault() {
@@ -648,9 +649,27 @@
 
             boostBtn.classList.toggle('boost-active', unlocked);
             boostBtn.setAttribute('aria-pressed', unlocked ? 'true' : 'false');
-            boostBtn.textContent = unlocked
-                ? 'Lock Volume Ceiling to 0 dB (+18 dB Boost Active)'
-                : 'Unlock +18 dB Boost (0 dB Cap Active)';
+            const captionEl = document.getElementById('boostCaption');
+            if (captionEl) {
+                captionEl.textContent = unlocked
+                    ? 'Ceiling raised to +18 dB (this browser only)'
+                    : '0 dB ceiling active';
+            }
+            const scaleMaxEl = document.getElementById('volumeScaleMax');
+            if (scaleMaxEl) {
+                scaleMaxEl.textContent = unlocked ? '+18' : '0';
+            }
+            this.syncSliderFill();
+        },
+
+        syncSliderFill() {
+            /* Material track fill: CSS reads --f (0–1) for the active segment. */
+            const slider = document.getElementById('volumeSlider');
+            const min = parseFloat(slider.min);
+            const max = parseFloat(slider.max);
+            const val = parseFloat(slider.value);
+            const frac = max > min ? (val - min) / (max - min) : 0;
+            slider.style.setProperty('--f', String(Math.min(1, Math.max(0, frac))));
         },
 
         armVolumeEchoWindow() {
@@ -691,6 +710,7 @@
             slider.value = String(clamped);
             slider.setAttribute('aria-valuenow', String(clamped));
             slider.setAttribute('aria-valuetext', formatDb(clamped));
+            this.syncSliderFill();
 
             label.textContent = AppState.hasSyncedVolume ? formatDb(clamped) : '--.- dB';
             label.classList.toggle('volume-positive', AppState.hasSyncedVolume && clamped > 0);
@@ -727,7 +747,7 @@
             }
             const rawTarget = AppState.volume.currentDb + deltaDb;
             if (!AppState.volume.boostUnlocked && deltaDb > 0 && rawTarget > VOLUME_SOFT_MAX_DB) {
-                this.showClampHint('0.0 dB ceiling active. Unlock +18 dB Boost to raise above 0 dB.');
+                this.showClampHint('0.0 dB ceiling active. Turn on +18 dB Boost to raise above 0 dB.');
             }
             const nextDb = clampVolume(rawTarget, AppState.volume.boostUnlocked);
             this.renderVolumeValue(nextDb);
@@ -837,6 +857,10 @@
             firBtn.classList.remove('fir-empty');
             firBtn.title = labelText;
             firBtn.setAttribute('aria-label', labelText);
+            const detailEl = document.getElementById(`firDetail${presetNum}`);
+            if (detailEl) {
+                detailEl.textContent = '';
+            }
         },
 
         syncSourceSelectOptions(selectEl, allowedMask, currentPresetSource) {
@@ -1054,6 +1078,10 @@
                         firBtn.classList.toggle('fir-empty', desc.empty);
                         firBtn.title = desc.detail;
                         firBtn.setAttribute('aria-label', desc.detail);
+                        const detailEl = document.getElementById(`firDetail${presetNum}`);
+                        if (detailEl) {
+                            detailEl.textContent = desc.detail.replace(/^Preset \d FIR: /, '');
+                        }
                     }
 
                     const sourceSelect = document.getElementById(`source${presetNum}`);
@@ -1119,6 +1147,196 @@
             }
 
             PowerControls.renderStatusBadge();
+            UiSummary.render();
+        },
+    };
+
+    /* ====================================================================== *
+     * 4b. Material UI Summary (status line, chips, preset tile badges) and   *
+     *     per-preset settings bottom sheet. Pure presentation: derives       *
+     *     everything from AppState + the controls AmpControls already syncs. *
+     * ====================================================================== */
+
+    const UiSummary = {
+        render() {
+            const ampReady = AppState.wsConnected && AppState.usbConnected;
+            const masked = ampReady && AppState.isIdentityMasked;
+            const showDetail = ampReady && !masked;
+
+            for (let preset = 1; preset <= 3; preset++) {
+                const tagsEl = document.getElementById(`presetTags${preset}`);
+                if (!tagsEl) {
+                    continue;
+                }
+                const labels = [];
+                if (showDetail) {
+                    const sourceEl = document.getElementById(`source${preset}`);
+                    const opt = sourceEl && sourceEl.options[sourceEl.selectedIndex];
+                    if (opt) {
+                        labels.push(opt.textContent);
+                    }
+                    if (document.getElementById(`eqBtn${preset}`).classList.contains('active')) {
+                        labels.push('EQ');
+                    }
+                    if (AppState.presetFirOn[preset - 1]) {
+                        labels.push('FIR');
+                    }
+                }
+                const key = labels.join('|');
+                if (tagsEl.dataset.key !== key) {
+                    tagsEl.dataset.key = key;
+                    tagsEl.textContent = '';
+                    labels.forEach((text) => {
+                        const tag = document.createElement('span');
+                        tag.className = 'tag';
+                        tag.textContent = text;
+                        tagsEl.appendChild(tag);
+                    });
+                }
+            }
+
+            const subEl = document.getElementById('statusSub');
+            if (subEl) {
+                let sub = '';
+                if (masked) {
+                    sub = 'Blind test running — preset identity hidden';
+                } else if (showDetail && AppState.currentPreset > 0) {
+                    const parts = [`Preset ${AppState.currentPreset}`];
+                    const code = document.getElementById('productCode').textContent;
+                    if (code && code !== '--') {
+                        parts.push(code);
+                    }
+                    const sourceEl = document.getElementById(`source${AppState.currentPreset}`);
+                    const opt = sourceEl && sourceEl.options[sourceEl.selectedIndex];
+                    if (opt) {
+                        parts.push(opt.textContent);
+                    }
+                    sub = parts.join(' \u00B7 ');
+                }
+                subEl.textContent = sub;
+            }
+
+            this.mirrorChip('tempChip', 'tempChipText', 'deviceTemps', ampReady, null);
+            this.mirrorChip('healthChip', 'healthChipText', 'dspHealth', ampReady, (srcEl) => {
+                if (srcEl.classList.contains('health-fault')) {
+                    return 'bad';
+                }
+                if (srcEl.classList.contains('health-warn')) {
+                    return 'warn';
+                }
+                return srcEl.classList.contains('health-ok') ? 'good' : '';
+            });
+
+            const triggerChip = document.getElementById('triggerChip');
+            if (triggerChip) {
+                triggerChip.hidden = !AppState.wsConnected;
+                triggerChip.classList.toggle(
+                    'good',
+                    AppState.wsConnected && AppState.power.activeTriggerPreset > 0
+                );
+            }
+
+            if (!ampReady || masked) {
+                PresetSheet.close();
+            }
+        },
+
+        mirrorChip(chipId, textId, sourceId, visible, classFn) {
+            const chipEl = document.getElementById(chipId);
+            const textEl = document.getElementById(textId);
+            const srcEl = document.getElementById(sourceId);
+            if (!chipEl || !textEl || !srcEl) {
+                return;
+            }
+            const text = srcEl.textContent;
+            const show = visible && text !== '--' && text !== '';
+            chipEl.hidden = !show;
+            if (!show) {
+                return;
+            }
+            textEl.textContent = text;
+            chipEl.classList.remove('good', 'warn', 'bad');
+            const cls = classFn ? classFn(srcEl) : '';
+            if (cls) {
+                chipEl.classList.add(cls);
+            }
+        },
+    };
+
+    const PresetSheet = {
+        openPreset: 0,
+        returnFocusEl: null,
+        hideTimer: null,
+
+        init() {
+            document.querySelectorAll('[data-sheet]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    this.open(parseInt(btn.getAttribute('data-sheet'), 10), btn);
+                });
+            });
+            document.getElementById('presetSheetScrim').addEventListener('click', () => this.close());
+            document.getElementById('presetSheetClose').addEventListener('click', () => this.close());
+            document.addEventListener('keydown', (event) => {
+                if (event.key === 'Escape' && this.openPreset) {
+                    this.close();
+                }
+            });
+        },
+
+        /* While the sheet is open, the page behind it takes no focus or input. */
+        setBackgroundInert(inert) {
+            document.querySelectorAll('.app-topbar, main').forEach((el) => {
+                el.inert = inert;
+            });
+        },
+
+        open(preset, triggerEl) {
+            if (!(preset >= 1 && preset <= 3)) {
+                return;
+            }
+            const sheet = document.getElementById('presetSheet');
+            const scrim = document.getElementById('presetSheetScrim');
+            if (this.hideTimer !== null) {
+                clearTimeout(this.hideTimer);
+                this.hideTimer = null;
+            }
+            this.openPreset = preset;
+            this.returnFocusEl = triggerEl || null;
+            document.getElementById('presetSheetTitle').textContent = `Preset ${preset}`;
+            sheet.querySelectorAll('.sheet-panel').forEach((panel) => {
+                panel.hidden = panel.getAttribute('data-panel') !== String(preset);
+            });
+            this.setBackgroundInert(true);
+            sheet.hidden = false;
+            scrim.hidden = false;
+            void sheet.offsetWidth; /* commit hidden=false before animating */
+            sheet.classList.add('open');
+            scrim.classList.add('open');
+            const firstControl = document.getElementById(`source${preset}`);
+            if (firstControl) {
+                firstControl.focus({ preventScroll: true });
+            }
+        },
+
+        close() {
+            if (!this.openPreset) {
+                return;
+            }
+            this.openPreset = 0;
+            this.setBackgroundInert(false);
+            const sheet = document.getElementById('presetSheet');
+            const scrim = document.getElementById('presetSheetScrim');
+            sheet.classList.remove('open');
+            scrim.classList.remove('open');
+            this.hideTimer = setTimeout(() => {
+                this.hideTimer = null;
+                sheet.hidden = true;
+                scrim.hidden = true;
+            }, 260);
+            if (this.returnFocusEl && !this.returnFocusEl.disabled) {
+                this.returnFocusEl.focus({ preventScroll: true });
+            }
+            this.returnFocusEl = null;
         },
     };
 
@@ -1841,6 +2059,7 @@
             document.getElementById('volumeValue').textContent = '--.- dB';
             document.getElementById('volumeValue').classList.remove('volume-positive');
             Router.syncControlStates();
+            UiSummary.render();
 
             this.scheduleReconnect();
         },
@@ -2158,6 +2377,11 @@
         PowerControls.init();
         AmpControls.init();
         BlindTestController.init();
+        PresetSheet.init();
+        const hostLabel = document.getElementById('hostLabel');
+        if (hostLabel) {
+            hostLabel.textContent = window.location.host;
+        }
         AmpControls.syncBoostUi();
         Router.syncControlStates();
         WsClient.init();
