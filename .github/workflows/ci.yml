@@ -23,9 +23,9 @@ jobs:
           node --check main/index.js
           python3 -c '
           import pathlib, re, subprocess, sys, tempfile
-          html = pathlib.Path("main/onboarding.html").read_text(encoding="utf-8")
+          html = pathlib.Path("main/settings.html").read_text(encoding="utf-8")
           scripts = re.findall(r"<script\b[^>]*>(.*?)</script>", html, re.S | re.I)
-          assert scripts, "No <script> block found in main/onboarding.html"
+          assert scripts, "No <script> block found in main/settings.html"
           for idx, body in enumerate(scripts):
               with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8") as tmp:
                   tmp.write(body)
