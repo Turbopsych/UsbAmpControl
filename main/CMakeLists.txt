@@ -15,13 +15,6 @@ idf_component_register(
     "webhook_client.c"
     "webhook.c"
   INCLUDE_DIRS "."
-  EMBED_TXTFILES
-    "index.html"
-    "index.css"
-    "index.js"
-    "settings.html"
-  EMBED_FILES
-    "favicon.ico"
   PRIV_REQUIRES
     app_update
     esp_app_format
@@ -42,3 +35,28 @@ idf_component_register(
     soc
     usb
 )
+
+idf_build_get_property(python PYTHON)
+set(web_assets_dir "${CMAKE_CURRENT_BINARY_DIR}/web_assets")
+set(gzip_script "${CMAKE_CURRENT_SOURCE_DIR}/../tools/gzip_asset.py")
+
+set(WEB_GZIP_ASSETS
+  "index.html"
+  "index.css"
+  "index.js"
+  "settings.html"
+  "favicon.ico"
+)
+
+foreach(asset IN LISTS WEB_GZIP_ASSETS)
+  set(src_file "${CMAKE_CURRENT_SOURCE_DIR}/${asset}")
+  set(gz_file "${web_assets_dir}/${asset}.gz")
+  add_custom_command(
+    OUTPUT "${gz_file}"
+    COMMAND "${python}" "${gzip_script}" "${src_file}" "${gz_file}"
+    DEPENDS "${src_file}" "${gzip_script}"
+    COMMENT "Gzipping web asset ${asset}"
+    VERBATIM
+  )
+  target_add_binary_data(${COMPONENT_LIB} "${gz_file}" BINARY)
+endforeach()
