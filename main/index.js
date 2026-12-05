@@ -1283,6 +1283,13 @@
             });
         },
 
+        /* While the sheet is open, the page behind it takes no focus or input. */
+        setBackgroundInert(inert) {
+            document.querySelectorAll('.app-topbar, main').forEach((el) => {
+                el.inert = inert;
+            });
+        },
+
         open(preset, triggerEl) {
             if (!(preset >= 1 && preset <= 3)) {
                 return;
@@ -1299,6 +1306,7 @@
             sheet.querySelectorAll('.sheet-panel').forEach((panel) => {
                 panel.hidden = panel.getAttribute('data-panel') !== String(preset);
             });
+            this.setBackgroundInert(true);
             sheet.hidden = false;
             scrim.hidden = false;
             void sheet.offsetWidth; /* commit hidden=false before animating */
@@ -1315,6 +1323,7 @@
                 return;
             }
             this.openPreset = 0;
+            this.setBackgroundInert(false);
             const sheet = document.getElementById('presetSheet');
             const scrim = document.getElementById('presetSheetScrim');
             sheet.classList.remove('open');
