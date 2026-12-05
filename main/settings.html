@@ -2249,6 +2249,16 @@
                 return data;
             }
 
+            /* Fresh /api/ota/info reply, or null without a usable answer */
+            async function readOtaInfo() {
+                try {
+                    const info = await fetchOtaInfo();
+                    return info && info.ok ? info : null;
+                } catch (_e) {
+                    return null;
+                }
+            }
+
             function clearOtaRebootTimer() {
                 if (otaState.rebootPollTimer !== null) {
                     clearTimeout(otaState.rebootPollTimer);
@@ -2356,6 +2366,17 @@
                 syncOtaUi();
 
                 try {
+                    /* The relay state shown on the page can be stale: read it again and
+                     * leave the power mode unchanged when the amplifier is already off. */
+                    const current = await readOtaInfo();
+                    if (!current) {
+                        throw new Error('Could not read the amplifier state. Try again.');
+                    }
+                    if (!current.relay_on) {
+                        otaState.turningOff = false;
+                        syncOtaUi();
+                        return;
+                    }
                     const resp = await fetchWithTimeout(
                         '/api/power/off',
                         {
@@ -2393,17 +2414,17 @@
                     otaState.relayPollTimer = setTimeout(pollOff, 500);
                 } catch (err) {
                     otaState.turningOff = false;
-                    showOtaError((err && err.message) || 'Could not turn amplifier off.');
+                    showOtaError(
+                        err && err.name === 'AbortError'
+                            ? 'Amplifier did not respond in time. Try again.'
+                            : (err && err.message) || 'Could not turn amplifier off.'
+                    );
                     syncOtaUi();
                 }
             });
 
-            otaUploadBtn.addEventListener('click', () => {
+            otaUploadBtn.addEventListener('click', async () => {
                 if (otaState.isUploading || otaState.awaitingReboot || !otaState.selectedFile) return;
-                if (otaState.relayOn) {
-                    showOtaError('Turn amplifier OFF before uploading firmware.');
-                    return;
-                }
                 if (otaState.maxSize > 0 && otaState.selectedFile.size > otaState.maxSize) {
                     showOtaError('File exceeds OTA slot limit (' + formatKb(otaState.maxSize) + ').');
                     return;
@@ -2412,6 +2433,23 @@
                 clearOtaMessages();
                 otaState.isUploading = true;
                 syncOtaUi();
+                setOtaProgress(0, 'Checking amplifier state…');
+
+                /* The relay state shown on the page can be stale: read it again
+                 * before sending the image. */
+                const current = await readOtaInfo();
+                if (!current || current.relay_on) {
+                    otaState.isUploading = false;
+                    otaProgressWrap.classList.add('hidden');
+                    showOtaError(
+                        current
+                            ? 'Turn amplifier OFF before uploading firmware.'
+                            : 'Could not read the amplifier state. Try again.'
+                    );
+                    syncOtaUi();
+                    return;
+                }
+
                 setOtaProgress(0, 'Starting upload…');
 
                 const file = otaState.selectedFile;
@@ -2464,12 +2502,14 @@
                 xhr.onerror = () => {
                     otaState.isUploading = false;
                     showOtaError('Network error during firmware upload.');
+                    fetchOtaInfo().catch(() => {});
                     syncOtaUi();
                 };
 
                 xhr.ontimeout = () => {
                     otaState.isUploading = false;
                     showOtaError('Firmware upload timed out.');
+                    fetchOtaInfo().catch(() => {});
                     syncOtaUi();
                 };
 
