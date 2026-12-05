@@ -2335,15 +2335,6 @@
 
                 const checkBackOnline = async () => {
                     if (!otaState.awaitingReboot) return;
-                    if (Date.now() > deadline) {
-                        otaState.awaitingReboot = false;
-                        otaState.targetPartition = null;
-                        showOtaError(
-                            'Controller is taking longer than expected to reconnect. Reload this page to check status.'
-                        );
-                        syncOtaUi();
-                        return;
-                    }
                     try {
                         const info = await fetchOtaInfo();
                         if (info && info.ok) {
@@ -2375,28 +2366,37 @@
                                 return;
                             }
 
-                            /* Still inside pre-reboot window or OTA finalize: retry */
-                            if (inProgress || elapsedMs < 4000) {
-                                otaState.rebootPollTimer = setTimeout(checkBackOnline, 1500);
+                            /* Controller returned after reboot window on the previous slot (rollback) */
+                            if (!inProgress && elapsedMs >= 4000) {
+                                otaState.awaitingReboot = false;
+                                otaState.targetPartition = null;
+                                setOtaProgress(100, 'Rollback detected.');
+                                showOtaError(
+                                    'Controller restarted on ' +
+                                        (runningPart || 'previous partition') +
+                                        ' instead of ' +
+                                        (expectedPart || 'the new slot') +
+                                        ' (rollback occurred).'
+                                );
+                                syncOtaUi();
                                 return;
                             }
-
-                            /* Controller returned after reboot window on the previous slot (rollback) */
-                            otaState.awaitingReboot = false;
-                            otaState.targetPartition = null;
-                            setOtaProgress(100, 'Rollback detected.');
-                            showOtaError(
-                                'Controller restarted on ' +
-                                    (runningPart || 'previous partition') +
-                                    ' instead of ' +
-                                    (expectedPart || 'the new slot') +
-                                    ' (rollback occurred).'
-                            );
-                            syncOtaUi();
-                            return;
+                            /* Still inside pre-reboot window or OTA finalize: retry below */
                         }
                     } catch (_e) {
                         /* Expected while ESP32 is rebooting */
+                    }
+                    if (!otaState.awaitingReboot) return;
+                    /* The deadline is tested after the status request, so a tick that
+                     * fires late (suspended timers) still reads the controller once. */
+                    if (Date.now() > deadline) {
+                        otaState.awaitingReboot = false;
+                        otaState.targetPartition = null;
+                        showOtaError(
+                            'Controller is taking longer than expected to reconnect. Reload this page to check status.'
+                        );
+                        syncOtaUi();
+                        return;
                     }
                     otaState.rebootPollTimer = setTimeout(checkBackOnline, 1500);
                 };
