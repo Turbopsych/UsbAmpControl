@@ -1709,6 +1709,7 @@
                 }
 
                 networks.forEach((net) => {
+                    const isOpen = !(net.secure || Number(net.authmode) > 0);
                     const item = document.createElement('button');
                     item.type = 'button';
                     item.className = 'network-item' + (net.ssid === selectedSsid ? ' selected' : '');
@@ -1723,8 +1724,8 @@
                     meta.className = 'net-meta';
 
                     const pill = document.createElement('span');
-                    pill.className = 'lock-pill' + (net.open ? ' open' : '');
-                    pill.textContent = net.open ? 'Open' : 'WPA';
+                    pill.className = 'lock-pill' + (isOpen ? ' open' : '');
+                    pill.textContent = isOpen ? 'Open' : 'WPA';
 
                     meta.appendChild(pill);
                     meta.appendChild(createSignalBarsEl(Number(net.rssi) || -90));
@@ -1740,7 +1741,7 @@
                             el.classList.toggle('selected', active);
                             el.setAttribute('aria-selected', active ? 'true' : 'false');
                         });
-                        if (net.open) {
+                        if (isOpen) {
                             passwordInput.value = '';
                             securityHint.textContent = 'Open network selected — leave password empty.';
                         } else {
