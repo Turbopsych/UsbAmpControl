@@ -2026,14 +2026,17 @@
                 const norm = normalizeMdnsClient(mdnsInput.value);
                 mdnsPreviewUrl.textContent = 'http://' + (norm || currentHostname || 'amp') + '.local';
                 const changed = norm !== currentHostname;
-                mdnsSaveBtn.disabled = mdnsSaving || !changed || !isValidMdnsClient(norm);
+                const redirectPending = mdnsRedirectTimer !== null;
+                mdnsSaveBtn.disabled =
+                    mdnsSaving || redirectPending || !changed || !isValidMdnsClient(norm);
                 mdnsSaveBtn.textContent = mdnsSaving ? 'Saving…' : 'Save';
-                mdnsInput.disabled = mdnsSaving;
+                mdnsInput.disabled = mdnsSaving || redirectPending;
             }
 
             mdnsInput.addEventListener('input', () => {
                 mdnsDirty = true;
-                showMdnsError('');
+                mdnsErrorMsg.textContent = '';
+                mdnsErrorMsg.classList.add('hidden');
                 syncMdnsUi();
             });
 
@@ -2117,6 +2120,7 @@
                     if (shouldRedirect) {
                         mdnsRedirectTimer = setTimeout(() => {
                             mdnsRedirectTimer = null;
+                            syncMdnsUi();
                             window.location.href = newSettingsUrl;
                         }, 3000);
                     }
