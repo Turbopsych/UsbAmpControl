@@ -1026,12 +1026,12 @@
 
                 <div id="otaRelayWarning" class="alert-box alert-warn hidden" role="status">
                     <span>Turn amplifier OFF before uploading firmware so the reboot does not interrupt audio.</span>
-                    <span>&quot;Turn Amp Off&quot; sets Power Mode to <strong>Off</strong>. The amplifier then stays off, also after the update, until you select <strong>Auto (12V)</strong> on the Amp Control page.</span>
+                    <span>&quot;Turn Amp Off&quot; sets Power Mode to <strong>Off</strong>. The amplifier then stays off, also after the update, until you select <strong>Auto (12V)</strong> or <strong>Force On</strong> on the Amp Control page.</span>
                     <button type="button" id="otaTurnOffBtn" class="ota-turn-off-btn">Turn Amp Off</button>
                 </div>
 
                 <div id="otaModeNotice" class="alert-box alert-warn hidden" role="status">
-                    <span>Power Mode is <strong>Off</strong>: the amplifier ignores the 12V triggers until you select <strong>Auto (12V)</strong> on the Amp Control page.</span>
+                    <span>Power Mode is <strong>Off</strong>: the amplifier stays off and ignores 12V triggers until you select <strong>Auto (12V)</strong> or <strong>Force On</strong> on the Amp Control page.</span>
                 </div>
 
                 <div class="ota-file-row">
@@ -1413,6 +1413,8 @@
 
             let activeTab = 'settings';
             let lanFeaturesEnabled = false;
+            let pendingHashSync = false;
+            let replayHashOnUnlock = false;
 
             function tabFromHash() {
                 const raw = (window.location.hash || '').replace(/^#/, '').toLowerCase();
@@ -1426,9 +1428,13 @@
                 const options = opts || {};
                 const target = lanFeaturesEnabled && TAB_IDS.includes(nextTab) ? nextTab : 'settings';
                 const prev = activeTab;
+                pendingHashSync = false;
+                replayHashOnUnlock = false;
 
                 if (prev !== target) {
-                    if (prev === 'webhooks') {
+                    if (prev === 'settings') {
+                        cancelPendingUploadCheck();
+                    } else if (prev === 'webhooks') {
                         WebhookTab.onLeave();
                     } else if (prev === 'diagnostics') {
                         DiagTab.onLeave();
@@ -1466,7 +1472,12 @@
                 }
 
                 if (lanFeaturesEnabled && (prev !== target || options.forceEnter)) {
-                    if (target === 'settings' && !otaState.isUploading && !otaState.awaitingReboot) {
+                    if (
+                        target === 'settings' &&
+                        !otaState.isChecking &&
+                        !otaState.isUploading &&
+                        !otaState.awaitingReboot
+                    ) {
                         fetchOtaInfo().catch(() => {
                             otaState.online = false;
                             syncOtaUi();
@@ -1507,7 +1518,10 @@
 
             window.addEventListener('hashchange', () => {
                 if (!navLocked()) {
+                    pendingHashSync = false;
                     selectTab(tabFromHash(), { updateHash: false });
+                } else if (otaBusy()) {
+                    pendingHashSync = true;
                 }
             });
 
@@ -1882,6 +1896,10 @@
                 passwordInput.type = reveal ? 'text' : 'password';
                 togglePwBtn.textContent = reveal ? 'Hide' : 'Show';
                 togglePwBtn.setAttribute('aria-pressed', reveal ? 'true' : 'false');
+                togglePwBtn.setAttribute(
+                    'aria-label',
+                    reveal ? 'Hide Wi-Fi password' : 'Show Wi-Fi password'
+                );
             });
 
             ssidInput.addEventListener('input', () => {
@@ -2170,6 +2188,8 @@
                 online: false,
                 relayOn: false,
                 powerMode: null,
+                isChecking: false,
+                checkGen: 0,
                 isUploading: false,
                 awaitingReboot: false,
                 turningOff: false,
@@ -2192,6 +2212,33 @@
                 return !lanFeaturesEnabled || otaBusy();
             }
 
+            function cancelPendingUploadCheck() {
+                if (!otaState.isChecking) return;
+                otaState.checkGen++;
+                otaState.isChecking = false;
+                otaProgressWrap.classList.add('hidden');
+                syncOtaUi();
+            }
+
+            function reconcilePendingHash(replay) {
+                if (!pendingHashSync) return;
+                pendingHashSync = false;
+                if (!lanFeaturesEnabled) return;
+                if (replay) {
+                    selectTab(tabFromHash(), { updateHash: false });
+                    return;
+                }
+                const desiredHash = activeTab === 'settings' ? '' : '#' + activeTab;
+                if (window.location.hash !== desiredHash) {
+                    try {
+                        const newUrl = window.location.pathname + window.location.search + desiredHash;
+                        window.history.replaceState(null, '', newUrl);
+                    } catch (_) {
+                        /* ignore history errors on restricted browsers */
+                    }
+                }
+            }
+
             function syncNavLock() {
                 const busy = otaBusy();
                 TAB_IDS.forEach((id) => {
@@ -2206,6 +2253,9 @@
                 } else {
                     backToControlLink.removeAttribute('aria-disabled');
                     backToControlLink.removeAttribute('tabindex');
+                    const shouldReplay = replayHashOnUnlock;
+                    replayHashOnUnlock = false;
+                    reconcilePendingHash(shouldReplay);
                 }
             }
 
@@ -2249,26 +2299,29 @@
             }
 
             function syncOtaUi() {
-                const busy = otaState.isUploading || otaState.awaitingReboot;
+                const busy = otaBusy();
+                const actionBusy = busy || otaState.isChecking;
                 otaRelayWarning.classList.toggle('hidden', !otaState.relayOn);
                 otaModeNotice.classList.toggle(
                     'hidden',
                     otaState.relayOn || otaState.powerMode !== POWER_MODE_OFF
                 );
-                otaTurnOffBtn.disabled = busy || otaState.turningOff;
+                otaTurnOffBtn.disabled = actionBusy || otaState.turningOff;
                 otaTurnOffBtn.textContent = otaState.turningOff ? 'Turning Amp Off…' : 'Turn Amp Off';
-                otaFileInput.disabled = busy;
+                otaFileInput.disabled = actionBusy;
                 const fileOk =
                     otaState.selectedFile !== null &&
                     otaState.selectedFile.size > 0 &&
                     (otaState.maxSize === 0 || otaState.selectedFile.size <= otaState.maxSize);
                 otaUploadBtn.disabled =
-                    busy || !otaState.online || otaState.relayOn || otaState.turningOff || !fileOk;
-                otaUploadBtn.textContent = otaState.isUploading
-                    ? 'Uploading…'
-                    : otaState.awaitingReboot
-                        ? 'Rebooting…'
-                        : 'Upload & Flash';
+                    actionBusy || !otaState.online || otaState.relayOn || otaState.turningOff || !fileOk;
+                otaUploadBtn.textContent = otaState.isChecking
+                    ? 'Checking…'
+                    : otaState.isUploading
+                        ? 'Uploading…'
+                        : otaState.awaitingReboot
+                            ? 'Rebooting…'
+                            : 'Upload & Flash';
                 syncNavLock();
             }
 
@@ -2369,6 +2422,7 @@
                                         ' (' + (runningPart || expectedPart || 'updated slot') + ').'
                                 );
                                 fetchWifiStatus().catch(() => {});
+                                replayHashOnUnlock = true;
                                 syncOtaUi();
                                 return;
                             }
@@ -2420,7 +2474,7 @@
             });
 
             otaTurnOffBtn.addEventListener('click', async () => {
-                if (otaState.turningOff || otaState.isUploading || otaState.awaitingReboot) return;
+                if (otaState.turningOff || otaState.isChecking || otaBusy()) return;
                 otaState.turningOff = true;
                 clearOtaMessages();
                 clearOtaRelayTimer();
@@ -2485,22 +2539,33 @@
             });
 
             otaUploadBtn.addEventListener('click', async () => {
-                if (otaState.isUploading || otaState.awaitingReboot || !otaState.selectedFile) return;
+                if (otaState.isChecking || otaBusy() || !otaState.selectedFile) return;
                 if (otaState.maxSize > 0 && otaState.selectedFile.size > otaState.maxSize) {
                     showOtaError('File exceeds OTA slot limit (' + formatKb(otaState.maxSize) + ').');
                     return;
                 }
 
                 clearOtaMessages();
-                otaState.isUploading = true;
+                const myGen = ++otaState.checkGen;
+                otaState.isChecking = true;
                 syncOtaUi();
                 setOtaProgress(0, 'Checking amplifier state…');
 
                 /* The relay state shown on the page can be stale: read it again
-                 * before sending the image. */
+                 * before locking navigation or sending the image. */
                 const current = await readOtaInfo();
+                if (otaState.checkGen !== myGen) {
+                    return;
+                }
+                otaState.isChecking = false;
+
+                if (activeTab !== 'settings' || !lanFeaturesEnabled || !otaState.selectedFile) {
+                    otaProgressWrap.classList.add('hidden');
+                    syncOtaUi();
+                    return;
+                }
+
                 if (!current || current.relay_on) {
-                    otaState.isUploading = false;
                     otaProgressWrap.classList.add('hidden');
                     showOtaError(
                         current
@@ -2511,6 +2576,8 @@
                     return;
                 }
 
+                otaState.isUploading = true;
+                syncOtaUi();
                 setOtaProgress(0, 'Starting upload…');
 
                 const file = otaState.selectedFile;
@@ -3388,6 +3455,7 @@
                     document.visibilityState === 'visible' &&
                     lanFeaturesEnabled &&
                     activeTab === 'settings' &&
+                    !otaState.isChecking &&
                     !otaState.isUploading &&
                     !otaState.awaitingReboot
                 ) {
@@ -3399,6 +3467,8 @@
             backToControlLink.addEventListener('click', (ev) => {
                 if (otaBusy()) {
                     ev.preventDefault();
+                } else {
+                    cancelPendingUploadCheck();
                 }
             });
 
@@ -3406,6 +3476,8 @@
                 if (otaState.isUploading) {
                     ev.preventDefault();
                     ev.returnValue = '';
+                } else {
+                    cancelPendingUploadCheck();
                 }
             });
 

@@ -99,7 +99,7 @@ idf.py -p COMx flash monitor
 
 Once flashed with the two-slot OTA partition table, you can flash future builds over Wi-Fi without opening the enclosure (requires the amplifier relay to be **OFF** and the Setup SoftAP to be inactive):
 
-- **Web UI:** Open **`http://amp.local`** (or your custom hostname), tap the **Settings** gear icon, scroll to **Firmware Update** on the **Settings** tab (`/settings`), pick `build/usb_amp_control.bin`, and click **Upload & Flash**. If the amplifier is on, **Turn Amp Off** (`POST /api/power/off`) sets the persisted Power Mode to **Off**: the amplifier stays off after the update until **Auto (12V)** is selected on the Amp Control page (`/`).
+- **Web UI:** Open **`http://amp.local`** (or your custom hostname), tap the **Settings** gear icon, scroll to **Firmware Update** on the **Settings** tab (`/settings`), pick `build/usb_amp_control.bin`, and click **Upload & Flash**. If the amplifier is on, **Turn Amp Off** (`POST /api/power/off`) sets the persisted Power Mode to **Off**: the amplifier stays off after the update until **Auto (12V)** or **Force On** is selected on the Amp Control page (`/`).
 - **CLI (`curl`):**
   ```powershell
   curl.exe -X POST --data-binary "@build/usb_amp_control.bin" -H "Content-Type: application/octet-stream" http://amp.local/api/ota/upload
