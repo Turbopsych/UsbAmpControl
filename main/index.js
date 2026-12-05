@@ -663,13 +663,13 @@
         },
 
         syncSliderFill() {
-            /* Material track fill: CSS reads --p (0–100 %) for the active segment. */
+            /* Material track fill: CSS reads --f (0–1) for the active segment. */
             const slider = document.getElementById('volumeSlider');
             const min = parseFloat(slider.min);
             const max = parseFloat(slider.max);
             const val = parseFloat(slider.value);
-            const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
-            slider.style.setProperty('--p', `${Math.min(100, Math.max(0, pct))}%`);
+            const frac = max > min ? (val - min) / (max - min) : 0;
+            slider.style.setProperty('--f', String(Math.min(1, Math.max(0, frac))));
         },
 
         armVolumeEchoWindow() {

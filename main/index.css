@@ -607,7 +607,8 @@ body.connected .volumeValue.volume-positive {
 }
 
 input[type="range"] {
-    --p: 50%;
+    --f: 0.5;
+    --handle: var(--pri);
     -webkit-appearance: none;
     appearance: none;
     flex: 1;
@@ -622,7 +623,11 @@ input[type="range"] {
 input[type="range"]::-webkit-slider-runnable-track {
     height: 16px;
     border-radius: 8px;
-    background: linear-gradient(90deg, var(--pri) var(--p), var(--sec-c) var(--p));
+    background: linear-gradient(
+        90deg,
+        var(--handle) calc(14px + (100% - 28px) * var(--f)),
+        var(--sec-c) calc(14px + (100% - 28px) * var(--f))
+    );
 }
 
 input[type="range"]::-moz-range-track {
@@ -640,33 +645,37 @@ input[type="range"]::-moz-range-progress {
 input[type="range"]::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
-    width: 4px;
+    width: 28px;
     height: 44px;
     margin-top: -14px;
-    border-radius: 2px;
-    background: var(--pri);
-    box-shadow: 0 0 0 6px var(--sf2);
+    background: linear-gradient(
+        90deg,
+        var(--sf2) 12px,
+        var(--handle) 12px,
+        var(--handle) 16px,
+        var(--sf2) 16px
+    );
 }
 
 input[type="range"]::-moz-range-thumb {
-    width: 4px;
+    width: 28px;
     height: 44px;
     border: 0;
-    border-radius: 2px;
-    background: var(--pri);
-    box-shadow: 0 0 0 6px var(--sf2);
+    border-radius: 0;
+    background: linear-gradient(
+        90deg,
+        var(--sf2) 12px,
+        var(--handle) 12px,
+        var(--handle) 16px,
+        var(--sf2) 16px
+    );
 }
 
-input[type="range"].boost-unlocked::-webkit-slider-runnable-track {
-    background: linear-gradient(90deg, var(--ter) var(--p), var(--sec-c) var(--p));
+input[type="range"].boost-unlocked {
+    --handle: var(--ter);
 }
 
-input[type="range"].boost-unlocked::-moz-range-progress,
-input[type="range"].boost-unlocked::-moz-range-thumb {
-    background: var(--ter);
-}
-
-input[type="range"].boost-unlocked::-webkit-slider-thumb {
+input[type="range"].boost-unlocked::-moz-range-progress {
     background: var(--ter);
 }
 
