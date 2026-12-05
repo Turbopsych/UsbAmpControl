@@ -334,6 +334,10 @@
             font-size: 0.9rem;
         }
 
+        .status-retry-btn {
+            margin-top: 10px;
+        }
+
         .network-list {
             display: flex;
             flex-direction: column;
@@ -892,6 +896,7 @@
                     Changing or erasing Wi-Fi credentials is locked on LAN. Hold the physical
                     <strong>BOOT</strong> button for <strong>5 seconds</strong> to activate the Setup Hotspot.
                 </p>
+                <button type="button" id="statusRetryBtn" class="rescan-btn status-retry-btn hidden">Retry</button>
             </section>
 
             <div id="errorBanner" class="alert-box alert-error hidden" role="alert"></div>
@@ -1509,6 +1514,8 @@
             let pollTimer = null;
             let pollStartedMs = 0;
             let pollGen = 0;
+            let scanInFlight = false;
+            let statusLoading = false;
 
             const statusBadge = document.getElementById('statusBadge');
             const statusSummary = document.getElementById('statusSummary');
@@ -1545,6 +1552,7 @@
             const mdnsNewLink = document.getElementById('mdnsNewLink');
             const mdnsIpLink = document.getElementById('mdnsIpLink');
             const otaPanel = document.getElementById('otaPanel');
+            const statusRetryBtn = document.getElementById('statusRetryBtn');
 
             function showWifiError(msg) {
                 if (!msg) {
@@ -1595,6 +1603,7 @@
 
             function renderWifiStatus(st) {
                 if (!st) return;
+                statusRetryBtn.classList.add('hidden');
 
                 if (typeof st.mdns_host === 'string' && st.mdns_host.trim() !== '') {
                     lastMdnsHost = st.mdns_host.trim();
@@ -1761,6 +1770,8 @@
             }
 
             async function scanNetworks() {
+                if (scanInFlight) return;
+                scanInFlight = true;
                 rescanBtn.disabled = true;
                 rescanBtn.textContent = 'Scanning…';
                 networkList.textContent = '';
@@ -1783,6 +1794,7 @@
                     empty.textContent = (err && err.message) || 'Unable to scan Wi-Fi networks.';
                     networkList.appendChild(empty);
                 } finally {
+                    scanInFlight = false;
                     rescanBtn.disabled = false;
                     rescanBtn.textContent = 'Rescan';
                 }
@@ -3328,6 +3340,50 @@
              * 5. Page Bootstrap                                              *
              * ============================================================== */
 
+            async function loadInitialStatus() {
+                if (statusLoading) return;
+                statusLoading = true;
+                statusRetryBtn.classList.add('hidden');
+
+                const onLanHost = window.location.hostname !== '192.168.4.1';
+                let apActive = false;
+                let submitInProgress = false;
+                try {
+                    const st = await fetchWifiStatus();
+                    submitInProgress = isSubmitting;
+                    apActive = Boolean(st && st.ap_active);
+                    if (st && st.state === STATE_CONNECTING) {
+                        setWifiFormBusy(true, 'Connecting…');
+                        startConnectPolling();
+                    }
+                } catch (_e) {
+                    submitInProgress = isSubmitting;
+                    applyLanModeVisibility(false);
+                    statusBadge.className = 'badge badge-failed';
+                    statusBadge.textContent = 'Offline';
+                    statusSummary.textContent = 'Unable to reach controller API.';
+                    statusRetryBtn.classList.remove('hidden');
+                    backToControlLink.classList.toggle('hidden', !onLanHost);
+                    if (!onLanHost) {
+                        /* Setup AP host: onboarding stays usable without the status reply */
+                        apActive = true;
+                        scanPanel.classList.remove('hidden');
+                        wifiForm.classList.remove('hidden');
+                    }
+                } finally {
+                    statusLoading = false;
+                }
+
+                /* No scan on top of a connect attempt started from the form meanwhile */
+                if (apActive && !submitInProgress) {
+                    scanNetworks();
+                }
+            }
+
+            statusRetryBtn.addEventListener('click', () => {
+                loadInitialStatus();
+            });
+
             document.addEventListener('DOMContentLoaded', async () => {
                 WebhookTab.init();
                 DiagTab.init();
@@ -3351,24 +3407,7 @@
                     activeTab = initialHashTab;
                 }
 
-                let apActive = false;
-                try {
-                    const st = await fetchWifiStatus();
-                    apActive = Boolean(st && st.ap_active);
-                    if (st && st.state === STATE_CONNECTING) {
-                        setWifiFormBusy(true, 'Connecting…');
-                        startConnectPolling();
-                    }
-                } catch (_e) {
-                    applyLanModeVisibility(false);
-                    statusBadge.className = 'badge badge-failed';
-                    statusBadge.textContent = 'Offline';
-                    statusSummary.textContent = 'Unable to reach controller API.';
-                }
-
-                if (apActive) {
-                    scanNetworks();
-                }
+                await loadInitialStatus();
             });
         })();
     </script>
