@@ -168,8 +168,7 @@ summary:focus-visible {
 }
 
 .layout,
-.col,
-.subview {
+.col {
     display: grid;
     gap: 12px;
     min-width: 0;
@@ -178,6 +177,14 @@ summary:focus-visible {
 .subview {
     max-width: 560px;
     margin: 0 auto;
+}
+
+/* Router.switchView() shows a view with inline display:block, so a grid gap
+ * on .subview never applies: space the blocks with margins instead. */
+.subview > * + *,
+#abSetupView > * + *,
+#abxSetupView > * + * {
+    margin-top: 12px;
 }
 
 @media (min-width: 840px) {
