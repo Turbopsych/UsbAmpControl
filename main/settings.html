@@ -78,6 +78,11 @@
             color: #03dac6;
         }
 
+        .back-link.is-disabled {
+            pointer-events: none;
+            opacity: 0.5;
+        }
+
         /* Segmented 3-Tab Navigation Bar */
         .tab-bar {
             display: grid;
@@ -1475,8 +1480,13 @@
             TAB_IDS.forEach((id, idx) => {
                 const btn = tabButtons[id];
                 if (!btn) return;
-                btn.addEventListener('click', () => selectTab(id));
+                btn.addEventListener('click', () => {
+                    if (!navLocked()) {
+                        selectTab(id);
+                    }
+                });
                 btn.addEventListener('keydown', (ev) => {
+                    if (navLocked()) return;
                     if (ev.key === 'ArrowRight') {
                         ev.preventDefault();
                         selectTab(TAB_IDS[(idx + 1) % TAB_IDS.length], { focusTab: true });
@@ -1494,7 +1504,7 @@
             });
 
             window.addEventListener('hashchange', () => {
-                if (lanFeaturesEnabled) {
+                if (!navLocked()) {
                     selectTab(tabFromHash(), { updateHash: false });
                 }
             });
@@ -2161,6 +2171,33 @@
                 relayPollTimer: null,
             };
 
+            function otaBusy() {
+                return otaState.isUploading || otaState.awaitingReboot;
+            }
+
+            /* Tab clicks and hash changes are ignored until LAN mode is confirmed
+             * and while a firmware upload or reboot is in progress. */
+            function navLocked() {
+                return !lanFeaturesEnabled || otaBusy();
+            }
+
+            function syncNavLock() {
+                const busy = otaBusy();
+                TAB_IDS.forEach((id) => {
+                    if (tabButtons[id]) {
+                        tabButtons[id].disabled = busy;
+                    }
+                });
+                backToControlLink.classList.toggle('is-disabled', busy);
+                if (busy) {
+                    backToControlLink.setAttribute('aria-disabled', 'true');
+                    backToControlLink.tabIndex = -1;
+                } else {
+                    backToControlLink.removeAttribute('aria-disabled');
+                    backToControlLink.removeAttribute('tabindex');
+                }
+            }
+
             function formatKb(bytes) {
                 return (bytes / 1024).toFixed(1) + ' KB';
             }
@@ -2221,6 +2258,7 @@
                     : otaState.awaitingReboot
                         ? 'Rebooting…'
                         : 'Upload & Flash';
+                syncNavLock();
             }
 
             function applyOtaInfo(info) {
@@ -2772,6 +2810,7 @@
                 },
 
                 refresh(preserveDirty) {
+                    if (!lanFeaturesEnabled) return;
                     if (this.fetchAbortTimer !== null) {
                         clearTimeout(this.fetchAbortTimer);
                         this.fetchAbortTimer = null;
@@ -2907,6 +2946,7 @@
                 },
 
                 testHook(trigger, eventName) {
+                    if (!lanFeaturesEnabled) return;
                     const key = this.rowKey(trigger, eventName);
                     const testBtn = document.getElementById('webhookTest_' + key);
                     this.clearRowMsg(trigger, eventName);
@@ -3224,6 +3264,7 @@
                 },
 
                 refresh() {
+                    if (!lanFeaturesEnabled) return;
                     if (this.fetchAbortTimer !== null) {
                         clearTimeout(this.fetchAbortTimer);
                         this.fetchAbortTimer = null;
@@ -3333,6 +3374,20 @@
                     !otaState.awaitingReboot
                 ) {
                     fetchOtaInfo().catch(() => {});
+                }
+            });
+
+            /* Keep the page in place while a firmware image is being sent */
+            backToControlLink.addEventListener('click', (ev) => {
+                if (otaBusy()) {
+                    ev.preventDefault();
+                }
+            });
+
+            window.addEventListener('beforeunload', (ev) => {
+                if (otaState.isUploading) {
+                    ev.preventDefault();
+                    ev.returnValue = '';
                 }
             });
 
