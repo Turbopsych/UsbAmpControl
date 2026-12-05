@@ -235,22 +235,6 @@ summary:focus-visible {
     align-items: center;
 }
 
-.status-avatar {
-    width: 48px;
-    height: 48px;
-    border-radius: var(--r-m);
-    display: grid;
-    place-items: center;
-    background: var(--sf4);
-    color: var(--on-sfv);
-    flex: none;
-}
-
-body.connected .status-avatar {
-    background: var(--pri-c);
-    color: var(--on-pri-c);
-}
-
 .status-text {
     min-width: 0;
 }
@@ -263,29 +247,40 @@ body.connected .status-avatar {
 .status-badge {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 12px;
 }
 
+/* The dot is the state indicator: no tile or icon, so nothing here reads as a button. */
 .status-badge::before {
     content: "";
-    width: 10px;
-    height: 10px;
+    width: 12px;
+    height: 12px;
     border-radius: 50%;
     background: var(--ol);
+    box-shadow: 0 0 0 4px rgba(147, 143, 153, 0.2);
     flex: none;
 }
 
 .status-online::before {
     background: var(--ok);
-    box-shadow: 0 0 0 3px rgba(123, 216, 165, 0.25);
+    box-shadow: 0 0 0 4px rgba(123, 216, 165, 0.25);
 }
 
 .status-pending::before {
     background: var(--warn);
+    box-shadow: 0 0 0 4px rgba(245, 194, 107, 0.25);
+    animation: status-pulse 1.6s ease-in-out infinite;
 }
 
 .status-offline::before {
     background: var(--err);
+    box-shadow: 0 0 0 4px rgba(242, 184, 181, 0.25);
+}
+
+@keyframes status-pulse {
+    50% {
+        opacity: 0.45;
+    }
 }
 
 #systemStatusTimer {
@@ -1199,5 +1194,6 @@ input[type="range"].boost-unlocked::-moz-range-progress {
     *::before,
     *::after {
         transition: none !important;
+        animation: none !important;
     }
 }
