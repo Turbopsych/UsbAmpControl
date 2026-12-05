@@ -32,7 +32,23 @@ jobs:
                   tmp.flush()
                   subprocess.run(["node", "--check", tmp.name], check=True)
           '
-          python3 -m py_compile tools/analyze_hypex_pcap.py tools/diag_poll.py
+          python3 -m py_compile tools/analyze_hypex_pcap.py tools/diag_poll.py tools/gzip_asset.py
+          python3 -c '
+          import gzip, pathlib, subprocess, tempfile
+          assets = ["index.html", "index.css", "index.js", "settings.html", "favicon.ico"]
+          with tempfile.TemporaryDirectory() as tmp:
+              tmp_dir = pathlib.Path(tmp)
+              for name in assets:
+                  src = pathlib.Path("main") / name
+                  out1 = tmp_dir / "run1" / f"{name}.gz"
+                  out2 = tmp_dir / "run2" / f"{name}.gz"
+                  subprocess.run(["python3", "tools/gzip_asset.py", str(src), str(out1)], check=True)
+                  subprocess.run(["python3", "tools/gzip_asset.py", str(src), str(out2)], check=True)
+                  gz1, gz2 = out1.read_bytes(), out2.read_bytes()
+                  assert gz1 == gz2, f"Non-deterministic gzip output for {name}"
+                  assert gz1[:10] == b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff", f"Unexpected gzip header for {name}"
+                  assert gzip.decompress(gz1) == src.read_bytes(), f"Round-trip mismatch for {name}"
+          '
 
   esp32s3-firmware-build:
     name: ESP32-S3 Firmware Build (ESP-IDF v5.4.4)
