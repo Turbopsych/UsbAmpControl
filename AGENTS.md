@@ -29,5 +29,5 @@
 
 ## Git & Security
 - Repository: `origin` → `Turbopsych/UsbAmpControl` (public GitHub repository, branch `main`).
-- When the user replies with `lgtm` (or equivalent sign-off), commit the verified changes and push to `origin/main`.
+- **Branch & PR workflow:** Always work on a feature branch, commit verified changes, push the branch to `origin`, and open a pull request to `main` first (never push directly to `main`). Wait for CI to pass, and only merge the PR into `main` (marking it ready first if draft, and deleting the feature branch) when the user replies with `lgtm` (or equivalent sign-off).
 - **Never** commit any local `secrets.h`, real Wi-Fi SSIDs/passwords, private LAN IP addresses, packet captures (`captures/`), or generated directories (`build/`, `managed_components/`, `sdkconfig.old`).
