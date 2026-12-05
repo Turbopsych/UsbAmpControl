@@ -74,16 +74,16 @@ static esp_pm_lock_handle_t s_ota_cpu_lock = NULL;
 static esp_timer_handle_t s_ota_reboot_timer = NULL;
 static char s_asset_etag[20] = {0};
 
-extern const uint8_t index_html_start[] asm("_binary_index_html_start");
-extern const uint8_t index_html_end[] asm("_binary_index_html_end");
-extern const uint8_t index_css_start[] asm("_binary_index_css_start");
-extern const uint8_t index_css_end[] asm("_binary_index_css_end");
-extern const uint8_t index_js_start[] asm("_binary_index_js_start");
-extern const uint8_t index_js_end[] asm("_binary_index_js_end");
-extern const uint8_t favicon_ico_start[] asm("_binary_favicon_ico_start");
-extern const uint8_t favicon_ico_end[] asm("_binary_favicon_ico_end");
-extern const uint8_t settings_html_start[] asm("_binary_settings_html_start");
-extern const uint8_t settings_html_end[] asm("_binary_settings_html_end");
+extern const uint8_t index_html_gz_start[] asm("_binary_index_html_gz_start");
+extern const uint8_t index_html_gz_end[] asm("_binary_index_html_gz_end");
+extern const uint8_t index_css_gz_start[] asm("_binary_index_css_gz_start");
+extern const uint8_t index_css_gz_end[] asm("_binary_index_css_gz_end");
+extern const uint8_t index_js_gz_start[] asm("_binary_index_js_gz_start");
+extern const uint8_t index_js_gz_end[] asm("_binary_index_js_gz_end");
+extern const uint8_t favicon_ico_gz_start[] asm("_binary_favicon_ico_gz_start");
+extern const uint8_t favicon_ico_gz_end[] asm("_binary_favicon_ico_gz_end");
+extern const uint8_t settings_html_gz_start[] asm("_binary_settings_html_gz_start");
+extern const uint8_t settings_html_gz_end[] asm("_binary_settings_html_gz_end");
 
 /* ========================================================================== *
  * 1. Origin / Host Security, Memory Zeroing, & UTF-8 Validation Helpers      *
@@ -105,8 +105,9 @@ static esp_err_t send_json_error(httpd_req_t *req, const char *http_status,
 static esp_err_t send_json_error_closing(httpd_req_t *req,
                                          const char *http_status,
                                          const char *message);
-static esp_err_t send_etag_asset(httpd_req_t *req, const char *content_type,
-                                 const char *body, size_t body_len);
+static esp_err_t send_gzip_asset(httpd_req_t *req, const char *content_type,
+                                 const char *cache_control, bool use_etag,
+                                 const uint8_t *body, size_t body_len);
 
 static bool is_allowed_host_authority(const char *authority) {
   char sta_ip[20] = {0};
@@ -1253,16 +1254,17 @@ static esp_err_t settings_get_handler(httpd_req_t *req) {
         !is_allowed_host_authority(host_hdr)) {
       return send_captive_redirect(req);
     }
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    set_common_security_headers(req, "no-store");
-    return httpd_resp_send(req, (const char *)settings_html_start,
-                           settings_html_end - settings_html_start - 1);
+    return send_gzip_asset(
+        req, "text/html; charset=utf-8", "no-store", false,
+        settings_html_gz_start,
+        (size_t)(settings_html_gz_end - settings_html_gz_start));
   }
   power_control_notify_activity();
   wifi_manager_notify_client_activity();
-  return send_etag_asset(req, "text/html; charset=utf-8",
-                         (const char *)settings_html_start,
-                         (size_t)(settings_html_end - settings_html_start - 1));
+  return send_gzip_asset(
+      req, "text/html; charset=utf-8", "no-cache", true,
+      settings_html_gz_start,
+      (size_t)(settings_html_gz_end - settings_html_gz_start));
 }
 
 static esp_err_t captive_probe_get_handler(httpd_req_t *req) {
@@ -2297,10 +2299,12 @@ fail:
  * 6. Static Embedded Asset HTTP Handlers & Server Lifecycle                  *
  * ========================================================================== */
 
-static esp_err_t send_etag_asset(httpd_req_t *req, const char *content_type,
-                                 const char *body, size_t body_len) {
-  set_common_security_headers(req, "no-cache");
-  if (s_asset_etag[0] != '\0') {
+static esp_err_t send_gzip_asset(httpd_req_t *req, const char *content_type,
+                                 const char *cache_control, bool use_etag,
+                                 const uint8_t *body, size_t body_len) {
+  set_common_security_headers(req, cache_control);
+  (void)httpd_resp_set_hdr(req, "Vary", "Accept-Encoding");
+  if (use_etag && s_asset_etag[0] != '\0') {
     (void)httpd_resp_set_hdr(req, "ETag", s_asset_etag);
     char inm_hdr[64] = {0};
     if (httpd_req_get_hdr_value_str(req, "If-None-Match", inm_hdr,
@@ -2311,14 +2315,14 @@ static esp_err_t send_etag_asset(httpd_req_t *req, const char *content_type,
     }
   }
   httpd_resp_set_type(req, content_type);
-  return httpd_resp_send(req, body, (ssize_t)body_len);
+  (void)httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+  return httpd_resp_send(req, (const char *)body, (ssize_t)body_len);
 }
 
 static esp_err_t favicon_get_handler(httpd_req_t *req) {
-  httpd_resp_set_type(req, "image/x-icon");
-  set_common_security_headers(req, "public, max-age=86400");
-  return httpd_resp_send(req, (const char *)favicon_ico_start,
-                         favicon_ico_end - favicon_ico_start);
+  return send_gzip_asset(req, "image/x-icon", "public, max-age=86400", false,
+                         favicon_ico_gz_start,
+                         (size_t)(favicon_ico_gz_end - favicon_ico_gz_start));
 }
 
 static esp_err_t root_get_handler(httpd_req_t *req) {
@@ -2338,21 +2342,21 @@ static esp_err_t root_get_handler(httpd_req_t *req) {
 
   power_control_notify_activity();
   wifi_manager_notify_client_activity();
-  return send_etag_asset(req, "text/html; charset=utf-8",
-                         (const char *)index_html_start,
-                         (size_t)(index_html_end - index_html_start - 1));
+  return send_gzip_asset(req, "text/html; charset=utf-8", "no-cache", true,
+                         index_html_gz_start,
+                         (size_t)(index_html_gz_end - index_html_gz_start));
 }
 
 static esp_err_t root_css_get_handler(httpd_req_t *req) {
-  return send_etag_asset(req, "text/css; charset=utf-8",
-                         (const char *)index_css_start,
-                         (size_t)(index_css_end - index_css_start - 1));
+  return send_gzip_asset(req, "text/css; charset=utf-8", "no-cache", true,
+                         index_css_gz_start,
+                         (size_t)(index_css_gz_end - index_css_gz_start));
 }
 
 static esp_err_t root_js_get_handler(httpd_req_t *req) {
-  return send_etag_asset(req, "application/javascript; charset=utf-8",
-                         (const char *)index_js_start,
-                         (size_t)(index_js_end - index_js_start - 1));
+  return send_gzip_asset(req, "application/javascript; charset=utf-8",
+                         "no-cache", true, index_js_gz_start,
+                         (size_t)(index_js_gz_end - index_js_gz_start));
 }
 
 esp_err_t web_server_init(void) {
