@@ -945,8 +945,10 @@
                     <label for="passwordInput">Wi-Fi Password</label>
                     <div class="password-row">
                         <input type="password" id="passwordInput" name="password" maxlength="63"
-                            autocomplete="current-password" placeholder="Leave empty for open networks">
-                        <button type="button" id="togglePwBtn" class="toggle-pw-btn" aria-pressed="false">Show</button>
+                            autocomplete="current-password" autocapitalize="none" spellcheck="false"
+                            placeholder="Blank for open networks">
+                        <button type="button" id="togglePwBtn" class="toggle-pw-btn" aria-pressed="false"
+                            aria-label="Show Wi-Fi password">Show</button>
                     </div>
                     <span id="securityHint" class="field-hint">ESP32-S3 supports 2.4 GHz Wi-Fi networks (8–63 char WPA2/WPA3 password).</span>
                 </div>
@@ -1705,7 +1707,9 @@
                 } else if (apActive || st.state === STATE_AP_ACTIVE || st.state === STATE_IDLE) {
                     statusBadge.className = 'badge badge-ap';
                     statusBadge.textContent = 'Setup Mode';
-                    statusSummary.textContent = 'Select a 2.4 GHz Wi-Fi network below to connect your amplifier.';
+                    statusSummary.textContent = st.has_saved_creds && st.configured_ssid
+                        ? 'Saved network "' + st.configured_ssid + '" unreachable — select Wi-Fi below.'
+                        : 'No Wi-Fi configured yet — select your home 2.4 GHz network below.';
                 } else {
                     statusBadge.className = 'badge badge-ap';
                     statusBadge.textContent = 'Checking…';
@@ -1801,11 +1805,14 @@
                     networkList.textContent = '';
                     const empty = document.createElement('div');
                     empty.className = 'empty-state';
-                    empty.textContent = (err && err.message) || 'Unable to scan Wi-Fi networks.';
+                    empty.textContent =
+                        err && err.name === 'AbortError'
+                            ? 'Scan timed out. Tap Rescan or type your SSID manually.'
+                            : (err && err.message) || 'Unable to scan Wi-Fi networks.';
                     networkList.appendChild(empty);
                 } finally {
                     scanInFlight = false;
-                    rescanBtn.disabled = false;
+                    rescanBtn.disabled = isSubmitting;
                     rescanBtn.textContent = 'Rescan';
                 }
             }
