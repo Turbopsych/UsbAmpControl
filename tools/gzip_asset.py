@@ -6,6 +6,8 @@ the embedded filename and mtime fields and writing OS byte 0xFF (unknown), then
 verifies round-trip decompression before atomically replacing the target file.
 """
 
+from __future__ import annotations
+
 import argparse
 import gzip
 import io
