@@ -730,6 +730,7 @@ input[type="range"].boost-unlocked::-moz-range-progress {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
+    max-width: 100%;
 }
 
 .tag {
@@ -740,6 +741,9 @@ input[type="range"].boost-unlocked::-moz-range-progress {
     border-radius: 6px;
     background: var(--sf4);
     white-space: nowrap;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .tile-main.active .tag {
