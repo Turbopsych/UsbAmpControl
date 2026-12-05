@@ -29,7 +29,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command {
 
 ## Building & Embedded Web Assets
 `C:\dev\UsbAmpControl` builds directly in place (`build/`, `managed_components/`, `captures/`, and `secrets.h` are git-ignored):
-- `idf.py build` – Build firmware (`build/usb_amp_control.bin`) and re-embed `main/index.html`, `main/index.css`, `main/index.js`, `main/onboarding.html`, and `main/favicon.ico`
+- `idf.py build` – Build firmware (`build/usb_amp_control.bin`) and re-embed `main/index.html`, `main/index.css`, `main/index.js`, `main/settings.html`, and `main/favicon.ico`
 - `idf.py size` – Inspect flash and RAM footprint
 - `idf.py reconfigure` – Re-run CMake after `CMakeLists.txt` or `sdkconfig` changes
 - `idf.py fullclean` – Remove the `build/` directory for a clean rebuild

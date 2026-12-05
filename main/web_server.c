@@ -82,9 +82,8 @@ extern const uint8_t index_js_start[] asm("_binary_index_js_start");
 extern const uint8_t index_js_end[] asm("_binary_index_js_end");
 extern const uint8_t favicon_ico_start[] asm("_binary_favicon_ico_start");
 extern const uint8_t favicon_ico_end[] asm("_binary_favicon_ico_end");
-extern const uint8_t onboarding_html_start[] asm(
-    "_binary_onboarding_html_start");
-extern const uint8_t onboarding_html_end[] asm("_binary_onboarding_html_end");
+extern const uint8_t settings_html_start[] asm("_binary_settings_html_start");
+extern const uint8_t settings_html_end[] asm("_binary_settings_html_end");
 
 /* ========================================================================== *
  * 1. Origin / Host Security, Memory Zeroing, & UTF-8 Validation Helpers      *
@@ -106,6 +105,8 @@ static esp_err_t send_json_error(httpd_req_t *req, const char *http_status,
 static esp_err_t send_json_error_closing(httpd_req_t *req,
                                          const char *http_status,
                                          const char *message);
+static esp_err_t send_etag_asset(httpd_req_t *req, const char *content_type,
+                                 const char *body, size_t body_len);
 
 static bool is_allowed_host_authority(const char *authority) {
   char sta_ip[20] = {0};
@@ -1243,7 +1244,7 @@ static esp_err_t send_captive_redirect(httpd_req_t *req) {
   return httpd_resp_send(req, k_redirect_body, sizeof(k_redirect_body) - 1);
 }
 
-static esp_err_t setup_get_handler(httpd_req_t *req) {
+static esp_err_t settings_get_handler(httpd_req_t *req) {
   wifi_manager_notify_portal_activity();
   if (wifi_manager_is_ap_active()) {
     char host_hdr[96] = {0};
@@ -1252,11 +1253,16 @@ static esp_err_t setup_get_handler(httpd_req_t *req) {
         !is_allowed_host_authority(host_hdr)) {
       return send_captive_redirect(req);
     }
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    set_common_security_headers(req, "no-store");
+    return httpd_resp_send(req, (const char *)settings_html_start,
+                           settings_html_end - settings_html_start - 1);
   }
-  httpd_resp_set_type(req, "text/html; charset=utf-8");
-  set_common_security_headers(req, "no-store");
-  return httpd_resp_send(req, (const char *)onboarding_html_start,
-                         onboarding_html_end - onboarding_html_start - 1);
+  power_control_notify_activity();
+  wifi_manager_notify_client_activity();
+  return send_etag_asset(req, "text/html; charset=utf-8",
+                         (const char *)settings_html_start,
+                         (size_t)(settings_html_end - settings_html_start - 1));
 }
 
 static esp_err_t captive_probe_get_handler(httpd_req_t *req) {
@@ -1315,6 +1321,7 @@ static esp_err_t wifi_status_get_handler(httpd_req_t *req) {
   char mdns_host[WIFI_HOSTNAME_MAX_LEN + 8U] = {0};
   wifi_manager_get_hostname(hostname, sizeof(hostname));
   snprintf(mdns_host, sizeof(mdns_host), "%s.local", hostname);
+  cJSON_AddStringToObject(root, "hostname", hostname);
   cJSON_AddStringToObject(root, "mdns_host", mdns_host);
   cJSON_AddStringToObject(root, "fail_reason", safe_fail);
 
@@ -1563,6 +1570,7 @@ static esp_err_t ota_info_get_handler(httpd_req_t *req) {
   cJSON_AddNumberToObject(root, "max_size",
                           (next != NULL) ? (double)next->size : 0.0);
   cJSON_AddBoolToObject(root, "relay_on", power_control_is_powered_on());
+  cJSON_AddNumberToObject(root, "power_mode", (double)power_control_get_mode());
   cJSON_AddBoolToObject(root, "ota_in_progress",
                         web_server_is_ota_in_progress());
   return send_json_response(req, "200 OK", root);
@@ -1658,9 +1666,59 @@ static esp_err_t hostname_post_handler(httpd_req_t *req) {
   }
   char url[WIFI_HOSTNAME_MAX_LEN + 20U] = {0};
   snprintf(url, sizeof(url), "http://%s.local/", normalized);
+  char sta_ip[20] = {0};
+  (void)wifi_manager_get_ip_str(sta_ip, sizeof(sta_ip));
   cJSON_AddBoolToObject(resp, "ok", true);
   cJSON_AddStringToObject(resp, "hostname", normalized);
   cJSON_AddStringToObject(resp, "url", url);
+  cJSON_AddStringToObject(resp, "sta_ip", sta_ip);
+  return send_json_response(req, "200 OK", resp);
+}
+
+static esp_err_t power_off_post_handler(httpd_req_t *req) {
+  if (validate_lan_http_api_request(req, true) != ESP_OK) {
+    return ESP_FAIL;
+  }
+
+  char content_type[64] = {0};
+  if (httpd_req_get_hdr_value_str(req, "Content-Type", content_type,
+                                  sizeof(content_type)) != ESP_OK ||
+      strncasecmp(content_type, "application/json", 16) != 0) {
+    return send_json_error_closing(req, "400 Bad Request",
+                                   "Content-Type must be application/json.");
+  }
+
+  if (req->content_len > 64U) {
+    return send_json_error_closing(req, "400 Bad Request",
+                                   "Unexpected request body.");
+  }
+  if (req->content_len > 0U) {
+    char discard[65];
+    esp_err_t recv_err = recv_bounded_body(req, discard, 64U);
+    if (recv_err != ESP_OK) {
+      return send_json_error_closing(
+          req,
+          (recv_err == ESP_ERR_TIMEOUT) ? "408 Request Timeout"
+                                        : "400 Bad Request",
+          "Failed to read request body.");
+    }
+  }
+
+  esp_err_t err = power_control_set_mode(POWER_MODE_FORCE_OFF);
+  if (err != ESP_OK) {
+    return send_json_error(req, "500 Internal Server Error",
+                           "Failed to switch amplifier off.");
+  }
+
+  power_control_notify_activity();
+  wifi_manager_notify_client_activity();
+
+  cJSON *resp = cJSON_CreateObject();
+  if (resp == NULL) {
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                               "Out of memory");
+  }
+  cJSON_AddBoolToObject(resp, "ok", true);
   return send_json_response(req, "200 OK", resp);
 }
 
@@ -2280,10 +2338,9 @@ static esp_err_t root_get_handler(httpd_req_t *req) {
 
   power_control_notify_activity();
   wifi_manager_notify_client_activity();
-  httpd_resp_set_type(req, "text/html; charset=utf-8");
-  set_common_security_headers(req, "no-cache");
-  return httpd_resp_send(req, (const char *)index_html_start,
-                         index_html_end - index_html_start - 1);
+  return send_etag_asset(req, "text/html; charset=utf-8",
+                         (const char *)index_html_start,
+                         (size_t)(index_html_end - index_html_start - 1));
 }
 
 static esp_err_t root_css_get_handler(httpd_req_t *req) {
@@ -2370,7 +2427,11 @@ esp_err_t web_server_start(void) {
       {.uri = "/index.css", .method = HTTP_GET, .handler = root_css_get_handler},
       {.uri = "/index.js", .method = HTTP_GET, .handler = root_js_get_handler},
       {.uri = "/", .method = HTTP_GET, .handler = root_get_handler},
-      {.uri = "/setup", .method = HTTP_GET, .handler = setup_get_handler},
+      {.uri = "/settings", .method = HTTP_GET, .handler = settings_get_handler},
+      {.uri = "/setup", .method = HTTP_GET, .handler = settings_get_handler},
+      {.uri = "/api/power/off",
+       .method = HTTP_POST,
+       .handler = power_off_post_handler},
       {.uri = "/api/wifi/status",
        .method = HTTP_GET,
        .handler = wifi_status_get_handler},

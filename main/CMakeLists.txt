@@ -19,7 +19,7 @@ idf_component_register(
     "index.html"
     "index.css"
     "index.js"
-    "onboarding.html"
+    "settings.html"
   EMBED_FILES
     "favicon.ico"
   PRIV_REQUIRES
