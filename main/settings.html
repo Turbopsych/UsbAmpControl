@@ -4,159 +4,254 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#1e1e1e">
+    <meta name="theme-color" content="#141218">
+    <meta name="color-scheme" content="dark">
     <title>Settings — UsbAmpControl</title>
     <link rel="icon" href="/favicon.ico" type="image/x-icon">
     <style>
+        /* Material 3 (dark) – shares the palette of index.css. Inline on purpose:
+         * this page is also the Setup-AP captive portal and must stand alone. */
+        :root {
+            --pri: #d0bcff;
+            --on-pri: #381e72;
+            --sec-c: #4a4458;
+            --on-sec-c: #e8def8;
+            --sf: #141218;
+            --sf1: #1d1b20;
+            --sf2: #211f26;
+            --sf3: #2b2930;
+            --sf4: #36343b;
+            --on-sf: #e6e0e9;
+            --on-sfv: #cac4d0;
+            --ol: #938f99;
+            --olv: #49454f;
+            --err: #f2b8b5;
+            --on-err: #601410;
+            --err-c: #8c1d18;
+            --on-err-c: #f9dedc;
+            --ok: #7bd8a5;
+            --ok-c: #1e3a2b;
+            --on-ok-c: #c8f0d8;
+            --warn-c: #4a3a12;
+            --on-warn-c: #ffe2a8;
+            --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        }
+
         *,
         *::before,
         *::after {
             box-sizing: border-box;
         }
 
+        html,
         body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
-            background-color: #121212;
-            color: #e4e4e4;
-            display: flex;
-            justify-content: center;
-            align-items: flex-start;
+            margin: 0;
+            background: var(--sf);
+            color: var(--on-sf);
+            font: 400 14px/1.43 Roboto, system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
             min-height: 100vh;
             min-height: 100dvh;
+            padding-bottom: 24px;
+        }
+
+        .hidden,
+        [hidden] {
+            display: none !important;
+        }
+
+        .sprite {
+            position: absolute;
+            width: 0;
+            height: 0;
+            overflow: hidden;
+        }
+
+        svg.i {
+            width: 24px;
+            height: 24px;
+            fill: currentColor;
+            flex: none;
+        }
+
+        h1,
+        h2,
+        h3 {
             margin: 0;
-            padding: 12px 0 24px;
-        }
-
-        .container {
-            background-color: #1e1e1e;
-            padding: 16px;
-            border-radius: 12px;
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.55);
-            width: min(94%, 500px);
-            margin: auto 0;
-        }
-
-        .header-row {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 10px;
-            margin-bottom: 12px;
-        }
-
-        h1 {
-            margin: 0;
-            font-size: 1.25rem;
-            color: #cf9fff;
+            font-weight: 400;
         }
 
         h2 {
-            margin: 0;
-            font-size: 1.02rem;
-            color: #03dac6;
+            font-size: 16px;
+            font-weight: 500;
+            line-height: 24px;
         }
 
-        .back-link {
-            display: inline-flex;
+        a:focus-visible,
+        button:focus-visible,
+        input:focus-visible {
+            outline: 2px solid var(--pri);
+            outline-offset: 2px;
+        }
+
+        /* ---------- Top app bar & tabs ---------- */
+
+        .app-topbar {
+            display: flex;
             align-items: center;
-            min-height: 40px;
-            padding: 6px 12px;
-            border-radius: 6px;
-            border: 1px solid #4a4a4a;
-            background-color: #2a2a2a;
-            color: #e4e4e4;
+            gap: 4px;
+            max-width: 960px;
+            min-height: 64px;
+            margin: 0 auto;
+            padding: 8px 16px 8px 4px;
+        }
+
+        .app-title {
+            padding-left: 12px;
+            font-size: 22px;
+            line-height: 28px;
+        }
+
+        .icon-btn {
+            width: 48px;
+            height: 48px;
+            display: inline-grid;
+            place-items: center;
+            border-radius: 50%;
+            color: var(--on-sf);
             text-decoration: none;
-            font-size: 0.88rem;
-            font-weight: 600;
-            white-space: nowrap;
             touch-action: manipulation;
         }
 
-        .back-link:hover {
-            background-color: #383838;
-            border-color: #03dac6;
-            color: #03dac6;
+        .icon-btn:hover {
+            background: rgba(230, 224, 233, 0.08);
         }
 
         .back-link.is-disabled {
             pointer-events: none;
-            opacity: 0.5;
+            opacity: 0.38;
         }
 
-        /* Segmented 3-Tab Navigation Bar */
+        .container {
+            max-width: 960px;
+            margin: 0 auto;
+            padding: 0 12px;
+        }
+
         .tab-bar {
-            display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 6px;
-            padding: 4px;
-            margin-bottom: 14px;
-            background-color: #161616;
-            border: 1px solid #323232;
-            border-radius: 8px;
+            position: sticky;
+            top: 0;
+            z-index: 2;
+            display: flex;
+            margin: 0 -12px 16px;
+            padding: 0 12px;
+            background: var(--sf);
+            border-bottom: 1px solid var(--olv);
         }
 
         .tab-btn {
-            min-height: 40px;
-            padding: 8px 6px;
-            border-radius: 6px;
-            border: 1px solid transparent;
-            background-color: transparent;
-            color: #bdbdbd;
-            font-size: 0.9rem;
-            font-weight: 600;
+            flex: 1 1 0;
+            max-width: 200px;
+            min-height: 48px;
+            padding: 0 12px;
+            border: 0;
+            border-radius: 0;
+            background: none;
+            color: var(--on-sfv);
+            font: inherit;
+            font-weight: 500;
+            position: relative;
             cursor: pointer;
             touch-action: manipulation;
-            transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
         }
 
         .tab-btn:hover:not(:disabled) {
-            background-color: #262626;
-            border-color: #424242;
-            color: #f0f0f0;
+            background: rgba(230, 224, 233, 0.08);
         }
 
         .tab-btn[aria-selected="true"] {
-            background-color: #2c203c;
-            border-color: #bb86fc;
-            color: #ffffff;
+            color: var(--pri);
         }
 
-        .tab-panel {
-            display: block;
+        .tab-btn[aria-selected="true"]::after {
+            content: "";
+            position: absolute;
+            left: 50%;
+            bottom: 0;
+            width: min(72px, 80%);
+            height: 3px;
+            border-radius: 3px 3px 0 0;
+            background: var(--pri);
+            transform: translateX(-50%);
         }
 
-        .tab-panel[hidden] {
-            display: none;
+        .tab-btn:disabled {
+            opacity: 0.38;
+            cursor: not-allowed;
         }
 
         .tab-top-actions {
             display: flex;
             align-items: center;
             justify-content: space-between;
-            gap: 10px;
+            gap: 12px;
             margin-bottom: 12px;
         }
 
-        .tab-top-actions .refresh-btn {
-            width: auto;
-            min-width: 96px;
-            padding: 8px 14px;
-            font-size: 0.9rem;
+        /* ---------- Layout: single column, wide grids for Webhooks & Diagnostics ---------- */
+
+        #panelSettings {
+            max-width: 640px;
+            margin: 0 auto;
         }
 
         .panel {
-            margin-bottom: 14px;
-            padding: 14px;
-            border: 1px solid #343434;
-            border-radius: 8px;
-            background-color: #232323;
+            margin: 0 0 12px;
+            padding: 16px;
+            border: 0;
+            border-radius: 16px;
+            background: var(--sf1);
         }
 
-        .panel:last-child {
-            margin-bottom: 0;
+        @media (min-width: 840px) {
+            #panelWebhooks:not([hidden]) {
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+                gap: 12px;
+                align-items: start;
+            }
+
+            #panelWebhooks .panel {
+                margin: 0;
+            }
+
+            #panelWebhooks .tab-top-actions,
+            #webhookErrorMsg {
+                grid-column: 1 / -1;
+                margin-bottom: 0;
+            }
+
+            /* Diagnostics cards differ in height: flow them as masonry columns */
+            #panelDiagnostics {
+                columns: 3 280px;
+                column-gap: 12px;
+            }
+
+            #panelDiagnostics .tab-top-actions,
+            #diagErrorMsg {
+                column-span: all;
+            }
+
+            #panelDiagnostics .panel {
+                break-inside: avoid;
+            }
         }
 
-        .status-top {
+        .status-top,
+        .section-header {
             display: flex;
             flex-wrap: wrap;
             justify-content: space-between;
@@ -165,250 +260,311 @@
             margin-bottom: 8px;
         }
 
-        .section-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 8px;
-            margin-bottom: 10px;
-        }
+        /* ---------- Badges (assist-chip look) ---------- */
 
         .badge {
             display: inline-flex;
             align-items: center;
-            padding: 4px 10px;
-            border-radius: 999px;
-            font-size: 0.84rem;
-            font-weight: 700;
+            gap: 6px;
+            height: 28px;
+            padding: 0 12px;
+            border-radius: 8px;
+            font-size: 13px;
+            font-weight: 500;
+            background: var(--sec-c);
+            color: var(--on-sec-c);
         }
 
-        .badge-ap {
-            background-color: #312344;
-            color: #dfbeff;
-            border: 1px solid #7952a8;
+        .badge::before {
+            content: "";
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: currentColor;
         }
 
         .badge-connecting {
-            background-color: #3b3019;
-            color: #ffd37a;
-            border: 1px solid #8a6d2f;
+            background: var(--warn-c);
+            color: var(--on-warn-c);
         }
 
         .badge-connected {
-            background-color: #143832;
-            color: #5ef2df;
-            border: 1px solid #1f7a6d;
+            background: var(--ok-c);
+            color: var(--on-ok-c);
+        }
+
+        .badge-connected::before {
+            background: var(--ok);
         }
 
         .badge-failed {
-            background-color: #3a2327;
-            color: #ff9aa8;
-            border: 1px solid #8c3d4b;
+            background: var(--err-c);
+            color: var(--on-err-c);
+        }
+
+        #otaSlotBadge::before {
+            display: none;
         }
 
         .meta-line {
-            font-size: 0.9rem;
-            color: #c6c6c6;
             margin: 4px 0 0;
+            color: var(--on-sfv);
             word-break: break-word;
-            line-height: 1.4;
         }
 
         .meta-line strong {
-            color: #f0f0f0;
+            color: var(--on-sf);
+            font-weight: 500;
         }
 
         .lock-note {
-            margin: 10px 0 0;
-            padding-top: 9px;
-            border-top: 1px solid #323232;
-            font-size: 0.82rem;
-            color: #a8a8a8;
-            line-height: 1.4;
+            margin: 12px 0 0;
+            padding-top: 12px;
+            border-top: 1px solid var(--olv);
+            font-size: 13px;
+            color: var(--on-sfv);
         }
+
+        /* ---------- Alerts ---------- */
 
         .alert-box {
             margin: 0 0 12px;
-            padding: 10px 12px;
-            border-radius: 8px;
-            font-size: 0.9rem;
-            line-height: 1.4;
+            padding: 12px 16px;
+            border-radius: 12px;
         }
 
         .alert-error {
-            background-color: #3b1d23;
-            border: 1px solid #a8485a;
-            color: #ffb3c0;
-            font-weight: 600;
+            background: var(--err-c);
+            color: var(--on-err-c);
         }
 
         .alert-warn {
-            background-color: #362c18;
-            border: 1px solid #7d632c;
-            color: #ffd88a;
             display: flex;
             flex-direction: column;
             gap: 8px;
+            background: var(--warn-c);
+            color: var(--on-warn-c);
         }
 
         .alert-success {
-            background-color: #13332d;
-            border: 1px solid #228b7b;
-            color: #d7fff9;
+            background: var(--ok-c);
+            color: var(--on-ok-c);
+        }
+
+        .alert-success .meta-line {
+            color: var(--on-ok-c);
         }
 
         .alert-success h3 {
-            margin: 0 0 6px;
-            color: #5ef2df;
-            font-size: 0.98rem;
+            margin: 0 0 4px;
+            font-size: 16px;
+            font-weight: 500;
         }
 
         .success-links {
             display: flex;
             flex-direction: column;
             gap: 8px;
-            margin-top: 10px;
+            margin-top: 12px;
         }
 
         .link-btn {
             display: flex;
             align-items: center;
             justify-content: center;
-            min-height: 44px;
-            padding: 10px 12px;
-            border-radius: 6px;
+            min-height: 48px;
+            padding: 8px 24px;
+            border-radius: 24px;
             text-decoration: none;
-            font-weight: 700;
-            font-size: 0.92rem;
-            word-break: break-all;
+            font-weight: 500;
             text-align: center;
+            overflow-wrap: anywhere;
         }
 
         .link-btn-primary {
-            background-color: #03dac6;
-            color: #121212;
+            background: var(--pri);
+            color: var(--on-pri);
         }
 
         .link-btn-secondary {
-            background-color: #292929;
-            border: 1px solid #555;
-            color: #e4e4e4;
+            border: 1px solid var(--ol);
+            color: var(--on-ok-c);
         }
 
-        button,
-        input[type="text"],
-        input[type="password"] {
-            font-family: inherit;
-            font-size: 0.96rem;
-            border-radius: 6px;
-            min-height: 44px;
-        }
+        /* ---------- Buttons: default = outlined, primary = filled ---------- */
 
         button {
+            min-height: 40px;
+            padding: 0 20px;
+            border: 1px solid var(--ol);
+            border-radius: 20px;
+            background: transparent;
+            color: var(--pri);
+            font: inherit;
+            font-weight: 500;
             cursor: pointer;
-            border: 1px solid #555;
-            background-color: #303030;
-            color: #f0f0f0;
-            padding: 10px 14px;
-            font-weight: 600;
             touch-action: manipulation;
         }
 
         button:hover:not(:disabled) {
-            background-color: #3e3e3e;
-            border-color: #787878;
+            background: rgba(208, 188, 255, 0.08);
         }
 
         button:disabled {
-            background-color: #252525;
-            border-color: #3a3a3a;
-            color: #8a8a8a;
+            opacity: 0.38;
             cursor: not-allowed;
         }
 
-        button:focus-visible,
-        input:focus-visible,
-        a:focus-visible {
-            outline: 2px solid #03dac6;
-            outline-offset: 2px;
+        .primary-btn,
+        .mdns-save-btn {
+            min-height: 48px;
+            border: 0;
+            border-radius: 24px;
+            background: var(--pri);
+            color: var(--on-pri);
+            font-size: 15px;
         }
 
-        .rescan-btn {
+        .primary-btn {
+            width: 100%;
+        }
+
+        .primary-btn:hover:not(:disabled),
+        .mdns-save-btn:hover:not(:disabled) {
+            background: var(--pri);
+            filter: brightness(1.08);
+        }
+
+        .primary-btn:disabled,
+        .mdns-save-btn:disabled {
+            opacity: 1;
+            background: rgba(230, 224, 233, 0.12);
+            color: rgba(230, 224, 233, 0.38);
+        }
+
+        .tab-top-actions .refresh-btn {
             width: auto;
-            padding: 8px 12px;
-            font-size: 0.9rem;
+            min-height: 40px;
+            padding: 0 24px;
+            background: var(--sec-c);
+            color: var(--on-sec-c);
+            font-size: 14px;
         }
 
         .status-retry-btn {
-            margin-top: 10px;
+            margin-top: 12px;
         }
+
+        .danger-zone {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .danger-btn {
+            width: 100%;
+            min-height: 48px;
+            border-radius: 24px;
+            border-color: var(--err);
+            color: var(--err);
+        }
+
+        .danger-btn:hover:not(:disabled) {
+            background: rgba(242, 184, 181, 0.08);
+        }
+
+        .confirm-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+        }
+
+        .confirm-row button {
+            min-height: 48px;
+            border-radius: 24px;
+        }
+
+        .confirm-danger-btn,
+        .ota-turn-off-btn {
+            border: 0;
+            background: var(--err);
+            color: var(--on-err);
+        }
+
+        .confirm-danger-btn:hover:not(:disabled),
+        .ota-turn-off-btn:hover:not(:disabled) {
+            background: var(--err);
+            filter: brightness(1.08);
+        }
+
+        .ota-turn-off-btn {
+            width: 100%;
+        }
+
+        /* ---------- Wi-Fi network list ---------- */
 
         .network-list {
             display: flex;
             flex-direction: column;
-            gap: 6px;
-            max-height: 256px;
+            max-height: 288px;
             overflow-y: auto;
-            padding-right: 2px;
+            margin: 0 -8px;
         }
 
         .network-item {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            gap: 10px;
+            gap: 12px;
             width: 100%;
-            min-height: 48px;
-            padding: 9px 12px;
-            background-color: #191919;
-            border: 1px solid #383838;
-            border-radius: 6px;
+            min-height: 56px;
+            padding: 8px;
+            border: 0;
+            border-radius: 12px;
+            background: none;
+            color: var(--on-sf);
+            font-size: 16px;
+            font-weight: 400;
             text-align: left;
-            font-weight: 600;
-            color: #ececec;
         }
 
         .network-item:hover:not(:disabled) {
-            background-color: #272727;
-            border-color: #5e5e5e;
+            background: rgba(230, 224, 233, 0.08);
         }
 
-        .network-item.selected {
-            background-color: #2c203c;
-            border-color: #bb86fc;
-            color: #ffffff;
+        .network-item.selected,
+        .network-item.selected:hover {
+            background: var(--sec-c);
+            color: var(--on-sec-c);
         }
 
         .net-ssid {
+            flex: 1 1 auto;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
-            flex: 1 1 auto;
         }
 
         .net-meta {
             display: inline-flex;
             align-items: center;
-            gap: 8px;
+            gap: 10px;
             flex-shrink: 0;
-            font-size: 0.8rem;
-            color: #b8b8b8;
         }
 
         .lock-pill {
-            padding: 2px 6px;
-            border-radius: 4px;
-            font-size: 0.75rem;
-            font-weight: 700;
-            background-color: #2c2c2c;
-            border: 1px solid #484848;
-            color: #cfcfcf;
+            padding: 0 6px;
+            border-radius: 6px;
+            font-size: 11px;
+            font-weight: 500;
+            line-height: 18px;
+            background: var(--sf4);
+            color: var(--on-sfv);
         }
 
         .lock-pill.open {
-            background-color: #1e3328;
-            border-color: #36694e;
-            color: #9be7bd;
+            background: var(--ok-c);
+            color: var(--on-ok-c);
         }
 
         .signal-bars {
@@ -421,65 +577,79 @@
 
         .signal-bar {
             width: 3px;
-            background-color: #444;
             border-radius: 1px;
+            background: var(--olv);
         }
 
         .signal-bar.active {
-            background-color: #03dac6;
+            background: var(--pri);
         }
 
         .empty-state {
-            padding: 14px 10px;
+            margin: 0 8px;
+            padding: 16px 12px;
+            border: 1px dashed var(--olv);
+            border-radius: 12px;
             text-align: center;
-            color: #adadad;
-            font-size: 0.92rem;
-            background-color: #1a1a1a;
-            border-radius: 6px;
-            border: 1px dashed #3a3a3a;
+            color: var(--on-sfv);
         }
 
+        /* ---------- Text fields (outlined) ---------- */
+
         .field-group {
-            margin-bottom: 12px;
+            margin-bottom: 16px;
         }
 
         label {
             display: block;
-            font-size: 0.92rem;
-            font-weight: 600;
-            margin-bottom: 6px;
-            color: #e4e4e4;
+            margin-bottom: 4px;
+            font-size: 12px;
+            font-weight: 500;
+            color: var(--on-sfv);
         }
 
         .field-hint {
             display: block;
-            font-size: 0.82rem;
-            color: #b0b0b0;
             margin-top: 4px;
-            line-height: 1.35;
+            font-size: 12px;
+            color: var(--on-sfv);
+        }
+
+        .field-hint strong {
+            color: var(--on-sf);
+            font-weight: 500;
         }
 
         .field-caption {
             display: block;
-            font-size: 0.78rem;
-            font-weight: 700;
-            letter-spacing: 0.04em;
-            text-transform: uppercase;
-            color: #a8a8a8;
+            font-size: 12px;
+            font-weight: 500;
+            letter-spacing: 0.5px;
+            color: var(--on-sfv);
         }
 
         input[type="text"],
         input[type="password"] {
             width: 100%;
-            padding: 10px 12px;
-            background-color: #161616;
-            color: #f0f0f0;
-            border: 1px solid #555;
+            height: 48px;
+            padding: 0 12px;
+            border: 1px solid var(--ol);
+            border-radius: 4px;
+            background: transparent;
+            color: var(--on-sf);
+            font: inherit;
+            font-size: 16px;
         }
 
         input[type="text"]:focus,
         input[type="password"]:focus {
-            border-color: #03dac6;
+            outline: none;
+            border-color: var(--pri);
+            box-shadow: inset 0 0 0 1px var(--pri);
+        }
+
+        input:disabled {
+            opacity: 0.38;
         }
 
         .password-row {
@@ -491,63 +661,16 @@
 
         .toggle-pw-btn {
             min-width: 72px;
-            padding: 10px 12px;
-            font-size: 0.9rem;
+            min-height: 48px;
+            border-radius: 24px;
         }
 
-        .primary-btn {
-            width: 100%;
-            background-color: #03dac6;
-            border-color: #03dac6;
-            color: #121212;
-            font-weight: 700;
-            font-size: 1rem;
-        }
+        /* ---------- Key-value lists (OTA & Diagnostics) ---------- */
 
-        .primary-btn:hover:not(:disabled) {
-            background-color: #2ce8d6;
-            border-color: #2ce8d6;
-        }
-
-        .danger-zone {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-
-        .danger-btn {
-            width: 100%;
-            background-color: #382025;
-            border-color: #8c4351;
-            color: #ffadb9;
-        }
-
-        .danger-btn:hover:not(:disabled) {
-            background-color: #4a282f;
-        }
-
-        .confirm-row {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 8px;
-        }
-
-        .confirm-danger-btn {
-            background-color: #cf6679;
-            border-color: #cf6679;
-            color: #121212;
-            font-weight: 700;
-        }
-
-        /* Key-Value Grids (OTA & Diagnostics) */
         .info-grid {
-            margin: 10px 0 0;
-            padding: 9px 11px;
-            border-radius: 6px;
-            background-color: #191919;
-            border: 1px solid #343434;
+            margin: 4px 0 0;
+            padding: 0;
             display: grid;
-            gap: 4px;
         }
 
         .info-grid.has-bottom-gap {
@@ -558,27 +681,30 @@
             display: flex;
             justify-content: space-between;
             align-items: baseline;
-            gap: 12px;
-            font-size: 0.88rem;
-            line-height: 1.35;
+            gap: 16px;
+            padding: 8px 0;
+            border-bottom: 1px solid var(--olv);
+        }
+
+        .info-row:last-child {
+            border-bottom: 0;
         }
 
         .info-row dt {
-            color: #b0b0b0;
-            font-weight: 500;
-            white-space: nowrap;
             flex-shrink: 0;
+            color: var(--on-sfv);
+            white-space: nowrap;
         }
 
         .info-row dd {
             margin: 0;
-            color: #eaeaea;
-            font-weight: 600;
+            min-width: 0;
             text-align: right;
+            font-weight: 500;
+            font-variant-numeric: tabular-nums;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
-            font-variant-numeric: tabular-nums;
         }
 
         .info-row dd.wrap-val {
@@ -586,7 +712,8 @@
             word-break: break-word;
         }
 
-        /* Device Hostname (mDNS) Section */
+        /* ---------- Device name (mDNS) ---------- */
+
         .mdns-row {
             display: grid;
             grid-template-columns: minmax(0, 1fr) auto;
@@ -598,141 +725,124 @@
         .mdns-input-wrap {
             display: flex;
             align-items: stretch;
-            border: 1px solid #555;
-            border-radius: 6px;
-            background-color: #161616;
+            border: 1px solid var(--ol);
+            border-radius: 4px;
             overflow: hidden;
         }
 
         .mdns-input-wrap:focus-within {
-            border-color: #03dac6;
+            border-color: var(--pri);
+            box-shadow: inset 0 0 0 1px var(--pri);
         }
 
-        .mdns-input-wrap input[type="text"] {
-            border: none;
-            border-radius: 0;
-            background-color: transparent;
-            min-width: 0;
-            flex: 1 1 auto;
-        }
-
+        .mdns-input-wrap input[type="text"],
         .mdns-input-wrap input[type="text"]:focus {
-            outline: none;
+            flex: 1 1 auto;
+            min-width: 0;
+            border: 0;
+            border-radius: 0;
+            box-shadow: none;
         }
 
         .mdns-suffix {
             display: inline-flex;
             align-items: center;
-            padding: 0 10px;
-            background-color: #202020;
-            border-left: 1px solid #383838;
-            color: #9e9e9e;
-            font-size: 0.9rem;
-            font-weight: 600;
+            padding: 0 12px 0 0;
+            color: var(--on-sfv);
+            font-size: 16px;
             user-select: none;
         }
 
         .mdns-save-btn {
-            min-width: 78px;
-            background-color: #03dac6;
-            border-color: #03dac6;
-            color: #121212;
-            font-weight: 700;
-        }
-
-        .mdns-save-btn:hover:not(:disabled) {
-            background-color: #2ce8d6;
-            border-color: #2ce8d6;
+            min-width: 88px;
         }
 
         .mdns-msg {
-            margin: 10px 0 0;
+            margin: 12px 0 0;
         }
 
-        /* Firmware / OTA Section */
-        .ota-turn-off-btn {
-            width: 100%;
-            min-height: 40px;
-            padding: 8px 12px;
-            font-size: 0.9rem;
-            font-weight: 700;
-            background-color: #cf6679;
-            border-color: #cf6679;
-            color: #121212;
-        }
-
-        .ota-turn-off-btn:hover:not(:disabled) {
-            background-color: #dc7b8d;
-            border-color: #dc7b8d;
-        }
+        /* ---------- Firmware update ---------- */
 
         .ota-file-row {
-            margin-bottom: 6px;
+            margin-bottom: 4px;
         }
 
         .ota-file-row input[type="file"] {
             width: 100%;
-            padding: 9px;
-            border-radius: 6px;
-            border: 1px dashed #555;
-            background-color: #191919;
-            color: #d8d8d8;
-            font-size: 0.9rem;
+            padding: 8px;
+            border: 1px dashed var(--ol);
+            border-radius: 12px;
+            background: transparent;
+            color: var(--on-sfv);
+            font: inherit;
+        }
+
+        .ota-file-row input[type="file"]::file-selector-button {
+            margin-right: 12px;
+            min-height: 40px;
+            padding: 0 16px;
+            border: 0;
+            border-radius: 20px;
+            background: var(--sec-c);
+            color: var(--on-sec-c);
+            font: inherit;
+            font-weight: 500;
+            cursor: pointer;
         }
 
         .ota-progress-wrap {
-            margin: 10px 0 12px;
+            margin: 12px 0;
         }
 
         .ota-progress-track {
             width: 100%;
-            height: 10px;
-            background-color: #2a2a2a;
-            border-radius: 999px;
+            height: 4px;
+            border-radius: 2px;
+            background: var(--sec-c);
             overflow: hidden;
-            border: 1px solid #424242;
         }
 
         .ota-progress-bar {
             height: 100%;
-            background-color: #03dac6;
+            border-radius: 2px;
+            background: var(--pri);
             transition: width 0.12s linear;
         }
 
         .ota-status-text {
-            margin: 6px 0 0;
-            font-size: 0.85rem;
-            color: #cfcfcf;
+            margin: 8px 0 0;
+            font-size: 13px;
+            color: var(--on-sfv);
             font-variant-numeric: tabular-nums;
         }
 
         .ota-msg {
-            margin: 10px 0 12px;
+            margin: 12px 0;
         }
 
         .ota-actions {
-            margin-top: 12px;
+            margin-top: 16px;
         }
 
-        /* Trigger Webhooks Tab */
+        /* ---------- Trigger webhooks ---------- */
+
         .webhook-stats {
             margin: 0;
-            color: #b0b0b0;
-            font-size: 0.84rem;
+            color: var(--on-sfv);
+            font-size: 13px;
             font-variant-numeric: tabular-nums;
             text-align: right;
         }
 
         .webhook-row {
-            padding-top: 10px;
-            margin-top: 10px;
-            border-top: 1px solid #323232;
+            margin-top: 12px;
+            padding-top: 12px;
+            border-top: 1px solid var(--olv);
         }
 
         .webhook-row:first-of-type {
             padding-top: 0;
-            margin-top: 10px;
-            border-top: none;
+            border-top: 0;
         }
 
         .webhook-row-head {
@@ -740,42 +850,79 @@
             align-items: center;
             justify-content: space-between;
             gap: 8px;
-            margin-bottom: 6px;
+            margin-bottom: 8px;
         }
 
         .webhook-row-label {
-            font-size: 0.92rem;
-            font-weight: 600;
-            color: #eaeaea;
+            font-size: 14px;
+            font-weight: 500;
         }
 
         .webhook-toggle {
             display: inline-flex;
             align-items: center;
-            gap: 6px;
+            gap: 12px;
             margin: 0;
-            font-size: 0.86rem;
-            font-weight: 500;
-            color: #cfcfcf;
+            font-size: 14px;
+            font-weight: 400;
+            color: var(--on-sfv);
             cursor: pointer;
         }
 
+        .webhook-toggle span {
+            order: -1;
+        }
+
+        /* Native checkbox drawn as an M3 switch */
         .webhook-toggle input[type="checkbox"] {
-            width: 18px;
-            height: 18px;
+            -webkit-appearance: none;
+            appearance: none;
+            position: relative;
+            width: 52px;
+            height: 32px;
             margin: 0;
-            accent-color: #03dac6;
+            flex: none;
+            border: 2px solid var(--ol);
+            border-radius: 16px;
+            background: var(--sf4);
+            cursor: pointer;
+            transition: background-color 0.15s;
+        }
+
+        .webhook-toggle input[type="checkbox"]::after {
+            content: "";
+            position: absolute;
+            top: 6px;
+            left: 6px;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: var(--ol);
+            transition: all 0.15s;
+        }
+
+        .webhook-toggle input[type="checkbox"]:checked {
+            border-color: var(--pri);
+            background: var(--pri);
+        }
+
+        .webhook-toggle input[type="checkbox"]:checked::after {
+            top: 2px;
+            left: 22px;
+            width: 24px;
+            height: 24px;
+            background: var(--on-pri);
         }
 
         .webhook-row-controls {
             display: flex;
             flex-direction: column;
-            gap: 6px;
+            gap: 8px;
         }
 
-        .webhook-url-input {
-            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-            font-size: 0.86rem;
+        /* Keeps the 16 px of the text-field rule: iOS Safari zooms on focus below 16 px. */
+        input.webhook-url-input {
+            font-family: var(--mono);
         }
 
         .webhook-row-actions {
@@ -786,94 +933,69 @@
 
         .webhook-action-btn {
             min-height: 40px;
-            padding: 8px 12px;
-            font-size: 0.9rem;
+            font-size: 14px;
         }
 
-        .webhook-status {
-            margin: 6px 0 0;
-            font-size: 0.82rem;
-            color: #9e9e9e;
+        .webhook-status,
+        .webhook-row-msg {
+            margin: 8px 0 0;
+            font-size: 12px;
+            color: var(--on-sfv);
             word-break: break-word;
-        }
-
-        .webhook-status.ok {
-            color: #5ef2df;
-        }
-
-        .webhook-status.err {
-            color: #ff9aa8;
         }
 
         .webhook-row-msg {
-            margin: 6px 0 0;
-            font-size: 0.84rem;
-            font-weight: 600;
-            word-break: break-word;
+            font-weight: 500;
         }
 
+        .webhook-status.ok,
         .webhook-row-msg.ok {
-            color: #5ef2df;
+            color: var(--ok);
         }
 
+        .webhook-status.err,
         .webhook-row-msg.err {
-            color: #ffb3c0;
+            color: var(--err);
         }
 
-        /* Diagnostics Tab */
+        /* ---------- Diagnostics ---------- */
+
         .diag-subheading {
-            margin: 12px 0 6px;
+            margin: 16px 0 4px;
         }
 
         .diag-bt-pre {
-            margin: 0 0 8px;
-            padding: 8px 10px;
-            border-radius: 6px;
-            background-color: #161616;
-            border: 1px solid #333;
-            color: #d8d8d8;
-            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-            font-size: 0.8rem;
+            margin: 4px 0 12px;
+            padding: 12px;
+            border-radius: 8px;
+            background: var(--sf);
+            color: var(--on-sfv);
+            font-family: var(--mono);
+            font-size: 12px;
             white-space: pre-wrap;
             word-break: break-all;
-            overflow-x: auto;
         }
 
-        .diag-copy-btn {
-            width: auto;
-            min-height: 40px;
-            padding: 8px 12px;
-            font-size: 0.88rem;
-        }
-
-        .hidden {
-            display: none !important;
-        }
-
-        @media (max-width: 380px) {
-            .container {
-                width: 96%;
-                padding: 12px;
-            }
-
-            .panel {
-                padding: 11px;
-            }
-
-            .tab-btn {
-                font-size: 0.84rem;
-                padding: 8px 4px;
+        @media (prefers-reduced-motion: reduce) {
+            * {
+                transition: none !important;
             }
         }
     </style>
 </head>
 
 <body>
+    <svg class="sprite" aria-hidden="true" focusable="false">
+        <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></symbol>
+    </svg>
+
+    <header class="app-topbar">
+        <a id="backToControlLink" href="/" class="icon-btn back-link hidden" aria-label="Back to Amp Control"
+            title="Amp Control"><svg class="i" aria-hidden="true"><use href="#i-back"></use></svg></a>
+        <h1 class="app-title">Settings</h1>
+    </header>
+
     <main class="container">
-        <div class="header-row">
-            <h1>Settings</h1>
-            <a id="backToControlLink" href="/" class="back-link hidden">&lsaquo; Amp Control</a>
-        </div>
 
         <!-- 3-Tab Navigation (shown on LAN; hidden during Setup SoftAP onboarding) -->
         <div id="settingsTabBar" class="tab-bar hidden" role="tablist" aria-label="Settings sections">
@@ -986,7 +1108,7 @@
                 </span>
                 <div id="mdnsErrorMsg" class="alert-box alert-error mdns-msg hidden" role="alert"></div>
                 <div id="mdnsSuccessMsg" class="alert-box alert-success mdns-msg hidden" role="status" aria-live="polite">
-                    <p id="mdnsSuccessText" class="meta-line" style="margin-top:0;color:#d7fff9;"></p>
+                    <p id="mdnsSuccessText" class="meta-line" style="margin-top:0;"></p>
                     <div class="success-links">
                         <a id="mdnsNewLink" href="http://amp.local/settings" class="link-btn link-btn-primary">
                             Open http://amp.local/settings
