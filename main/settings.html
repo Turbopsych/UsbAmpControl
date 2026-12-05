@@ -1014,7 +1014,12 @@
 
                 <div id="otaRelayWarning" class="alert-box alert-warn hidden" role="status">
                     <span>Turn amplifier OFF before uploading firmware so the reboot does not interrupt audio.</span>
+                    <span>&quot;Turn Amp Off&quot; sets Power Mode to <strong>Off</strong>. The amplifier then stays off, also after the update, until you select <strong>Auto (12V)</strong> on the Amp Control page.</span>
                     <button type="button" id="otaTurnOffBtn" class="ota-turn-off-btn">Turn Amp Off</button>
+                </div>
+
+                <div id="otaModeNotice" class="alert-box alert-warn hidden" role="status">
+                    <span>Power Mode is <strong>Off</strong>: the amplifier ignores the 12V triggers until you select <strong>Auto (12V)</strong> on the Amp Control page.</span>
                 </div>
 
                 <div class="ota-file-row">
@@ -2124,10 +2129,14 @@
             const otaErrorMsg = document.getElementById('otaErrorMsg');
             const otaSuccessMsg = document.getElementById('otaSuccessMsg');
             const otaUploadBtn = document.getElementById('otaUploadBtn');
+            const otaModeNotice = document.getElementById('otaModeNotice');
+
+            const POWER_MODE_OFF = 2;
 
             const otaState = {
                 online: false,
                 relayOn: false,
+                powerMode: null,
                 isUploading: false,
                 awaitingReboot: false,
                 turningOff: false,
@@ -2182,6 +2191,10 @@
             function syncOtaUi() {
                 const busy = otaState.isUploading || otaState.awaitingReboot;
                 otaRelayWarning.classList.toggle('hidden', !otaState.relayOn);
+                otaModeNotice.classList.toggle(
+                    'hidden',
+                    otaState.relayOn || otaState.powerMode !== POWER_MODE_OFF
+                );
                 otaTurnOffBtn.disabled = busy || otaState.turningOff;
                 otaTurnOffBtn.textContent = otaState.turningOff ? 'Turning Amp Off…' : 'Turn Amp Off';
                 otaFileInput.disabled = busy;
@@ -2201,6 +2214,7 @@
             function applyOtaInfo(info) {
                 otaState.online = true;
                 otaState.relayOn = Boolean(info.relay_on);
+                otaState.powerMode = Number.isInteger(info.power_mode) ? info.power_mode : null;
                 otaState.runningPartition = info.running_partition || '';
                 if (Number(info.max_size) > 0) {
                     otaState.maxSize = Number(info.max_size);

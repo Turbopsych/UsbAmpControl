@@ -1570,6 +1570,7 @@ static esp_err_t ota_info_get_handler(httpd_req_t *req) {
   cJSON_AddNumberToObject(root, "max_size",
                           (next != NULL) ? (double)next->size : 0.0);
   cJSON_AddBoolToObject(root, "relay_on", power_control_is_powered_on());
+  cJSON_AddNumberToObject(root, "power_mode", (double)power_control_get_mode());
   cJSON_AddBoolToObject(root, "ota_in_progress",
                         web_server_is_ota_in_progress());
   return send_json_response(req, "200 OK", root);
