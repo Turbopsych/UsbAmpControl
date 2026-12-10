@@ -3,8 +3,8 @@
 	(generator "pcbnew")
 	(generator_version "10.0")
 	(layer "F.Cu")
-	(descr "Lumberg 1503 09 (Conrad #738813) 3.5mm TRS Stereo Chassis/PCB Socket with Threaded Collar & Nut, Horizontal Right-Edge Mount, 5 Slotted THT Lugs")
-	(tags "audio trigger jack 3.5mm TRS Lumberg 1503_09 1503-09 Conrad 738813 horizontal panel-mount THT")
+	(descr "Lumberg 1503 17 (Conrad #1400660; UL94 V-0 cover, same footprint as 1503 09) 3.5mm TRS Stereo Chassis/PCB Socket with Threaded Collar & Nut, Horizontal Right-Edge Mount, 5 Slotted THT Lugs")
+	(tags "audio trigger jack 3.5mm TRS Lumberg 1503_17 1503-17 Conrad 1400660 1503_09 1503-09 horizontal panel-mount THT")
 	(property "Reference" "REF**"
 		(at -7.0 -6.8 0)
 		(layer "F.SilkS")
@@ -16,7 +16,7 @@
 			)
 		)
 	)
-	(property "Value" "Lumberg_1503_09"
+	(property "Value" "Lumberg_1503_17"
 		(at -7.0 7.2 0)
 		(layer "F.Fab")
 		(uuid "15030900-0002-4000-8000-000000000002")
