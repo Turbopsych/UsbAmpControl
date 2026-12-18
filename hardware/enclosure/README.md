@@ -9,9 +9,9 @@ Parametric 3-part sealed enclosure designed in **SolidCraft** for the **UsbAmpCo
 | `usb_amp_control_enclosure_p2s_pcfr.3mf` | Ready-to-slice Bambu Studio project (`Bambu Lab P2S 0.4 nozzle`, `0.20mm Standard @BBL P2S`, `Bambu PC FR`, 4 walls, 5 top/bottom layers, 25% gyroid infill, `arachne`, `enable_support=0`, outer brim, all 3 parts laid flat on Plate 1) |
 | `usb_amp_control_enclosure.sc` | Native parametric SolidCraft CAD source |
 | `usb_amp_control_enclosure.step` | Assembled 3-body STEP export (`Base`, `Lid`, `IEC_Panel`) |
-| `usb_amp_control_base.stl` | Binary STL laid flat on bottom face (`Z = 0..46.0 mm`) |
-| `usb_amp_control_lid.stl` | Binary STL laid upside-down on top face (`Z = 0..34.0 mm`, HV/LV barrier & lip facing up) |
-| `usb_amp_control_iec_panel.stl` | Binary STL laid flat on inner face (`Z = 0..4.4 mm`, `1.40 mm` snap-in lip flat on bed, `3.00 mm` flush bezel pocket & debossed labels facing up) |
+| `usb_amp_control_base.step` | Print-oriented STEP laid flat on bottom face (`Z = 0..46.0 mm`) |
+| `usb_amp_control_lid.step` | Print-oriented STEP laid upside-down on top face (`Z = 0..34.0 mm`, HV/LV barrier & lip facing up) |
+| `usb_amp_control_iec_panel.step` | Print-oriented STEP laid flat on inner face (`Z = 0..4.4 mm`, `1.40 mm` snap-in lip flat on bed, `3.00 mm` flush bezel pocket & debossed labels facing up) |
 
 ## Key Mechanical Specs
 
