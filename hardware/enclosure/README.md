@@ -11,14 +11,14 @@ Parametric 3-part sealed enclosure designed in **SolidCraft** for the **UsbAmpCo
 | `usb_amp_control_enclosure.step` | Assembled 3-body STEP export (`Base`, `Lid`, `IEC_Panel`) |
 | `usb_amp_control_base.stl` | Binary STL laid flat on bottom face (`Z = 0..46.0 mm`) |
 | `usb_amp_control_lid.stl` | Binary STL laid upside-down on top face (`Z = 0..34.0 mm`, HV/LV barrier & lip facing up) |
-| `usb_amp_control_iec_panel.stl` | Binary STL laid flat on outer face (`Z = 0..3.0 mm`, `2.0 mm` snap-in relief facing up) |
+| `usb_amp_control_iec_panel.stl` | Binary STL laid flat on inner face (`Z = 0..4.4 mm`, `1.40 mm` snap-in lip flat on bed, `3.00 mm` flush bezel pocket & debossed labels facing up) |
 
 ## Key Mechanical Specs
 
 - **External Envelope:** `180.0 × 104.0 × 49.0 mm` (`3.0 mm` outer walls/floor/lid, `R = 3.0 mm` vertical corners, `1.0 mm` top & bottom 45° perimeter chamfers).
 - **Heat-Set Inserts (`10×`):** Ruthex `RX-M3x5.7` / CNC Kitchen `M3 Standard` (`M3 × 5.7 mm`, `OD 4.6 mm`) in `Ø4.0 × 7.0 mm` blind pilot holes (`4×` PCB standoffs at `122.0 × 77.0 mm` with `4.0 mm` unbroken `PC FR` floor below inserts; `6×` lid bosses including two 45° support-free wall-corbel bosses along the front wall).
 - **Port & Component Features:**
-  - **Left (`IEC_Panel`, slide-in):** Horizontal `55.2 × 32.5 mm` cutout for `TC-10088388` (Rich Bay `R-3014G21(B07)`) with a `2.0 mm` local stepped snap-in lip, `40.6 mm` internal wiring chamber ahead of the PCB (`58.6 mm` to `J4`–`J7`), and debossed `230V AC` / `MAX 6.3A` legends.
+  - **Left (`IEC_Panel`, slide-in, `4.40 mm` thick):** Horizontal `55.2 × 32.5 mm` snap-in cutout for `TC-10088388` (Rich Bay `R-3014G21(B07)`) with an exact **`1.40 mm`** (`≤ 1.5 mm` max) snap-in lip behind a **`56.4 × 35.4 × 3.00 mm` flush outer bezel pocket**, `39.2 mm` internal wiring chamber ahead of the PCB (`57.2 mm` to `J4`–`J7`), and debossed `230V AC` / `MAX 6.3A` legends.
   - **Right (`Base`):** `1.30 mm` local recessed panel (`61.0 × 13.6 mm` with 45° top print ramp) + `3× Ø6.4 mm` holes for `J8`–`J10` (`Lumberg 1503 09`) with debossed `TRIG 1` / `TRIG 2` / `TRIG 3` labels.
   - **Front (`Base`):** `16.5 × 9.0 mm` rounded (`R = 1.0 mm`) cutout for `J1` USB-A + `Ø5.0 mm` recessed pinhole for `SW2` (`BOOT/WIFI`) with debossed `USB HOST` / `BOOT WIFI` labels.
   - **Internal HV/LV Safety Barrier (`Lid`):** `2.4 mm` thick `PC FR` wall aligned with the PCB `HV|LV` isolation slots (`x_k = 73.0 mm`), clearing `K1` and `PS1` and extending three corridor fingers down to `2.4 mm` above the PCB top surface.
