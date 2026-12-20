@@ -65,4 +65,12 @@ bool web_validate_ota_image_header(const uint8_t *buf, size_t len,
                                    const char *expected_project_name,
                                    char *out_version, size_t out_version_size);
 
+/**
+ * @brief Verify in O(n) time that JSON container ('{' / '[') nesting depth does
+ *        not exceed @p max_depth, ignoring brackets inside quoted strings and
+ *        handling backslash escapes safely. Returns false if @p json is NULL or
+ *        if nesting exceeds @p max_depth.
+ */
+bool web_json_depth_within_limit(const char *json, size_t max_depth);
+
 #endif  // WEB_SECURITY_H

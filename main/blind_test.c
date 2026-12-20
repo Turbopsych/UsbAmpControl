@@ -33,6 +33,15 @@
 
 static const char *TAG = "BLIND_TEST";
 
+/* Lock ordering invariant (never invert):
+ *   blind_test::s_mutex -> usb_driver::s_state_mutex -> usb_driver::s_cmd_mux
+ * Verified: usb_driver never holds s_state_mutex or s_cmd_mux when calling
+ * blind_test_*(). Holding s_mutex across non-blocking ACTION_SET_MUTE /
+ * ACTION_SET_PRESET enqueues prevents priority-preemption reordering between
+ * httpd (prio 5) and blind_test_worker_task (prio 3). Always release s_mutex
+ * before wait_switch_phase(), usb_driver_unblock_client(),
+ * usb_driver_refresh_filter_name(), wake_worker_task(), and
+ * notify_blind_test_changed(). */
 static SemaphoreHandle_t s_mutex = NULL;
 static StaticSemaphore_t s_mutex_buf;
 static TaskHandle_t s_worker_task_hdl = NULL;
@@ -273,16 +282,14 @@ static void execute_pending_switch(uint32_t gen, uint32_t seq,
   }
 
   if (!usb_driver_is_connected()) {
-    bool need_unmute = false;
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     if (s_status.is_running && s_session_gen == gen) {
       ESP_LOGW(TAG, "USB disconnected during blind test; stopping session.");
-      need_unmute = cancel_active_session_locked(bt_now_ms(), true);
+      if (cancel_active_session_locked(bt_now_ms(), true)) {
+        enqueue_mute_command(false);
+      }
     }
     xSemaphoreGive(s_mutex);
-    if (need_unmute) {
-      enqueue_mute_command(false);
-    }
     notify_blind_test_changed();
     return;
   }
@@ -297,6 +304,7 @@ static void execute_pending_switch(uint32_t gen, uint32_t seq,
        * misattributed to an unheard preset. */
       s_current_playing_preset = PRESET_NONE;
       s_muted_by_blind_test = true;
+      enqueue_mute_command(true);
       send_mute = true;
     }
     xSemaphoreGive(s_mutex);
@@ -305,30 +313,34 @@ static void execute_pending_switch(uint32_t gen, uint32_t seq,
       return;
     }
 
-    enqueue_mute_command(true);
-
     if (!wait_switch_phase(SWITCH_PRE_MUTE_SETTLE_MS, gen, seq)) {
       return;
     }
-  } else {
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
-    if (s_status.is_running && s_session_gen == gen && s_switch_seq == seq) {
-      flush_ab_exposure_locked(bt_now_ms());
-      s_exposure_tracking_active = false;
-    } else {
-      xSemaphoreGive(s_mutex);
-      return;
-    }
-    xSemaphoreGive(s_mutex);
   }
 
   /* Always transmit ACTION_SET_PRESET even on same-preset repeats so USB
-   * activity and switching latency remain indistinguishable. */
-  control_action_t preset_cmd = {
-      .action = ACTION_SET_PRESET,
-      .value = (int16_t)target_preset,
-  };
-  (void)usb_driver_enqueue_command(preset_cmd);
+   * activity and switching latency remain indistinguishable. Re-check
+   * (is_running, gen, seq) under s_mutex across the non-blocking enqueue so a
+   * higher-priority stop/reset/disable cannot be overwritten by a stale write. */
+  bool sent_preset = false;
+  xSemaphoreTake(s_mutex, portMAX_DELAY);
+  if (s_status.is_running && s_session_gen == gen && s_switch_seq == seq) {
+    if (!mute_mask) {
+      flush_ab_exposure_locked(bt_now_ms());
+      s_exposure_tracking_active = false;
+    }
+    control_action_t preset_cmd = {
+        .action = ACTION_SET_PRESET,
+        .value = (int16_t)target_preset,
+    };
+    (void)usb_driver_enqueue_command(preset_cmd);
+    sent_preset = true;
+  }
+  xSemaphoreGive(s_mutex);
+
+  if (!sent_preset) {
+    return;
+  }
 
   if (mute_mask) {
     if (!wait_switch_phase(SWITCH_POST_PRESET_SETTLE_MS, gen, seq)) {
@@ -336,13 +348,13 @@ static void execute_pending_switch(uint32_t gen, uint32_t seq,
     }
   }
 
-  bool do_unmute = false;
+  bool did_unmute = false;
   bool notify_done = false;
 
   xSemaphoreTake(s_mutex, portMAX_DELAY);
   if (s_status.is_running && s_session_gen == gen && s_switch_seq == seq) {
     int64_t now_ms = bt_now_ms();
-    do_unmute = s_muted_by_blind_test;
+    did_unmute = s_muted_by_blind_test;
     s_muted_by_blind_test = false;
     s_current_playing_preset = target_preset;
     s_segment_liked = false;
@@ -353,13 +365,14 @@ static void execute_pending_switch(uint32_t gen, uint32_t seq,
       s_exposure_tracking_active = true;
       s_next_ab_switch_ms = compute_next_ab_switch_ms(&s_ab_config, now_ms);
     }
+    if (did_unmute) {
+      enqueue_mute_command(false);
+    }
     notify_done = mute_mask;
   }
   xSemaphoreGive(s_mutex);
 
-  if (do_unmute) {
-    enqueue_mute_command(false);
-  } else {
+  if (!did_unmute) {
     usb_driver_unblock_client();
   }
   if (notify_done) {
@@ -388,11 +401,10 @@ static void blind_test_worker_task(void *arg) {
 
       if (!usb_driver_is_connected()) {
         ESP_LOGW(TAG, "Amplifier USB disconnected; ending active blind test.");
-        bool need_unmute = cancel_active_session_locked(now_ms, true);
-        xSemaphoreGive(s_mutex);
-        if (need_unmute) {
+        if (cancel_active_session_locked(now_ms, true)) {
           enqueue_mute_command(false);
         }
+        xSemaphoreGive(s_mutex);
         usb_driver_refresh_filter_name();
         notify_blind_test_changed();
         continue;
@@ -400,11 +412,10 @@ static void blind_test_worker_task(void *arg) {
 
       if ((now_ms - s_test_start_ms) >= BLIND_TEST_MAX_SESSION_MS) {
         ESP_LOGW(TAG, "Blind test auto-stopped after 4-hour safety timeout.");
-        bool need_unmute = cancel_active_session_locked(now_ms, true);
-        xSemaphoreGive(s_mutex);
-        if (need_unmute) {
+        if (cancel_active_session_locked(now_ms, true)) {
           enqueue_mute_command(false);
         }
+        xSemaphoreGive(s_mutex);
         usb_driver_refresh_filter_name();
         notify_blind_test_changed();
         continue;
@@ -570,11 +581,10 @@ esp_err_t blind_test_start_ab(const blind_ab_config_t *cfg) {
   uint8_t initial_preset =
       pick_balanced_ab_preset_locked(cfg->preset_a, cfg->preset_b);
   schedule_switch_locked(initial_preset, cfg->mute_on_switch);
-  xSemaphoreGive(s_mutex);
-
   if (!cfg->mute_on_switch && (need_unmute || amp_was_muted)) {
     enqueue_mute_command(false);
   }
+  xSemaphoreGive(s_mutex);
 
   ESP_LOGI(TAG,
            "Started blind A/B test (presets %u vs %u, %" PRIu32 "..%" PRIu32
@@ -718,7 +728,6 @@ esp_err_t blind_test_abx_submit_guess(bool guess_is_a) {
   }
 
   bool finished_now = false;
-  bool need_unmute = false;
   uint16_t logged_correct = 0;
   uint16_t logged_completed = 0;
 
@@ -740,7 +749,9 @@ esp_err_t blind_test_abx_submit_guess(bool guess_is_a) {
   if (s_status.completed_trials >= s_status.total_trials) {
     finished_now = true;
     s_status.current_trial = s_status.completed_trials;
-    need_unmute = cancel_active_session_locked(bt_now_ms(), true);
+    if (cancel_active_session_locked(bt_now_ms(), true)) {
+      enqueue_mute_command(false);
+    }
   } else {
     s_status.current_trial = (uint16_t)(s_status.completed_trials + 1U);
     s_secret_abx_preset_x =
@@ -750,9 +761,6 @@ esp_err_t blind_test_abx_submit_guess(bool guess_is_a) {
   }
   xSemaphoreGive(s_mutex);
 
-  if (need_unmute) {
-    enqueue_mute_command(false);
-  }
   if (!finished_now) {
     wake_worker_task();
   } else {
@@ -776,6 +784,9 @@ esp_err_t blind_test_stop(void) {
   if (s_status.mode != BLIND_TEST_MODE_NONE && s_status.is_running) {
     was_running = true;
     need_unmute = cancel_active_session_locked(bt_now_ms(), true);
+    if (need_unmute) {
+      enqueue_mute_command(false);
+    }
   }
   xSemaphoreGive(s_mutex);
 
@@ -783,9 +794,7 @@ esp_err_t blind_test_stop(void) {
     return ESP_OK;
   }
 
-  if (need_unmute) {
-    enqueue_mute_command(false);
-  } else {
+  if (!need_unmute) {
     usb_driver_unblock_client();
   }
   ESP_LOGI(TAG, "Stopped active blind test.");
@@ -817,11 +826,12 @@ esp_err_t blind_test_reset(void) {
   s_has_saved_pre_test_state = false;
   s_saved_pre_test_preset = PRESET_NONE;
   s_saved_pre_test_muted = false;
-  xSemaphoreGive(s_mutex);
-
   if (need_unmute) {
     enqueue_mute_command(false);
-  } else {
+  }
+  xSemaphoreGive(s_mutex);
+
+  if (!need_unmute) {
     usb_driver_unblock_client();
   }
   if (was_running) {
@@ -838,10 +848,8 @@ esp_err_t blind_test_disable_mode(void) {
   }
 
   bool was_running = false;
-  bool need_unmute = false;
   bool restore_saved = false;
-  uint8_t restore_preset = PRESET_NONE;
-  bool restore_muted = false;
+  bool enqueued_cmd = false;
 
   xSemaphoreTake(s_mutex, portMAX_DELAY);
   was_running = s_status.is_running;
@@ -853,7 +861,7 @@ esp_err_t blind_test_disable_mode(void) {
        s_muted_by_blind_test)) {
     usb_driver_clear_pending_volume();
   }
-  need_unmute = cancel_active_session_locked(bt_now_ms(), false);
+  bool need_unmute = cancel_active_session_locked(bt_now_ms(), false);
   memset(&s_status, 0, sizeof(s_status));
   s_status.mode = BLIND_TEST_MODE_NONE;
   s_status.has_p_value = false;
@@ -864,6 +872,8 @@ esp_err_t blind_test_disable_mode(void) {
   s_secret_abx_preset_x = PRESET_NONE;
   s_segment_liked = false;
 
+  uint8_t restore_preset = PRESET_NONE;
+  bool restore_muted = false;
   if (s_has_saved_pre_test_state) {
     restore_saved = true;
     restore_preset = s_saved_pre_test_preset;
@@ -872,7 +882,6 @@ esp_err_t blind_test_disable_mode(void) {
     s_saved_pre_test_preset = PRESET_NONE;
     s_saved_pre_test_muted = false;
   }
-  xSemaphoreGive(s_mutex);
 
   if (restore_saved && usb_driver_is_connected()) {
     if (restore_preset >= PRESET_1 && restore_preset <= PRESET_3) {
@@ -883,9 +892,14 @@ esp_err_t blind_test_disable_mode(void) {
       (void)usb_driver_enqueue_command(p_cmd);
     }
     enqueue_mute_command(restore_muted);
+    enqueued_cmd = true;
   } else if (need_unmute) {
     enqueue_mute_command(false);
-  } else {
+    enqueued_cmd = true;
+  }
+  xSemaphoreGive(s_mutex);
+
+  if (!enqueued_cmd) {
     usb_driver_unblock_client();
   }
 

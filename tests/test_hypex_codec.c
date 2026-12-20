@@ -657,6 +657,365 @@ static void test_volume_while_muted_sync_and_telemetry_decode(void) {
   TEST_ASSERT(hypex_exported_fields_differ(base, other, true));
 }
 
+static void test_null_and_boundary_arguments(void) {
+  uint8_t pkt[HYPEX_PACKET_SIZE];
+  memset(pkt, 0xFF, sizeof(pkt));
+  usb_amp_state_t st = {0};
+  hypex_device_info_t info = {0};
+  char name[HYPEX_DEVICE_NAME_MAX_LEN] = "init";
+  char fw[HYPEX_FW_VERSION_MAX_LEN] = "init";
+  char prod[HYPEX_PRODUCT_CODE_MAX_LEN] = "init";
+  char flt[HYPEX_FILTER_NAME_MAX_LEN] = "init";
+
+  hypex_sanitize_shadow_settings(NULL);
+  hypex_encode_volume(NULL, -1000);
+  TEST_ASSERT_EQ_INT(hypex_decode_volume(NULL), 0);
+  hypex_build_settings_packet(NULL, NULL);
+
+  /* NULL shadow initializes a clean zeroed 0x05 report */
+  hypex_build_settings_packet(NULL, pkt);
+  TEST_ASSERT_EQ_INT(pkt[0], HYPEX_REPORT_ID_STATE);
+  for (size_t i = 1U; i < HYPEX_PACKET_SIZE; i++) {
+    TEST_ASSERT_EQ_INT(pkt[i], 0x00U);
+  }
+
+  TEST_ASSERT(!hypex_is_preset_fir_loaded(NULL, PRESET_1, 3U));
+  TEST_ASSERT(!hypex_is_preset_fir_loaded(pkt, PRESET_NONE, 3U));
+  TEST_ASSERT(!hypex_is_preset_fir_loaded(pkt, (preset_t)4, 3U));
+
+  control_action_t cmd = {.action = ACTION_SET_PRESET, .value = PRESET_1};
+  hypex_apply_command_to_packet(NULL, cmd, 3U);
+
+  TEST_ASSERT(!hypex_exported_fields_differ(NULL, pkt, false));
+  TEST_ASSERT(!hypex_exported_fields_differ(pkt, NULL, false));
+  TEST_ASSERT(!hypex_exported_fields_differ(NULL, NULL, true));
+
+  hypex_decode_state_report(NULL, &st);
+  hypex_decode_state_report(pkt, NULL);
+
+  TEST_ASSERT(!hypex_decode_filter_name(NULL, HYPEX_PACKET_SIZE, flt,
+                                        sizeof(flt)));
+  TEST_ASSERT_STR_EQ(flt, "");
+  TEST_ASSERT(!hypex_decode_filter_name(pkt, HYPEX_PACKET_SIZE, NULL, 16U));
+  TEST_ASSERT(!hypex_decode_filter_name(pkt, HYPEX_PACKET_SIZE, flt, 0U));
+
+  TEST_ASSERT(!hypex_parse_device_info(NULL, HYPEX_PACKET_SIZE, &info));
+  TEST_ASSERT(!hypex_parse_device_info(pkt, HYPEX_PACKET_SIZE, NULL));
+
+  hypex_format_device_identity(NULL, name, sizeof(name), fw, sizeof(fw));
+  TEST_ASSERT_STR_EQ(name, "");
+  TEST_ASSERT_STR_EQ(fw, "");
+  hypex_format_device_identity(&info, NULL, 0U, NULL, 0U);
+
+  TEST_ASSERT(!hypex_parse_ext_device_info(NULL, HYPEX_PACKET_SIZE, 0x12U,
+                                           prod, sizeof(prod)));
+  TEST_ASSERT_STR_EQ(prod, "");
+  TEST_ASSERT(!hypex_parse_ext_device_info(pkt, HYPEX_PACKET_SIZE, 0x12U, NULL,
+                                           sizeof(prod)));
+  TEST_ASSERT(
+      !hypex_parse_ext_device_info(pkt, HYPEX_PACKET_SIZE, 0x12U, prod, 0U));
+
+  TEST_ASSERT_EQ_INT(hypex_validate_command(NULL, HYPEX_SOURCE_MASK_ALL),
+                     HYPEX_CMD_ERR_UNKNOWN_ACTION);
+
+  /* supported_sources_mask == 0 falls back to HYPEX_SOURCE_MASK_ALL */
+  control_action_t src_cmd = {.action = ACTION_SET_SOURCE_P2,
+                              .value = SOURCE_EXT};
+  TEST_ASSERT_EQ_INT(hypex_validate_command(&src_cmd, 0U), HYPEX_CMD_OK);
+  src_cmd.value = -1;
+  TEST_ASSERT_EQ_INT(hypex_validate_command(&src_cmd, 0U),
+                     HYPEX_CMD_ERR_SOURCE);
+  src_cmd.value = 8;
+  TEST_ASSERT_EQ_INT(hypex_validate_command(&src_cmd, 0U),
+                     HYPEX_CMD_ERR_SOURCE);
+}
+
+static void test_eeprom_safety_offsets_eq_and_noop_all_actions(void) {
+  const control_action_t all_actions[] = {
+      {.action = ACTION_SET_PRESET, .value = PRESET_2},
+      {.action = ACTION_SET_VOLUME, .value = -1850},
+      {.action = ACTION_SET_SOURCE_P1, .value = SOURCE_XLR},
+      {.action = ACTION_SET_SOURCE_P2, .value = SOURCE_RCA},
+      {.action = ACTION_SET_SOURCE_P3, .value = SOURCE_OPT},
+      {.action = ACTION_SET_MUTE, .value = 1},
+      {.action = ACTION_SET_EQ_P1, .value = 1},
+      {.action = ACTION_SET_EQ_P2, .value = 0},
+      {.action = ACTION_SET_EQ_P3, .value = 1},
+      {.action = ACTION_SET_FIR_P1, .value = 1},
+      {.action = ACTION_SET_FIR_P2, .value = 0},
+      {.action = ACTION_SET_FIR_P3, .value = 1},
+  };
+
+  /* Distinctive preset gain offsets (P1=-150, P2=+225, P3=-600) */
+  const uint8_t expected_offsets[6] = {0x6AU, 0xFFU, 0xE1U, 0x00U, 0xA8U,
+                                       0xFDU};
+
+  for (size_t a = 0; a < sizeof(all_actions) / sizeof(all_actions[0]); a++) {
+    uint8_t pkt[HYPEX_PACKET_SIZE];
+    memset(pkt, 0xFF, sizeof(pkt));
+    pkt[0] = HYPEX_REPORT_ID_STATE;
+    pkt[2] = PRESET_1;
+    pkt[12] = 0x91U;
+    pkt[13] = 0xB2U;
+    pkt[14] = 0xD4U;
+    memcpy(&pkt[HYPEX_STATE_PRESET_OFFSET_P1], expected_offsets,
+           sizeof(expected_offsets));
+    pkt[28] = 0x80U;
+    pkt[29] = 0x88U;
+    pkt[30] = 0x80U;
+    pkt[31] = 0x00U;
+
+    hypex_apply_command_to_packet(pkt, all_actions[a], 3U);
+
+    /* Critical EEPROM safety invariants across EVERY control_action_type_t */
+    TEST_ASSERT_EQ_INT(pkt[0], HYPEX_REPORT_ID_STATE);
+    TEST_ASSERT_EQ_INT(pkt[1], 0x00U);
+    TEST_ASSERT_EQ_INT(pkt[5], 0x00U);
+    TEST_ASSERT_EQ_INT(pkt[23], 0x00U);
+    TEST_ASSERT_EQ_INT(pkt[26], 0x00U);
+    TEST_ASSERT_EQ_INT(pkt[32], 0x00U);
+    TEST_ASSERT_EQ_INT(pkt[33], 0x00U);
+    TEST_ASSERT_EQ_INT(pkt[34], 0x00U);
+    for (size_t i = HYPEX_DSP3_213_SETTINGS_END; i < HYPEX_PACKET_SIZE; i++) {
+      TEST_ASSERT_EQ_INT(pkt[i], 0x00U);
+    }
+
+    /* Preset gain offsets pkt[15..20] must always be preserved untouched */
+    TEST_ASSERT(memcmp(&pkt[HYPEX_STATE_PRESET_OFFSET_P1], expected_offsets,
+                       sizeof(expected_offsets)) == 0);
+  }
+
+  /* EQ 1 -> 0 toggle must preserve upper flags (0xE0) and source nibble */
+  uint8_t eq_pkt[HYPEX_PACKET_SIZE] = {0};
+  eq_pkt[0] = HYPEX_REPORT_ID_STATE;
+  eq_pkt[12] = 0x91U; /* 0x80 sub flag | 0x10 EQ on | SOURCE_XLR */
+  eq_pkt[13] = 0xF3U; /* 0xE0 upper flags | 0x10 EQ on | SOURCE_HIGH_LEVEL */
+  eq_pkt[14] = 0xB6U; /* 0xA0 upper flags | 0x10 EQ on | SOURCE_OPT */
+  hypex_apply_command_to_packet(
+      eq_pkt, (control_action_t){.action = ACTION_SET_EQ_P1, .value = 0}, 3U);
+  hypex_apply_command_to_packet(
+      eq_pkt, (control_action_t){.action = ACTION_SET_EQ_P2, .value = 0}, 3U);
+  hypex_apply_command_to_packet(
+      eq_pkt, (control_action_t){.action = ACTION_SET_EQ_P3, .value = 0}, 3U);
+  TEST_ASSERT_EQ_INT(eq_pkt[12], 0x81U);
+  TEST_ASSERT_EQ_INT(eq_pkt[13], 0xE3U);
+  TEST_ASSERT_EQ_INT(eq_pkt[14], 0xA6U);
+
+  /* Out-of-range preset and source values in hypex_apply_command_to_packet()
+   * must be safe no-ops without corrupting bytes [2] or [12..14]. */
+  uint8_t noop_pkt[HYPEX_PACKET_SIZE] = {0};
+  noop_pkt[0] = HYPEX_REPORT_ID_STATE;
+  noop_pkt[2] = PRESET_2;
+  noop_pkt[12] = 0x91U;
+  noop_pkt[13] = 0x82U;
+  noop_pkt[14] = 0x94U;
+
+  hypex_apply_command_to_packet(
+      noop_pkt, (control_action_t){.action = ACTION_SET_PRESET, .value = 0},
+      3U);
+  TEST_ASSERT_EQ_INT(noop_pkt[2], PRESET_2);
+  hypex_apply_command_to_packet(
+      noop_pkt, (control_action_t){.action = ACTION_SET_PRESET, .value = 4},
+      3U);
+  TEST_ASSERT_EQ_INT(noop_pkt[2], PRESET_2);
+  hypex_apply_command_to_packet(
+      noop_pkt, (control_action_t){.action = ACTION_SET_PRESET, .value = -1},
+      3U);
+  TEST_ASSERT_EQ_INT(noop_pkt[2], PRESET_2);
+
+  const int16_t bad_sources[] = {-1, 8, 15, 255};
+  for (size_t i = 0; i < sizeof(bad_sources) / sizeof(bad_sources[0]); i++) {
+    hypex_apply_command_to_packet(
+        noop_pkt,
+        (control_action_t){.action = ACTION_SET_SOURCE_P1,
+                           .value = bad_sources[i]},
+        3U);
+    hypex_apply_command_to_packet(
+        noop_pkt,
+        (control_action_t){.action = ACTION_SET_SOURCE_P2,
+                           .value = bad_sources[i]},
+        3U);
+    hypex_apply_command_to_packet(
+        noop_pkt,
+        (control_action_t){.action = ACTION_SET_SOURCE_P3,
+                           .value = bad_sources[i]},
+        3U);
+  }
+  TEST_ASSERT_EQ_INT(noop_pkt[12], 0x91U);
+  TEST_ASSERT_EQ_INT(noop_pkt[13], 0x82U);
+  TEST_ASSERT_EQ_INT(noop_pkt[14], 0x94U);
+}
+
+static void test_telemetry_edge_cases_and_reserved_masks(void) {
+  uint8_t in05[HYPEX_PACKET_SIZE] = {0};
+  in05[0] = HYPEX_REPORT_ID_STATE;
+  in05[2] = PRESET_1;
+
+  /* Negative signed int8_t NTC temperatures (e.g. cold garage / open NTC) */
+  in05[HYPEX_STATE_AMP_TEMP_OFFSET] = (uint8_t)(int8_t)(-5);
+  in05[HYPEX_STATE_PSU_TEMP_OFFSET] = (uint8_t)(int8_t)(-20);
+
+  /* sample_rate_dhz exact upper bound: 3840 (384.0 kHz) allowed */
+  in05[HYPEX_STATE_SAMPLE_RATE_OFFSET] = (uint8_t)(3840U & 0xFFU);
+  in05[HYPEX_STATE_SAMPLE_RATE_OFFSET + 1U] = (uint8_t)((3840U >> 8) & 0xFFU);
+
+  /* Byte 57/58 reserved bits only -> masked to 0 */
+  in05[HYPEX_STATE_FAULT_FLAGS_OFFSET] = (uint8_t)(~HYPEX_FAULT_ANY_MASK);
+  in05[HYPEX_STATE_CLIP_FLAGS_OFFSET] = (uint8_t)(~HYPEX_CLIP_ANY_MASK);
+
+  usb_amp_state_t st = {0};
+  hypex_decode_state_report(in05, &st);
+  TEST_ASSERT_EQ_INT(st.amp_temp_c, -5);
+  TEST_ASSERT_EQ_INT(st.psu_temp_c, -20);
+  TEST_ASSERT_EQ_INT(st.sample_rate_dhz, 3840);
+  TEST_ASSERT_EQ_INT(st.fault_flags, 0x00U);
+  TEST_ASSERT(!st.fault_active);
+  TEST_ASSERT_EQ_INT(st.clip_flags, 0x00U);
+  TEST_ASSERT(!st.clip_active);
+  TEST_ASSERT(!st.thermal_dim_active);
+
+  /* Reserved-only differences in Bytes 57/58 must NOT trigger diff */
+  uint8_t clean[HYPEX_PACKET_SIZE];
+  memcpy(clean, in05, sizeof(clean));
+  clean[HYPEX_STATE_FAULT_FLAGS_OFFSET] = 0x00U;
+  clean[HYPEX_STATE_CLIP_FLAGS_OFFSET] = 0x00U;
+  TEST_ASSERT(!hypex_exported_fields_differ(clean, in05, false));
+  TEST_ASSERT(!hypex_exported_fields_differ(clean, in05, true));
+
+  /* sample_rate_dhz 3841 clamps to 0; int8_t min/max temps decode cleanly */
+  in05[HYPEX_STATE_SAMPLE_RATE_OFFSET] = (uint8_t)(3841U & 0xFFU);
+  in05[HYPEX_STATE_SAMPLE_RATE_OFFSET + 1U] = (uint8_t)((3841U >> 8) & 0xFFU);
+  in05[HYPEX_STATE_AMP_TEMP_OFFSET] = 0x80U; /* -128 */
+  in05[HYPEX_STATE_PSU_TEMP_OFFSET] = 0x7FU; /* +127 */
+  in05[HYPEX_STATE_FAULT_FLAGS_OFFSET] = 0xFFU;
+  in05[HYPEX_STATE_CLIP_FLAGS_OFFSET] = 0xF1U; /* Reserved + thermal dim only */
+  hypex_decode_state_report(in05, &st);
+  TEST_ASSERT_EQ_INT(st.sample_rate_dhz, 0);
+  TEST_ASSERT_EQ_INT(st.amp_temp_c, -128);
+  TEST_ASSERT_EQ_INT(st.psu_temp_c, 127);
+  TEST_ASSERT_EQ_INT(st.fault_flags, HYPEX_FAULT_ANY_MASK);
+  TEST_ASSERT(st.fault_active);
+  TEST_ASSERT_EQ_INT(st.clip_flags, HYPEX_CLIP_THERMAL_DIM_BIT);
+  TEST_ASSERT(!st.clip_active);
+  TEST_ASSERT(st.thermal_dim_active);
+}
+
+static void test_report_lengths_channels_boot_fw_and_utf8_truncation(void) {
+  uint8_t info_pkt[HYPEX_PACKET_SIZE + 1U];
+  memset(info_pkt, 0, sizeof(info_pkt));
+  info_pkt[0] = HYPEX_REPORT_ID_DEVICE_INFO;
+  info_pkt[1] = 0x12U;
+  info_pkt[2] = 5U;
+  info_pkt[3] = 6U;
+  info_pkt[5] = 8U;
+  info_pkt[13] = 2U;
+  info_pkt[14] = 0x81U;
+  info_pkt[15] = 5U;
+  info_pkt[17] = 83U;
+
+  hypex_device_info_t info;
+  /* actual_bytes boundaries for IN 0x06: 0, 1, 2, 15 reject; 16..18 no bundle;
+   * 19..64 with bundle; 65 rejects */
+  TEST_ASSERT(!hypex_parse_device_info(info_pkt, 0U, &info));
+  TEST_ASSERT(!hypex_parse_device_info(info_pkt, 1U, &info));
+  TEST_ASSERT(!hypex_parse_device_info(info_pkt, 2U, &info));
+  TEST_ASSERT(!hypex_parse_device_info(info_pkt, 15U, &info));
+  TEST_ASSERT(!hypex_parse_device_info(info_pkt, 65U, &info));
+
+  for (size_t n = 16U; n <= 18U; n++) {
+    TEST_ASSERT(hypex_parse_device_info(info_pkt, n, &info));
+    TEST_ASSERT(!info.has_bundle_version);
+    TEST_ASSERT_EQ_INT(info.channels, 8);
+  }
+  TEST_ASSERT(hypex_parse_device_info(info_pkt, 19U, &info));
+  TEST_ASSERT(info.has_bundle_version);
+  TEST_ASSERT_EQ_INT(info.bundle_major, 5);
+  TEST_ASSERT_EQ_INT(info.bundle_minor, 83);
+
+  /* channels > 8 clamps to 0 */
+  info_pkt[5] = 9U;
+  TEST_ASSERT(hypex_parse_device_info(info_pkt, 64U, &info));
+  TEST_ASSERT_EQ_INT(info.channels, 0);
+  info_pkt[5] = 255U;
+  TEST_ASSERT(hypex_parse_device_info(info_pkt, 64U, &info));
+  TEST_ASSERT_EQ_INT(info.channels, 0);
+
+  /* Full "DSP3-Boot v15.15" bootloader formatting without truncation */
+  uint8_t boot_pkt[HYPEX_PACKET_SIZE] = {0};
+  boot_pkt[0] = HYPEX_REPORT_ID_DEVICE_INFO;
+  boot_pkt[1] = 0x20U; /* Non-DSP3-213 -> "DSP3-Boot v%u.%u" */
+  boot_pkt[2] = 0x63U; /* Bootloader mode */
+  boot_pkt[4] = 0xFFU; /* bl_maj=15, bl_min=15 */
+  TEST_ASSERT(hypex_parse_device_info(boot_pkt, sizeof(boot_pkt), &info));
+  char name[HYPEX_DEVICE_NAME_MAX_LEN];
+  char fw[HYPEX_FW_VERSION_MAX_LEN];
+  hypex_format_device_identity(&info, name, sizeof(name), fw, sizeof(fw));
+  TEST_ASSERT_STR_EQ(name, "Bootloader");
+  TEST_ASSERT_STR_EQ(fw, "DSP3-Boot v15.15");
+
+  /* actual_bytes boundaries for IN 0x66: 0, 1, 2, 12, 65 reject */
+  uint8_t ext_pkt[HYPEX_PACKET_SIZE + 1U];
+  memset(ext_pkt, 0, sizeof(ext_pkt));
+  ext_pkt[0] = HYPEX_REPORT_ID_EXT_DEVICE_INFO;
+  ext_pkt[11] = 0x06U;
+  ext_pkt[12] = 0x12U;
+  char prod[HYPEX_PRODUCT_CODE_MAX_LEN];
+  TEST_ASSERT(!hypex_parse_ext_device_info(ext_pkt, 0U, 0x12U, prod,
+                                           sizeof(prod)));
+  TEST_ASSERT(!hypex_parse_ext_device_info(ext_pkt, 1U, 0x12U, prod,
+                                           sizeof(prod)));
+  TEST_ASSERT(!hypex_parse_ext_device_info(ext_pkt, 2U, 0x12U, prod,
+                                           sizeof(prod)));
+  TEST_ASSERT(!hypex_parse_ext_device_info(ext_pkt, 12U, 0x12U, prod,
+                                           sizeof(prod)));
+  TEST_ASSERT(!hypex_parse_ext_device_info(ext_pkt, 65U, 0x12U, prod,
+                                           sizeof(prod)));
+  TEST_ASSERT(hypex_parse_ext_device_info(ext_pkt, 13U, 0x12U, prod,
+                                          sizeof(prod)));
+  TEST_ASSERT_STR_EQ(prod, "FA253");
+
+  /* actual_bytes boundaries for IN 0x03 filter name: 0, 1, 2, 65 reject */
+  uint8_t flt_pkt[HYPEX_PACKET_SIZE + 1U];
+  memset(flt_pkt, 0, sizeof(flt_pkt));
+  flt_pkt[0] = HYPEX_REPORT_ID_FILTER_NAME;
+  flt_pkt[2] = 'A';
+  char flt_out[HYPEX_FILTER_NAME_MAX_LEN];
+  TEST_ASSERT(!hypex_decode_filter_name(flt_pkt, 0U, flt_out, sizeof(flt_out)));
+  TEST_ASSERT(!hypex_decode_filter_name(flt_pkt, 1U, flt_out, sizeof(flt_out)));
+  TEST_ASSERT(!hypex_decode_filter_name(flt_pkt, 2U, flt_out, sizeof(flt_out)));
+  TEST_ASSERT(
+      !hypex_decode_filter_name(flt_pkt, 65U, flt_out, sizeof(flt_out)));
+
+  /* Multi-byte UTF-8 filter-name truncation:
+   * 1) 2-byte UTF-8 'é' (C3 A9) split across the 30-byte packet cap (index 29
+   *    at pkt[31], continuation at pkt[32]) replaces lone lead with '?'. */
+  uint8_t split_utf8[HYPEX_PACKET_SIZE];
+  memset(split_utf8, 0, sizeof(split_utf8));
+  split_utf8[0] = HYPEX_REPORT_ID_FILTER_NAME;
+  memset(&split_utf8[2], 'A', 29U);
+  split_utf8[31] = 0xC3U; /* 30th payload byte (inside cap) */
+  split_utf8[32] = 0xA9U; /* 31st payload byte (outside 30-byte cap) */
+  TEST_ASSERT(hypex_decode_filter_name(split_utf8, sizeof(split_utf8), flt_out,
+                                       sizeof(flt_out)));
+  TEST_ASSERT_EQ_INT((int)strlen(flt_out), 30);
+  TEST_ASSERT_EQ_INT(flt_out[28], 'A');
+  TEST_ASSERT_EQ_INT(flt_out[29], '?');
+
+  /* 2) Valid multi-byte UTF-8 ("A" + 2-byte "é" + 3-byte "€") truncated cleanly
+   *    at codepoint boundaries when output buffer is small. */
+  const uint8_t mb_pkt[10] = {HYPEX_REPORT_ID_FILTER_NAME, 0x00U, 'A', 0xC3U,
+                              0xA9U, 0xE2U, 0x82U, 0xACU, 0x00U, 0x00U};
+  char small_buf[7];
+  TEST_ASSERT(hypex_decode_filter_name(mb_pkt, sizeof(mb_pkt), small_buf, 7U));
+  TEST_ASSERT_STR_EQ(small_buf, "A\xC3\xA9\xE2\x82\xAC");
+  /* out_size == 6 (cap 5): cannot fit 3-byte '€' after 3 bytes -> stops at "Aé" */
+  TEST_ASSERT(hypex_decode_filter_name(mb_pkt, sizeof(mb_pkt), small_buf, 6U));
+  TEST_ASSERT_STR_EQ(small_buf, "A\xC3\xA9");
+  /* out_size == 3 (cap 2): cannot fit 2-byte 'é' after 'A' -> stops at "A" */
+  TEST_ASSERT(hypex_decode_filter_name(mb_pkt, sizeof(mb_pkt), small_buf, 3U));
+  TEST_ASSERT_STR_EQ(small_buf, "A");
+}
+
 int main(void) {
   RUN_TEST(test_device_info_fa253_fa251_and_legacy_fw);
   RUN_TEST(test_device_identity_and_ext_product_code);
@@ -668,5 +1027,9 @@ int main(void) {
   RUN_TEST(test_blind_test_side_channel_diff_suppression);
   RUN_TEST(test_command_edge_cases_and_dsp3_224_tables);
   RUN_TEST(test_volume_while_muted_sync_and_telemetry_decode);
+  RUN_TEST(test_null_and_boundary_arguments);
+  RUN_TEST(test_eeprom_safety_offsets_eq_and_noop_all_actions);
+  RUN_TEST(test_telemetry_edge_cases_and_reserved_masks);
+  RUN_TEST(test_report_lengths_channels_boot_fw_and_utf8_truncation);
   TEST_MAIN_END("test_hypex_codec");
 }

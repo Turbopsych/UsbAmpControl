@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Unit tests for tools/diag_poll.py and tools/analyze_hypex_pcap.py."""
+"""Unit tests for tools/gzip_asset.py, tools/diag_poll.py, and tools/analyze_hypex_pcap.py."""
 
 from __future__ import annotations
 
+import gzip
+import http.server
 import io
 import json
 import os
@@ -10,7 +12,9 @@ import pathlib
 import struct
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.error
 from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -20,6 +24,7 @@ if str(TOOLS_DIR) not in sys.path:
 
 import analyze_hypex_pcap as pcap_tool  # noqa: E402
 import diag_poll  # noqa: E402
+import gzip_asset  # noqa: E402
 
 
 def _make_usbpcap_interrupt_record(
@@ -128,6 +133,76 @@ def _make_sanitized_out_0x05(in_0x05: bytes) -> bytearray:
     return out
 
 
+def _make_pcapng_block(block_type: int, body: bytes) -> bytes:
+    pad_len = (-len(body)) & 3
+    padded = body + (b"\x00" * pad_len)
+    total_len = 12 + len(padded)
+    return struct.pack("<II", block_type, total_len) + padded + struct.pack("<I", total_len)
+
+
+def _make_pcapng_bytes(
+    raw_records: list[tuple[int, bytes]],
+    linktype: int = pcap_tool.LINKTYPE_USBPCAP,
+    tsresol: int = 6,
+) -> bytes:
+    # Section Header Block (SHB): byte-order magic + version 1.0 + section_length=-1
+    shb_body = struct.pack("<IHHq", 0x1A2B3C4D, 1, 0, -1)
+    shb = _make_pcapng_block(0x0A0D0D0A, shb_body)
+
+    # Interface Description Block (IDB) with if_tsresol option (code 9, 1 byte) + end-of-opt
+    opt_tsresol = struct.pack("<HHB3x", 9, 1, tsresol)
+    opt_end = struct.pack("<HH", 0, 0)
+    idb_body = struct.pack("<HHI", linktype, 0, 65535) + opt_tsresol + opt_end
+    idb = _make_pcapng_block(0x00000001, idb_body)
+
+    blocks = [shb, idb]
+    for ts_ticks, rec in raw_records:
+        ts_high = (ts_ticks >> 32) & 0xFFFFFFFF
+        ts_low = ts_ticks & 0xFFFFFFFF
+        epb_body = struct.pack("<IIIII", 0, ts_high, ts_low, len(rec), len(rec)) + rec
+        blocks.append(_make_pcapng_block(0x00000006, epb_body))
+    return b"".join(blocks)
+
+
+class TestGzipAsset(unittest.TestCase):
+    def test_compress_bytes_deterministic_header_and_round_trip(self) -> None:
+        raw = b"<html><body>UsbAmpControl deterministic asset test</body></html>" * 16
+        gz1 = gzip_asset.compress_bytes(raw)
+        gz2 = gzip_asset.compress_bytes(raw)
+        self.assertEqual(gz1, gz2)
+        # ID1=1F, ID2=8B, CM=08, FLG=00 (no FNAME), MTIME=00000000, XFL=02 (max), OS=FF
+        self.assertEqual(gz1[:10], b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff")
+        self.assertEqual(gzip.decompress(gz1), raw)
+
+    def test_compress_file_and_cli_round_trip(self) -> None:
+        raw = b"console.log('hello');\n" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            src = tmp_dir / "asset.js"
+            dst = tmp_dir / "nested" / "asset.js.gz"
+            src.write_bytes(raw)
+
+            rc = gzip_asset.main([str(src), str(dst)])
+            self.assertEqual(rc, 0)
+            compressed = dst.read_bytes()
+            self.assertEqual(compressed[:10], b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff")
+            self.assertEqual(gzip.decompress(compressed), raw)
+
+    def test_compress_file_cleans_up_temp_file_on_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            src = tmp_dir / "index.html"
+            dst = tmp_dir / "index.html.gz"
+            src.write_bytes(b"<!doctype html><title>Test</title>")
+
+            with mock.patch("os.replace", side_effect=OSError("simulated replace failure")):
+                with self.assertRaises(OSError):
+                    gzip_asset.compress_file(src, dst)
+
+            leftovers = [p.name for p in tmp_dir.iterdir() if p.name != "index.html"]
+            self.assertEqual(leftovers, [])
+
+
 class TestDiagPoll(unittest.TestCase):
     def test_build_diag_url_valid(self) -> None:
         self.assertEqual(
@@ -155,7 +230,7 @@ class TestDiagPoll(unittest.TestCase):
             "http://[::1]:8080/api/diag",
         )
 
-    def test_build_diag_url_rejects_invalid_scheme_and_host(self) -> None:
+    def test_build_diag_url_rejects_invalid_scheme_host_and_port_zero(self) -> None:
         invalid_urls = [
             "",
             "   ",
@@ -167,6 +242,8 @@ class TestDiagPoll(unittest.TestCase):
             "http:///api/diag",
             "http://:8080",
             "amp.local:notaport",
+            "http://amp.local:0",
+            "amp.local:0",
             "http://amp.local:99999",
         ]
         for bad in invalid_urls:
@@ -194,7 +271,7 @@ class TestDiagPoll(unittest.TestCase):
                 read_sizes.append(size)
                 return super().read(size)
 
-        with mock.patch("urllib.request.urlopen", return_value=_TrackingResp(exact_payload)):
+        with mock.patch("urllib.request.OpenerDirector.open", return_value=_TrackingResp(exact_payload)):
             data = diag_poll.fetch_diag("http://amp.local/api/diag", 2.0)
 
         self.assertTrue(data["ok"])
@@ -209,13 +286,159 @@ class TestDiagPoll(unittest.TestCase):
                 self.close()
 
         oversized = b'{"a":"' + (b"x" * diag_poll.MAX_DIAG_RESPONSE_BYTES) + b'"}'
-        with mock.patch("urllib.request.urlopen", return_value=_FakeResp(oversized)):
+        with mock.patch("urllib.request.OpenerDirector.open", return_value=_FakeResp(oversized)):
             with self.assertRaises(ValueError):
                 diag_poll.fetch_diag("http://amp.local/api/diag", 2.0)
 
-        with mock.patch("urllib.request.urlopen", return_value=_FakeResp(b"[1, 2, 3]")):
+        with mock.patch("urllib.request.OpenerDirector.open", return_value=_FakeResp(b"[1, 2, 3]")):
             with self.assertRaises(ValueError):
                 diag_poll.fetch_diag("http://amp.local/api/diag", 2.0)
+
+    def test_fetch_diag_rejects_http_redirects(self) -> None:
+        followed_paths: list[str] = []
+
+        class _RedirectHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                if self.path == "/api/diag":
+                    self.send_response(302)
+                    self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/redirected")
+                    self.end_headers()
+                else:
+                    followed_paths.append(self.path)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"followed":true}')
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), _RedirectHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/api/diag"
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                diag_poll.fetch_diag(url, 2.0)
+            self.assertEqual(ctx.exception.code, 302)
+            self.assertEqual(followed_paths, [])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
+
+    def test_poll_tracker_anomalies_and_reachability(self) -> None:
+        tracker = diag_poll.PollTracker(stack_threshold=512)
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            # Reachability offline dedup + recovery
+            tracker.handle_error("t0", "timed out")
+            tracker.handle_error("t1", "timed out again")
+            self.assertFalse(
+                tracker.handle_sample(
+                    "t2",
+                    {
+                        "reset": {"boots": 3, "reason": "POWERON"},
+                        "heap": {"min_free": 100000},
+                        "stack_min_free": {"httpd": 400, "main": 1024},
+                        "power": {"crash_lockout": False, "crash_streak": 0},
+                    },
+                )
+            )
+            # No new alerts when metrics unchanged/improved
+            self.assertFalse(
+                tracker.handle_sample(
+                    "t3",
+                    {
+                        "reset": {"boots": 3, "reason": "POWERON"},
+                        "heap": {"min_free": 100500},
+                        "stack_min_free": {"httpd": 400, "main": 1024},
+                        "power": {"crash_lockout": False, "crash_streak": 0},
+                    },
+                )
+            )
+            # Reset detected + new heap low + lower stack watermark + crash lockout edge
+            self.assertTrue(
+                tracker.handle_sample(
+                    "t4",
+                    {
+                        "reset": {"boots": 4, "reason": "PANIC"},
+                        "heap": {"min_free": 90000},
+                        "stack_min_free": {"httpd": 320, "main": 1024},
+                        "power": {"crash_lockout": True, "crash_streak": 3},
+                    },
+                )
+            )
+            # Repeated crash_lockout=True should not emit duplicate alert
+            self.assertFalse(
+                tracker.handle_sample(
+                    "t5",
+                    {
+                        "reset": {"boots": 4, "reason": "PANIC"},
+                        "heap": {"min_free": 90000},
+                        "stack_min_free": {"httpd": 350},
+                        "power": {"crash_lockout": True, "crash_streak": 3},
+                    },
+                )
+            )
+
+        output = out.getvalue()
+        self.assertEqual(output.count("UNREACHABLE:"), 1)
+        self.assertEqual(output.count("REACHABLE again"), 1)
+        self.assertIn("RESET DETECTED: boots 3 -> 4 (reason=PANIC)", output)
+        self.assertIn("HEAP NEW LOW: min_free 100000 -> 90000 bytes", output)
+        self.assertIn("LOW STACK: task 'httpd' min_free=400 bytes (< 512)", output)
+        self.assertIn("LOW STACK: task 'httpd' min_free=320 bytes (< 512)", output)
+        self.assertEqual(output.count("LOW STACK:"), 2)
+        self.assertEqual(output.count("CRASH LOCKOUT ACTIVE (crash_streak=3)"), 1)
+
+    def test_poll_tracker_ignores_malformed_sections_and_booleans(self) -> None:
+        tracker = diag_poll.PollTracker(stack_threshold=512)
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            # Establish baseline
+            self.assertFalse(
+                tracker.handle_sample(
+                    "t0",
+                    {
+                        "reset": {"boots": 2, "reason": "POWERON"},
+                        "heap": {"min_free": 50000},
+                        "stack_min_free": {"httpd": 800},
+                        "power": {"crash_lockout": False},
+                    },
+                )
+            )
+            # Non-dict sections must not raise AttributeError
+            self.assertFalse(
+                tracker.handle_sample(
+                    "t1",
+                    {
+                        "reset": "corrupt",
+                        "heap": [123],
+                        "stack_min_free": 42,
+                        "power": "invalid",
+                    },
+                )
+            )
+            # JSON booleans and non-finite floats must not trigger false alerts
+            self.assertFalse(
+                tracker.handle_sample(
+                    "t2",
+                    {
+                        "reset": {"boots": True, "reason": "NONE"},
+                        "heap": {"min_free": False},
+                        "stack_min_free": {
+                            "httpd": False,
+                            "main": float("nan"),
+                            "usb": float("inf"),
+                        },
+                        "power": {"crash_lockout": False},
+                    },
+                )
+            )
+
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(tracker.last_boots, 2)
+        self.assertEqual(tracker.min_heap_seen, 50000)
+        self.assertEqual(tracker.low_stack_reported, {})
 
     def test_cli_rejects_bad_scheme(self) -> None:
         with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
@@ -356,6 +579,151 @@ class TestAnalyzeHypexPcap(unittest.TestCase):
 
             saved = json.loads(pathlib.Path(json_path).read_text(encoding="utf-8"))
             self.assertGreater(len(saved["divergences"]), 0)
+
+    def test_pcapng_shb_idb_epb_parsing(self) -> None:
+        in_state = _make_in_0x05_state(preset=2, volume_centi_db=-1250)
+        ok_out = bytes(_make_sanitized_out_0x05(in_state))
+        rec1 = _make_usbpcap_interrupt_record(1, 7, 0x81, True, in_state)
+        rec2 = _make_usbpcap_interrupt_record(1, 7, 0x01, False, ok_out)
+        pcapng_bytes = _make_pcapng_bytes(
+            [(1_000_000, rec1), (1_250_000, rec2)],
+            linktype=pcap_tool.LINKTYPE_USBPCAP,
+            tsresol=6,
+        )
+
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".pcapng") as tmp:
+            tmp.write(pcapng_bytes)
+            tmp_path = tmp.name
+        try:
+            packets = pcap_tool.load_capture(tmp_path)
+        finally:
+            os.unlink(tmp_path)
+
+        self.assertEqual(len(packets), 2)
+        self.assertEqual(packets[0].bus, 1)
+        self.assertEqual(packets[0].dev_addr, 7)
+        self.assertEqual(packets[0].ep_addr, 0x81)
+        self.assertTrue(packets[0].is_from_device)
+        self.assertEqual(packets[0].payload, in_state)
+        self.assertAlmostEqual(packets[0].timestamp_s, 0.0, places=6)
+        self.assertEqual(packets[1].ep_addr, 0x01)
+        self.assertFalse(packets[1].is_from_device)
+        self.assertEqual(packets[1].payload, ok_out)
+        self.assertAlmostEqual(packets[1].timestamp_s, 0.25, places=6)
+
+    def test_pcap_global_header_unsigned_snaplen(self) -> None:
+        # Snaplen >= 0x80000000 must unpack cleanly as unsigned without negative values
+        global_hdr = struct.pack(
+            "<IHHiIII",
+            0xA1B2C3D4,
+            2,
+            4,
+            0,
+            0,
+            0x80000000,
+            pcap_tool.LINKTYPE_USBPCAP,
+        )
+        in_state = _make_in_0x05_state()
+        rec = _make_usbpcap_interrupt_record(1, 5, 0x81, True, in_state)
+        pkt_hdr = struct.pack("<IIII", 100, 0, len(rec), len(rec))
+        packets = pcap_tool._read_pcap(global_hdr + pkt_hdr + rec)
+        self.assertEqual(len(packets), 1)
+        self.assertEqual(packets[0].payload, in_state)
+
+    def test_in_0x66_product_code_parsing(self) -> None:
+        in_cap_213 = _make_in_0x06_capabilities(product_id=0x10, channels=3)
+        in_66_fa253 = bytearray(64)
+        in_66_fa253[0] = 0x66
+        in_66_fa253[11] = 0x20 | 6  # code_idx=6 -> FA253
+
+        in_66_unknown = bytearray(64)
+        in_66_unknown[0] = 0x66
+        in_66_unknown[11] = 0x1F  # 0x1F -> Unknown
+
+        packets_213 = [
+            pcap_tool.UsbPacket(1, 0.0, 1, 5, 0x81, 1, True, 0, 0, None, in_cap_213),
+            pcap_tool.UsbPacket(2, 0.1, 1, 5, 0x81, 1, True, 0, 0, None, bytes(in_66_fa253)),
+            pcap_tool.UsbPacket(3, 0.2, 1, 5, 0x81, 1, True, 0, 0, None, bytes(in_66_unknown)),
+        ]
+        report_213 = pcap_tool.audit_hypex_traffic(packets_213, (1, 5), None)
+        self.assertEqual(report_213["divergences"], [])
+        self.assertEqual(report_213["timeline"][1]["product_code"], "FA253")
+        self.assertEqual(report_213["timeline"][2]["product_code"], "Unknown")
+        self.assertEqual(report_213["device_capabilities"]["product_code"], "Unknown")
+
+        # DSP3-224 fallback via buf[12] when no prior IN 0x06
+        in_66_224 = bytearray(64)
+        in_66_224[0] = 0x66
+        in_66_224[11] = 2  # DSP3_224_Bare
+        in_66_224[12] = 0x20
+        packets_224 = [
+            pcap_tool.UsbPacket(1, 0.0, 1, 5, 0x81, 1, True, 0, 0, None, bytes(in_66_224)),
+        ]
+        report_224 = pcap_tool.audit_hypex_traffic(packets_224, (1, 5), None)
+        self.assertEqual(report_224["timeline"][0]["product_code"], "DSP3_224_Bare")
+
+    def test_pre_probe_in_0x06_ignored_and_channels_clamped(self) -> None:
+        pre_probe = _make_in_0x06_capabilities(product_id=0x00, fw_major=5, fw_minor=6, channels=3)
+        self.assertIsNone(pcap_tool.decode_device_info_0x06(pre_probe))
+
+        # Bootloader mode (fw_major == 0x63) with product_id == 0 is NOT ignored
+        bootloader = _make_in_0x06_capabilities(product_id=0x00, fw_major=0x63, fw_minor=1, channels=2)
+        bl_cap = pcap_tool.decode_device_info_0x06(bootloader)
+        self.assertIsNotNone(bl_cap)
+        assert bl_cap is not None
+        self.assertEqual(bl_cap["fw_version"], "99.1")
+
+        # Channels > 8 clamped to 0 (matches hypex_codec.c:347)
+        bad_ch = _make_in_0x06_capabilities(product_id=0x10, channels=9, analog_inputs=0)
+        ch_cap = pcap_tool.decode_device_info_0x06(bad_ch)
+        self.assertIsNotNone(ch_cap)
+        assert ch_cap is not None
+        self.assertEqual(ch_cap["channels"], 0)
+        self.assertEqual(ch_cap["supported_sources_mask_int"], 0xFF)
+
+        # In audit_hypex_traffic, pre-probe IN 0x06 does not set or clobber capabilities
+        real_cap = _make_in_0x06_capabilities(product_id=0x10, channels=3)
+        packets = [
+            pcap_tool.UsbPacket(1, 0.0, 1, 5, 0x81, 1, True, 0, 0, None, pre_probe),
+            pcap_tool.UsbPacket(2, 0.1, 1, 5, 0x81, 1, True, 0, 0, None, real_cap),
+            pcap_tool.UsbPacket(3, 0.2, 1, 5, 0x81, 1, True, 0, 0, None, pre_probe),
+        ]
+        report = pcap_tool.audit_hypex_traffic(packets, (1, 5), None)
+        self.assertEqual(report["divergences"], [])
+        self.assertEqual(report["device_capabilities"]["product_id_int"], 0x10)
+        self.assertEqual(report["device_capabilities"]["channels"], 3)
+        self.assertIn("capabilities_ignored", report["timeline"][0])
+        self.assertIn("capabilities_ignored", report["timeline"][2])
+
+    def test_set_volume_replay_clears_mute_bit_7(self) -> None:
+        # Baseline IN 0x05 is muted (byte6 = 0x81); OUT 0x05 changes volume and clears bit 7
+        in_state = _make_in_0x05_state(volume_centi_db=-3000, byte6=0x81)
+        out_state = _make_sanitized_out_0x05(in_state)
+        struct.pack_into("<h", out_state, 3, -2500)
+        out_state[6] &= 0x7F  # Matches hypex_codec.c:111
+
+        packets = [
+            pcap_tool.UsbPacket(1, 0.0, 1, 5, 0x81, 1, True, 0, 0, None, in_state),
+            pcap_tool.UsbPacket(2, 0.1, 1, 5, 0x01, 1, False, 0, 0, None, bytes(out_state)),
+        ]
+        report = pcap_tool.audit_hypex_traffic(packets, (1, 5), None)
+        self.assertEqual(report["divergences"], [])
+        self.assertEqual(report["replay_exact_matches"], 1)
+        self.assertEqual(report["out_0x05_diffs"][0]["replay_actions"], ["SET_VOLUME(-2500)"])
+
+    def test_cli_corrupt_pcap_returns_exit_code_2(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_magic_path = os.path.join(tmp, "corrupt.pcap")
+            bad_link_path = os.path.join(tmp, "wrong_link.pcap")
+            pathlib.Path(bad_magic_path).write_bytes(b"\xDE\xAD\xBE\xEF" + (b"\x00" * 20))
+            pathlib.Path(bad_link_path).write_bytes(_make_pcap_bytes([], linktype=1))
+
+            for bad_path in (bad_magic_path, bad_link_path):
+                with self.subTest(path=bad_path):
+                    with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                        rc = pcap_tool.main([bad_path])
+                    self.assertEqual(rc, 2)
+                    self.assertIn("failed to load capture", err.getvalue())
 
 
 if __name__ == "__main__":

@@ -36,6 +36,7 @@
 #define WS_MAX_CONTROL_FRAME_LEN 125
 #define WIFI_API_MAX_BODY_LEN 512
 #define WEBHOOK_API_MAX_BODY_LEN 1024U
+#define JSON_MAX_NESTING_DEPTH 4U
 #define RECV_BODY_MAX_TIMEOUTS 2U
 #define RECV_BODY_DEADLINE_US (10LL * 1000000LL)
 #define OTA_RX_BUF_SIZE 4096U
@@ -211,9 +212,26 @@ static esp_err_t validate_ws_handshake_headers(httpd_req_t *req) {
   return ESP_OK;
 }
 
+static size_t count_active_ws_clients(httpd_handle_t hd);
+
 #if CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT
 static esp_err_t ws_pre_handshake_cb(httpd_req_t *req) {
-  return validate_ws_handshake_headers(req);
+  esp_err_t err = validate_ws_handshake_headers(req);
+  if (err != ESP_OK) {
+    return err;
+  }
+  if (count_active_ws_clients(req->handle) >= MAX_WS_CLIENTS) {
+    ESP_LOGW(TAG,
+             "Max WebSocket clients (%d) reached; rejecting WS handshake.",
+             MAX_WS_CLIENTS);
+    (void)httpd_resp_set_status(req, "503 Service Unavailable");
+    (void)httpd_resp_set_type(req, "text/plain");
+    (void)httpd_resp_set_hdr(req, "Connection", "close");
+    (void)httpd_resp_send(req, "Too many WebSocket clients",
+                          HTTPD_RESP_USE_STRLEN);
+    return ESP_ERR_INVALID_STATE;
+  }
+  return ESP_OK;
 }
 #endif
 
@@ -404,7 +422,14 @@ void web_server_kick_stale_broadcast(void) {
   xSemaphoreGive(s_bcast_mutex);
 
   if (schedule_work) {
-    (void)httpd_queue_work(s_server, ws_broadcast_work_cb, NULL);
+    esp_err_t err = httpd_queue_work(s_server, ws_broadcast_work_cb, NULL);
+    if (err != ESP_OK) {
+      ESP_LOGW(TAG, "Failed to re-queue stale WS broadcast work: %s",
+               esp_err_to_name(err));
+      xSemaphoreTake(s_bcast_mutex, portMAX_DELAY);
+      s_bcast_work_queued = false;
+      xSemaphoreGive(s_bcast_mutex);
+    }
   }
 }
 
@@ -660,7 +685,8 @@ static void send_unicast_state_to_client(httpd_req_t *req) {
   power_control_get_status(&snapshot.power);
   blind_test_get_status(&snapshot.blind_test);
 
-  bool mask_identity = blind_test_should_mask_state();
+  bool mask_identity = (snapshot.blind_test.mode != BLIND_TEST_MODE_NONE) &&
+                       snapshot.blind_test.is_running;
   cJSON *root = build_snapshot_json(&snapshot, mask_identity);
   if (root == NULL) {
     return;
@@ -1089,6 +1115,11 @@ static esp_err_t websocket_handler(httpd_req_t *req) {
   }
   buf[ws_pkt.len] = '\0';
 
+  if (!web_json_depth_within_limit((const char *)buf, JSON_MAX_NESTING_DEPTH)) {
+    ESP_LOGW(TAG, "Dropped overly nested JSON WebSocket frame.");
+    return ESP_OK;
+  }
+
   cJSON *root = cJSON_Parse((const char *)buf);
   if (root != NULL) {
     if (cJSON_IsObject(root)) {
@@ -1417,6 +1448,12 @@ static esp_err_t wifi_connect_post_handler(httpd_req_t *req) {
         "Failed to read request body.");
   }
 
+  if (!web_json_depth_within_limit(body, JSON_MAX_NESTING_DEPTH)) {
+    secure_zero_memory(body, sizeof(body));
+    return send_json_error(req, "400 Bad Request",
+                           "JSON nesting depth exceeds limit.");
+  }
+
   cJSON *root = cJSON_Parse(body);
   secure_zero_memory(body, sizeof(body));
   if (!cJSON_IsObject(root)) {
@@ -1495,8 +1532,13 @@ static esp_err_t wifi_reset_post_handler(httpd_req_t *req) {
   }
   if (req->content_len > 0U) {
     char discard[65];
-    if (recv_bounded_body(req, discard, 64U) != ESP_OK) {
-      return ESP_FAIL;
+    esp_err_t recv_err = recv_bounded_body(req, discard, 64U);
+    if (recv_err != ESP_OK) {
+      return send_json_error_closing(
+          req,
+          (recv_err == ESP_ERR_TIMEOUT) ? "408 Request Timeout"
+                                        : "400 Bad Request",
+          "Failed to read request body.");
     }
   }
 
@@ -1580,7 +1622,7 @@ static esp_err_t ota_info_get_handler(httpd_req_t *req) {
 
 static esp_err_t diag_get_handler(httpd_req_t *req) {
   if (validate_lan_http_api_request(req, false) != ESP_OK) {
-    return ESP_FAIL;
+    return ESP_OK;
   }
 
   /* Intentionally does NOT call power_control_notify_activity() so periodic
@@ -1628,6 +1670,11 @@ static esp_err_t hostname_post_handler(httpd_req_t *req) {
         (recv_err == ESP_ERR_TIMEOUT) ? "408 Request Timeout"
                                       : "400 Bad Request",
         "Failed to read request body.");
+  }
+
+  if (!web_json_depth_within_limit(body, JSON_MAX_NESTING_DEPTH)) {
+    return send_json_error(req, "400 Bad Request",
+                           "JSON nesting depth exceeds limit.");
   }
 
   cJSON *root = cJSON_Parse(body);
@@ -1752,7 +1799,7 @@ static bool parse_webhook_selector(const cJSON *root, uint8_t *out_trigger,
 
 static esp_err_t webhooks_get_handler(httpd_req_t *req) {
   if (validate_lan_http_api_request(req, false) != ESP_OK) {
-    return ESP_FAIL;
+    return ESP_OK;
   }
 
   /* Intentionally does NOT call power_control_notify_activity(). */
@@ -1855,6 +1902,11 @@ static esp_err_t webhooks_post_handler(httpd_req_t *req) {
         "Failed to read request body.");
   }
 
+  if (!web_json_depth_within_limit(body, JSON_MAX_NESTING_DEPTH)) {
+    return send_json_error(req, "400 Bad Request",
+                           "JSON nesting depth exceeds limit.");
+  }
+
   cJSON *root = cJSON_Parse(body);
   if (!cJSON_IsObject(root)) {
     cJSON_Delete(root);
@@ -1938,6 +1990,11 @@ static esp_err_t webhooks_test_post_handler(httpd_req_t *req) {
         (recv_err == ESP_ERR_TIMEOUT) ? "408 Request Timeout"
                                       : "400 Bad Request",
         "Failed to read request body.");
+  }
+
+  if (!web_json_depth_within_limit(body, JSON_MAX_NESTING_DEPTH)) {
+    return send_json_error(req, "400 Bad Request",
+                           "JSON nesting depth exceeds limit.");
   }
 
   cJSON *root = cJSON_Parse(body);

@@ -13,6 +13,7 @@ jobs:
   host-unit-tests:
     name: Host C Unit Tests (ASan + UBSan)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Configure host unit tests
@@ -38,8 +39,13 @@ jobs:
           python3 -m py_compile tools/analyze_hypex_pcap.py tools/diag_poll.py tools/gzip_asset.py tests/test_tools.py
           python3 -m unittest discover -s tests -p "test_*.py" -v
           python3 -c '
-          import gzip, pathlib, subprocess, tempfile
-          assets = ["index.html", "index.css", "index.js", "settings.html", "favicon.ico"]
+          import gzip, pathlib, re, subprocess, tempfile
+          cmake_text = pathlib.Path("main/CMakeLists.txt").read_text(encoding="utf-8")
+          m = re.search(r"set\s*\(\s*WEB_GZIP_ASSETS\b([^)]*)\)", cmake_text, re.S)
+          assert m, "WEB_GZIP_ASSETS block not found in main/CMakeLists.txt"
+          body = re.sub(r"#[^\n]*", "", m.group(1))
+          assets = [tok.strip("\"") for tok in body.split() if tok.strip("\"")]
+          assert assets, "WEB_GZIP_ASSETS in main/CMakeLists.txt is empty"
           with tempfile.TemporaryDirectory() as tmp:
               tmp_dir = pathlib.Path(tmp)
               for name in assets:
@@ -52,6 +58,7 @@ jobs:
                   assert gz1 == gz2, f"Non-deterministic gzip output for {name}"
                   assert gz1[:10] == b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff", f"Unexpected gzip header for {name}"
                   assert gzip.decompress(gz1) == src.read_bytes(), f"Round-trip mismatch for {name}"
+          print(f"Verified deterministic gzip output for {len(assets)} WEB_GZIP_ASSETS: {assets}")
           '
       - name: Verify sdkconfig matches sdkconfig.defaults
         run: |
@@ -91,6 +98,7 @@ jobs:
   esp32s3-firmware-build:
     name: ESP32-S3 Firmware Build (ESP-IDF v5.4.4)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     container: espressif/idf:v5.4.4@sha256:9ce51d4ace496845678065dc86f8e55fb9c25fc9f01f45597042afa7ed546926
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -98,6 +106,11 @@ jobs:
         shell: bash
         run: |
           . /opt/esp/idf/export.sh
+          cp sdkconfig /tmp/sdkconfig.committed
           rm -f sdkconfig
           idf.py set-target esp32s3
+          if ! diff -u /tmp/sdkconfig.committed sdkconfig; then
+            echo "::error::Committed sdkconfig differs from fresh 'idf.py set-target esp32s3' output from sdkconfig.defaults." >&2
+            exit 1
+          fi
           idf.py build

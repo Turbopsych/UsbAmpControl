@@ -2,11 +2,11 @@
 
 `UsbAmpControl` turns an **ESP32-S3** into a networked USB-OTG Host controller, 12V trigger supervisor, and blind listening test platform for **Hypex Fusion** series DSP plate amplifiers (e.g., FA122, FA123, FA251, FA252, FA253, FA501, FA502, FA503).
 
-It replaces or complements the standard Hypex IR remote by speaking the native 64-byte USB HID protocol used by **Hypex Filter Designer (HFD)**, exposing a fast single-page WebSocket UI at **`http://amp.local`** with zero-code **Mobile Captive-Portal Wi-Fi Onboarding**.
+It replaces or complements the standard Hypex IR remote by speaking the native 64-byte USB HID protocol used by **Hypex Filter Design (HFD)**, exposing a fast single-page WebSocket UI at **`http://amp.local`** with zero-code **Mobile Captive-Portal Wi-Fi Onboarding**.
 
 ## Disclaimer
 
-**Use at your own risk.** The USB HID protocol was hardware-verified against Hypex Filter Designer on both a **Hypex FA253** (3-way) and a **Hypex FA251** (1-way subwoofer) plate amplifier. Behavior may vary across other hardware or firmware revisions.
+**Use at your own risk.** The USB HID protocol was hardware-verified against Hypex Filter Design (HFD) on both a **Hypex FA253** (3-way) and a **Hypex FA251** (1-way subwoofer) plate amplifier. Behavior may vary across other hardware or firmware revisions.
 
 ---
 
@@ -35,7 +35,7 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 - **ESP32-Managed Blind Listening Tests (A/B & ABX):**
   - **Blind A/B Preference Test:** Timed randomized switching between two presets with server-side like tallying and per-preset listening exposure tracking.
   - **Blind ABX Identification Test:** Server-managed trials (`A`, `B`, and hidden `X`) with exact binomial cumulative *p*-value calculation.
-  - **Strict Identity Masking & Pop-Free Switching:** While a blind test is running, the ESP32 redacts `preset`, `filter_name`, `eq_on`, `fir_on`/`fir_loaded`/`fir_mode`/`fir_loaded_mask`/`fir_enabled_mask`, and `preset_source` from all WebSocket broadcasts, locks out 12V trigger preset overrides, and executes atomic `mute -> switch -> unmute` transitions (even on same-preset random repeats) to mask FIR/IIR reload cues.
+  - **Strict Identity Masking & Pop-Free Switching:** While a blind test is running, the ESP32 redacts `preset`, `filter_name`, `current_source`, `preset_source`, `preset_offset_db`, `eq_on`, `fir_on`/`fir_loaded`/`fir_mode`/`fir_loaded_mask`/`fir_enabled_mask`, `sample_rate_khz`, `amp_temp_c`, `psu_temp_c`, `clip_active`, and `thermal_dim` from all WebSocket broadcasts, locks out 12V trigger preset overrides, and executes atomic `mute -> switch -> unmute` transitions (even on same-preset random repeats) to mask FIR/IIR reload cues.
 
 ---
 

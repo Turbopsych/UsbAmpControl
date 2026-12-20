@@ -110,6 +110,8 @@ typedef struct {
   uint8_t ep_out_recovery_count;
   uint8_t ep_in_recovery_count;
   bool ep_recovery_exhausted;
+  bool close_deferred;
+  bool close_port_cycle_sent;
   uint8_t cmd_submit_retries;
   bool shadow_resync_ready;
 } class_driver_t;
@@ -777,6 +779,15 @@ static void out_transfer_callback(usb_transfer_t *transfer) {
     return;
   }
 
+  /* An optimistic OUT 0x05 write failed to complete on the bus; roll back
+   * s_shadow_settings to the last confirmed DSP state so subsequent commands
+   * do not build on stale uncommitted fields. */
+  if (driver_obj != NULL) {
+    driver_obj->awaiting_state_ack = false;
+    driver_obj->shadow_resync_ready = false;
+  }
+  resync_shadow_from_state_cache();
+
   if (transfer->status == USB_TRANSFER_STATUS_NO_DEVICE ||
       transfer->status == USB_TRANSFER_STATUS_CANCELED) {
     if (driver_obj != NULL &&
@@ -1034,6 +1045,30 @@ static void action_execute_command(class_driver_t *driver_obj) {
     return;
   }
 
+  if (command.action >= ACTION_SET_FIR_P1 &&
+      command.action <= ACTION_SET_FIR_P3) {
+    preset_t target_preset =
+        (preset_t)(PRESET_1 + (command.action - ACTION_SET_FIR_P1));
+    bool can_toggle_fir = false;
+    if (s_state_mutex != NULL &&
+        xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
+      can_toggle_fir = s_has_valid_state && s_fir_capable &&
+                       hypex_is_preset_fir_loaded(s_state_cache, target_preset,
+                                                  s_amp_channels);
+      xSemaphoreGive(s_state_mutex);
+    }
+    if (!can_toggle_fir) {
+      queued_command_t dropped;
+      (void)xQueueReceive(s_command_queue, &dropped, 0);
+      driver_obj->cmd_submit_retries = 0U;
+      ESP_LOGW(TAG_CLASS,
+               "Dropping FIR command on Preset %u: no FIR filter loaded or "
+               "DSP not FIR-capable.",
+               (unsigned)target_preset);
+      return;
+    }
+  }
+
   prepare_command_packet(driver_obj->out_transfer->data_buffer, command);
   esp_err_t err = submit_out_packet(driver_obj);
   if (err == ESP_OK) {
@@ -1113,6 +1148,7 @@ static void client_event_cb(const usb_host_client_event_msg_t *event_msg,
       portENTER_CRITICAL(&s_usb_pm_mux);
       s_unopened_line_high_since_ms = 0;
       s_rejected_dev_addr = 0U;
+      s_port_cycle_requested = false;
       host_desired = s_host_desired_enabled;
       portEXIT_CRITICAL(&s_usb_pm_mux);
       if (!host_desired) {
@@ -1206,10 +1242,13 @@ static bool validate_hypex_descriptors(usb_device_handle_t dev_hdl,
 }
 
 static bool action_open_dev(class_driver_t *driver_obj) {
-  if (driver_obj->dev_hdl != NULL) {
+  if (driver_obj->dev_hdl != NULL || driver_obj->in_inflight ||
+      driver_obj->out_inflight) {
     ESP_LOGW(TAG_CLASS,
-             "Ignoring NEW_DEV (addr %u): device addr %u already open.",
-             driver_obj->pending_dev_addr, driver_obj->open_dev_addr);
+             "Ignoring NEW_DEV (addr %u): previous device/URBs still active "
+             "(addr=%u, in=%d, out=%d).",
+             driver_obj->pending_dev_addr, driver_obj->open_dev_addr,
+             (int)driver_obj->in_inflight, (int)driver_obj->out_inflight);
     return false;
   }
 
@@ -1288,8 +1327,15 @@ static bool action_open_dev(class_driver_t *driver_obj) {
   driver_obj->filter_req_retries = 0U;
   driver_obj->ep_out_recovery_count = 0U;
   driver_obj->ep_in_recovery_count = 0U;
+  driver_obj->close_deferred = false;
+  driver_obj->close_port_cycle_sent = false;
   driver_obj->cmd_submit_retries = 0U;
   driver_obj->shadow_resync_ready = false;
+
+  portENTER_CRITICAL(&s_usb_pm_mux);
+  s_port_cycle_requested = false;
+  s_unopened_line_high_since_ms = 0;
+  portEXIT_CRITICAL(&s_usb_pm_mux);
 
   driver_obj->in_transfer->device_handle = dev_hdl;
   driver_obj->out_transfer->device_handle = dev_hdl;
@@ -1297,7 +1343,7 @@ static bool action_open_dev(class_driver_t *driver_obj) {
   return true;
 }
 
-static void action_close_dev(class_driver_t *driver_obj) {
+static bool action_close_dev(class_driver_t *driver_obj) {
   bool was_connected = s_device_connected || s_has_valid_state;
   portENTER_CRITICAL(&s_cmd_mux);
   s_dev_opened = false;
@@ -1309,10 +1355,13 @@ static void action_close_dev(class_driver_t *driver_obj) {
   xQueueReset(s_command_queue);
 
   if (driver_obj->dev_hdl != NULL) {
-    ESP_LOGI(TAG_CLASS, "Closing USB device at address %u",
-             driver_obj->open_dev_addr);
+    if (!driver_obj->close_deferred) {
+      ESP_LOGI(TAG_CLASS, "Closing USB device at address %u",
+               driver_obj->open_dev_addr);
+    }
 
-    if (driver_obj->interface_claimed) {
+    if (driver_obj->interface_claimed || driver_obj->in_inflight ||
+        driver_obj->out_inflight) {
       /* Halt & flush both endpoints and drain pending client URB completions in
        * a bounded loop so usb_host_interface_release() does not fail with
        * ESP_ERR_INVALID_STATE while DWC2 pipe halt completes asynchronously. */
@@ -1332,32 +1381,65 @@ static void action_close_dev(class_driver_t *driver_obj) {
                usb_now_ms() < drain_deadline_ms);
 
       if (driver_obj->in_inflight || driver_obj->out_inflight) {
-        ESP_LOGW(TAG_CLASS,
-                 "URB drain timed out before interface release (in=%d, out=%d)",
-                 (int)driver_obj->in_inflight, (int)driver_obj->out_inflight);
+        if (!driver_obj->close_deferred) {
+          ESP_LOGW(TAG_CLASS,
+                   "URB drain timed out before interface release "
+                   "(in=%d, out=%d); deferring device close.",
+                   (int)driver_obj->in_inflight,
+                   (int)driver_obj->out_inflight);
+        }
+        goto defer_close;
       }
 
-      esp_err_t rel_err = usb_host_interface_release(
-          driver_obj->client_hdl, driver_obj->dev_hdl, HYPEX_INTF_NUM);
-      if (rel_err != ESP_OK) {
-        ESP_LOGW(TAG_CLASS, "usb_host_interface_release returned %s",
-                 esp_err_to_name(rel_err));
+      if (driver_obj->interface_claimed) {
+        esp_err_t rel_err = usb_host_interface_release(
+            driver_obj->client_hdl, driver_obj->dev_hdl, HYPEX_INTF_NUM);
+        if (rel_err != ESP_OK && rel_err != ESP_ERR_NOT_FOUND) {
+          if (!driver_obj->close_deferred) {
+            ESP_LOGW(TAG_CLASS,
+                     "usb_host_interface_release returned %s; deferring close.",
+                     esp_err_to_name(rel_err));
+          }
+          goto defer_close;
+        }
+        if (rel_err == ESP_ERR_NOT_FOUND) {
+          ESP_LOGW(TAG_CLASS, "usb_host_interface_release returned %s",
+                   esp_err_to_name(rel_err));
+        }
+        driver_obj->interface_claimed = false;
       }
-      driver_obj->interface_claimed = false;
     }
 
     esp_err_t close_err =
         usb_host_device_close(driver_obj->client_hdl, driver_obj->dev_hdl);
-    if (close_err != ESP_OK) {
+    if (close_err != ESP_OK && close_err != ESP_ERR_NOT_FOUND) {
+      if (!driver_obj->close_deferred) {
+        ESP_LOGW(TAG_CLASS,
+                 "usb_host_device_close returned %s; deferring close.",
+                 esp_err_to_name(close_err));
+      }
+      goto defer_close;
+    }
+    if (close_err == ESP_ERR_NOT_FOUND) {
       ESP_LOGW(TAG_CLASS, "usb_host_device_close returned %s",
                esp_err_to_name(close_err));
     }
+  }
+
+  /* Defense-in-depth: never mutate transfer handles while any URB is active. */
+  if (driver_obj->in_inflight || driver_obj->out_inflight) {
+    goto defer_close;
+  }
+
+  if (driver_obj->close_deferred) {
+    ESP_LOGI(TAG_CLASS, "Deferred USB device close completed.");
   }
 
   driver_obj->in_transfer->device_handle = NULL;
   driver_obj->out_transfer->device_handle = NULL;
   driver_obj->dev_hdl = NULL;
   driver_obj->open_dev_addr = 0U;
+  driver_obj->interface_claimed = false;
   driver_obj->out_inflight = false;
   driver_obj->in_inflight = false;
   driver_obj->ep_out_halted = false;
@@ -1370,6 +1452,8 @@ static void action_close_dev(class_driver_t *driver_obj) {
   driver_obj->last_init_req_ms = 0;
   driver_obj->init_req_sent_once = false;
   driver_obj->shadow_resync_ready = false;
+  driver_obj->close_deferred = false;
+  driver_obj->close_port_cycle_sent = false;
 
   was_connected = was_connected || s_device_connected || s_has_valid_state;
   clear_caches();
@@ -1379,6 +1463,27 @@ static void action_close_dev(class_driver_t *driver_obj) {
   if (was_connected) {
     notify_state_updated();
   }
+  return true;
+
+defer_close:
+  driver_obj->close_deferred = true;
+  if (!driver_obj->close_port_cycle_sent && s_host_desired_enabled) {
+    driver_obj->close_port_cycle_sent = true;
+    portENTER_CRITICAL(&s_usb_pm_mux);
+    s_port_cycle_requested = true;
+    portEXIT_CRITICAL(&s_usb_pm_mux);
+    if (s_host_installed) {
+      (void)usb_host_lib_unblock();
+    }
+  } else if (!s_host_desired_enabled && s_host_installed) {
+    (void)usb_host_lib_unblock();
+  }
+  was_connected = was_connected || s_device_connected || s_has_valid_state;
+  clear_caches();
+  if (was_connected) {
+    notify_state_updated();
+  }
+  return false;
 }
 
 static void recover_halted_endpoint(class_driver_t *driver_obj,
@@ -1424,10 +1529,13 @@ static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
   const TickType_t idle_ticks = ms_to_ticks_min1(CLIENT_IDLE_WAIT_MS);
   int64_t now_ms = usb_now_ms();
 
-  if (!s_host_desired_enabled && driver_obj->dev_hdl != NULL) {
-    return 0;
+  if ((!s_host_desired_enabled && driver_obj->dev_hdl != NULL) ||
+      (driver_obj->actions & ACTION_CLOSE_DEV) != 0U) {
+    return driver_obj->close_deferred
+               ? ms_to_ticks_min1(USB_CLOSE_URB_DRAIN_SLICE_MS)
+               : 0;
   }
-  if ((driver_obj->actions & (ACTION_CLOSE_DEV | ACTION_OPEN_DEV)) != 0U) {
+  if ((driver_obj->actions & ACTION_OPEN_DEV) != 0U) {
     return 0;
   }
   if (s_request_filter_refresh && driver_obj->dev_hdl != NULL &&
@@ -1798,12 +1906,20 @@ static void usb_driver_task(void *arg) {
        * dropped back to address 0. Reopening the stale address can never
        * succeed, so escalate straight to a root-port reset (re-enumeration). */
       bool stale_address = driver_obj.ep_recovery_exhausted;
-      driver_obj.ep_recovery_exhausted = false;
       bool schedule_reopen =
           non_detach_close && !stale_address &&
           driver_obj.reopen_retries < MAX_DEV_REOPEN_RETRIES;
       uint8_t prev_addr = driver_obj.open_dev_addr;
-      action_close_dev(&driver_obj);
+      if (!action_close_dev(&driver_obj)) {
+        /* Close deferred (URBs still inflight or interface release / device
+         * close failed): keep ACTION_CLOSE_DEV pending, preserve any NEW_DEV
+         * delivered during the drain slice, and retry after a bounded wait. */
+        uint32_t opened_during_close =
+            s_host_desired_enabled ? (driver_obj.actions & ACTION_OPEN_DEV) : 0U;
+        driver_obj.actions = ACTION_CLOSE_DEV | keep_open | opened_during_close;
+        continue;
+      }
+      driver_obj.ep_recovery_exhausted = false;
       /* action_close_dev() drains client events; a NEW_DEV delivered during
        * that drain sets ACTION_OPEN_DEV + pending_dev_addr and must survive,
        * superseding any EMI reopen / port-cycle recovery for the old handle. */
