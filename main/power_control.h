@@ -8,7 +8,7 @@
 #include "freertos/FreeRTOS.h"
 #include "soc/gpio_num.h"
 
-/* Hardware GPIO assignments (Rev 2.2 / Rev 2.3 ESP32-S3-WROOM-1-N16R8 PCB) */
+/* Hardware GPIO assignments (Rev 2.2–2.4 ESP32-S3-WROOM-1-N16R8 PCB) */
 #define POWER_TRIGGER_PIN_PRESET_1 GPIO_NUM_1  /**< U7 Pin 39: Preset 1 12V trigger (active-low) */
 #define POWER_TRIGGER_PIN_PRESET_2 GPIO_NUM_2  /**< U7 Pin 38: Preset 2 12V trigger (active-low) */
 #define POWER_TRIGGER_PIN_PRESET_3 GPIO_NUM_42 /**< U7 Pin 35: Preset 3 12V trigger (active-low) */

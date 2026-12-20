@@ -24,7 +24,7 @@
 ## Build & Verification (Windows / ESP-IDF)
 - Activate the local ESP-IDF environment (`C:\Espressif\tools\Microsoft.v5.4.4.PowerShell_profile.ps1`) and build directly in `C:\dev\UsbAmpControl` using `idf.py build` (see `.agents/skills/espidf-workflow/SKILL.md`). Keep intentional Kconfig settings synchronized in `sdkconfig.defaults`.
 - Wi-Fi credentials are provisioned at runtime in NVS via the `/setup` captive portal (no `secrets.h` required at build time).
-- Always run `idf.py build` and verify zero build errors after modifying C code, CMake files, or embedded web assets (`index.html`, `index.css`, `index.js`, `settings.html`).
+- Always run `idf.py build` and verify zero build errors after modifying C code, CMake files, or embedded web assets (`index.html`, `index.css`, `index.js`, `settings.html`, `favicon.ico`).
 - Run native host C unit tests (`cmake -S tests -B tests/build -G Ninja`, `cmake --build tests/build`, `ctest --test-dir tests/build --output-on-failure`) after modifying pure protocol, math, UTF-8/security, power/Wi-Fi PS, or webhook HTTP/client logic (`main/hypex_codec.*`, `main/utf8_sanitize.*`, `main/blind_test_math.h`, `main/web_security.*`, `main/power_logic.h`, `main/wifi_ps_logic.h`, `main/webhook_http.*`, `main/webhook_client.*`; `test_webhook_http` runs on all platforms and `test_webhook_client` builds/runs on Linux).
 
 ## Git & Security

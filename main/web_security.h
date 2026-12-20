@@ -10,8 +10,8 @@
 
 /**
  * @brief Normalize (lowercase) and validate a user-configured mDNS hostname.
- *        Valid hostnames are 1..32 ASCII characters from [a-z0-9-] and must not
- *        start or end with '-'.
+ *        Valid hostnames are 1..32 ASCII characters from [a-z0-9-], must not
+ *        start or end with '-', and must not be the reserved "localhost".
  */
 bool web_normalize_hostname(const char *input, char *out, size_t out_size);
 

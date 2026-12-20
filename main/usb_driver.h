@@ -62,6 +62,12 @@ void usb_driver_get_filter_name(char *out_name, size_t max_len);
 void usb_driver_refresh_filter_name(void);
 
 /**
+ * @brief Discard any coalesced/deferred volume update before restoring mute or
+ *        preset state (e.g. when exiting a muted blind-test switch).
+ */
+void usb_driver_clear_pending_volume(void);
+
+/**
  * @brief Wake the USB class driver loop (e.g. to flush any volume update that
  *        was deferred during a blind-test switch-mute window).
  */

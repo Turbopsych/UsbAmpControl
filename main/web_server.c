@@ -1650,8 +1650,8 @@ static esp_err_t hostname_post_handler(httpd_req_t *req) {
   if (err == ESP_ERR_INVALID_ARG) {
     return send_json_error(
         req, "400 Bad Request",
-        "Hostname must be 1-32 characters (a-z, 0-9, '-') and cannot start or "
-        "end with '-'.");
+        "Hostname must be 1-32 characters (a-z, 0-9, '-'), cannot start or "
+        "end with '-', and cannot be reserved \"localhost\".");
   }
   if (err != ESP_OK) {
     return send_json_error(req, "500 Internal Server Error",

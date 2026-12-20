@@ -65,7 +65,6 @@ EXPECTED_ZEROED_OUT_INDICES: Tuple[int, ...] = (
     1, 5, 23, 26, 32, 33, 34, 37, 38, 39, 40, 41, 42, 43
 )
 SETTINGS_PAYLOAD_LEN = 44
-DSP3_213_SETTINGS_END = 37
 KNOWN_REPORT_IDS: Set[int] = {0x03, 0x05, 0x06, 0x66}
 HFD_DIAGNOSTIC_REPORT_IDS: Set[int] = {0x65, 0x67, 0x6A}
 DSP3_213_PRODUCT_CODES: Tuple[str, ...] = (
@@ -86,6 +85,12 @@ DSP3_224_PRODUCT_CODES: Tuple[str, ...] = (
     "DSP3_224_Bare",
     "DSP3_224_Digin",
 )
+
+
+def fir_channel_limit_mask(amp_channels: int) -> int:
+    if 1 <= amp_channels <= 3:
+        return (1 << amp_channels) - 1
+    return 0x07
 
 
 def sanitize_shadow_settings(sim: bytearray) -> None:
@@ -186,6 +191,8 @@ def _parse_usbpcap_record(
 
 
 def _read_pcap(data: bytes) -> List[UsbPacket]:
+    if len(data) < 24:
+        return []
     magic_le = struct.unpack_from("<I", data, 0)[0]
     if magic_le == 0xA1B2C3D4:
         endian = "<"
@@ -537,7 +544,7 @@ def decode_source(val: int) -> str:
     return HYPEX_SOURCE_NAMES.get(val, f"UNKNOWN({val})")
 
 
-def decode_state_0x05(buf: bytes) -> Dict[str, Any]:
+def decode_state_0x05(buf: bytes, amp_channels: int = 0) -> Dict[str, Any]:
     if len(buf) < 32:
         return {"truncated_len": len(buf)}
 
@@ -549,12 +556,13 @@ def decode_state_0x05(buf: bytes) -> Dict[str, Any]:
 
     presets = []
     mode_bits = buf[31]
+    ch_limit = fir_channel_limit_mask(amp_channels)
     for idx in range(3):
         b = buf[12 + idx]
         fir_raw = buf[28 + idx]
         is_out_fir = bool(mode_bits & (1 << idx))
         if is_out_fir:
-            fir_ld_mask = (fir_raw >> 4) & 0x07
+            fir_ld_mask = (fir_raw >> 4) & ch_limit
             fir_en_mask = (fir_raw & 0x07) & fir_ld_mask
             fir_loaded = fir_ld_mask != 0
             fir_on = fir_en_mask != 0
@@ -792,7 +800,12 @@ def audit_hypex_traffic(
         }
 
         if is_in and rpt_id == 0x05 and len(buf) == 64:
-            decoded = decode_state_0x05(buf)
+            amp_ch = (
+                device_capabilities.get("channels", 0)
+                if device_capabilities is not None
+                else 0
+            )
+            decoded = decode_state_0x05(buf, amp_channels=amp_ch)
             ev["decoded"] = decoded
             if prev_in_0x05 is not None:
                 for idx in range(32, 64):
@@ -865,7 +878,12 @@ def audit_hypex_traffic(
                 )
 
         elif is_out and rpt_id == 0x05 and len(buf) == 64:
-            decoded_out = decode_state_0x05(buf)
+            amp_ch = (
+                device_capabilities.get("channels", 0)
+                if device_capabilities is not None
+                else 0
+            )
+            decoded_out = decode_state_0x05(buf, amp_channels=amp_ch)
             ev["decoded"] = decoded_out
 
             # Check 1: Are telemetry tail bytes [44..63] all 0x00 as in HFD & usb_driver.c?
@@ -910,7 +928,7 @@ def audit_hypex_traffic(
                     f"Frame #{pkt.frame_no}: OUT 0x05 sent before any IN 0x05 baseline was captured."
                 )
             else:
-                in_dec = decode_state_0x05(last_in_0x05)
+                in_dec = decode_state_0x05(last_in_0x05, amp_channels=amp_ch)
                 diff_record["baseline_decoded_in"] = in_dec
 
                 # Check preset switch volume preservation
@@ -927,7 +945,7 @@ def audit_hypex_traffic(
                         )
 
                 known_control_indices = {
-                    0, 1, 2, 3, 4, 5, 6, 12, 13, 14, 23, 26, 28, 29, 30, 31,
+                    0, 1, 2, 3, 4, 5, 6, 11, 12, 13, 14, 23, 26, 27, 28, 29, 30, 31,
                     32, 33, 34, 36, 37, 38, 39, 40, 41, 42, 43,
                 }
                 for idx in range(SETTINGS_PAYLOAD_LEN):
@@ -949,13 +967,36 @@ def audit_hypex_traffic(
                                 f"0x{in_b:02X} -> 0x{out_b:02X} outside known control/zeroed fields!"
                             )
 
-                # Check if byte 6 bits 0..6 changed
-                if (last_in_0x05[6] & 0x7F) != (buf[6] & 0x7F):
+                # Check byte 6: hypex_codec.c masks to 0x87 (bits 0..2 preserved, bit 7 mute)
+                if (last_in_0x05[6] & 0x07) != (buf[6] & 0x07):
                     divergences.append(
-                        f"Frame #{pkt.frame_no} (OUT 0x05): byte[6] lower bits [0..6] changed "
-                        f"0x{last_in_0x05[6] & 0x7F:02X} -> 0x{buf[6] & 0x7F:02X} "
-                        f"(usb_driver.c only toggles bit 7 for mute)."
+                        f"Frame #{pkt.frame_no} (OUT 0x05): byte[6] lower bits [0..2] changed "
+                        f"0x{last_in_0x05[6] & 0x07:02X} -> 0x{buf[6] & 0x07:02X} "
+                        f"(usb_driver.c only toggles bit 7 for mute and masks byte[6] with 0x87)."
                     )
+                if (buf[6] & 0x78) != 0:
+                    divergences.append(
+                        f"Frame #{pkt.frame_no} (OUT 0x05): byte[6] masked bits [3..6] non-zero "
+                        f"0x{buf[6] & 0x78:02X} (hypex_codec.c masks byte[6] with 0x87)."
+                    )
+
+                # Check bytes 11 and 27: hypex_codec.c masks to low nibble (& 0x0F)
+                for masked_idx, field_label in (
+                    (11, "system option flags"),
+                    (27, "digital channel select"),
+                ):
+                    if (last_in_0x05[masked_idx] & 0x0F) != (buf[masked_idx] & 0x0F):
+                        divergences.append(
+                            f"Frame #{pkt.frame_no} (OUT 0x05): byte[{masked_idx}] ({field_label}) "
+                            f"low nibble [0..3] changed 0x{last_in_0x05[masked_idx] & 0x0F:02X} -> "
+                            f"0x{buf[masked_idx] & 0x0F:02X}."
+                        )
+                    if (buf[masked_idx] & 0xF0) != 0:
+                        divergences.append(
+                            f"Frame #{pkt.frame_no} (OUT 0x05): byte[{masked_idx}] ({field_label}) "
+                            f"upper nibble [4..7] non-zero 0x{buf[masked_idx] & 0xF0:02X} "
+                            f"(hypex_codec.c masks byte[{masked_idx}] with 0x0F)."
+                        )
 
                 # Check if bytes 12..14 upper bits [5..7] changed
                 for p_idx in range(3):
@@ -996,6 +1037,7 @@ def audit_hypex_traffic(
                         mute_v = 1 if (buf[6] & 0x80) else 0
                         sim_actions.append(f"SET_MUTE({mute_v})")
                         sim[6] = (sim[6] & 0x7F) | (0x80 if mute_v else 0x00)
+                    ch_limit = fir_channel_limit_mask(amp_ch)
                     for p_idx in range(3):
                         b_i = 12 + p_idx
                         if (buf[b_i] & 0x0F) != (sim[b_i] & 0x0F):
@@ -1016,12 +1058,12 @@ def audit_hypex_traffic(
                             if (buf[fir_i] & 0x07) != (sim[fir_i] & 0x07):
                                 fir_v = 1 if (buf[fir_i] & 0x07) else 0
                                 sim_actions.append(f"SET_FIR_P{p_idx + 1}({fir_v})")
-                                ld_ch = (sim[fir_i] >> 4) & 0x07
-                                sim[fir_i] = (
-                                    ((sim[fir_i] & ~0x07) | ld_ch)
-                                    if fir_v
-                                    else (sim[fir_i] & ~0x07)
-                                )
+                                ld_ch = (sim[fir_i] >> 4) & ch_limit
+                                if fir_v:
+                                    if ld_ch:
+                                        sim[fir_i] = (sim[fir_i] & ~0x07) | ld_ch
+                                else:
+                                    sim[fir_i] = sim[fir_i] & ~0x07
                         else:
                             if (buf[fir_i] & 0x08) != (sim[fir_i] & 0x08):
                                 fir_v = 1 if (buf[fir_i] & 0x08) else 0
@@ -1303,6 +1345,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         action="store_true",
         help="Also print a tshark field summary for cross-verification",
     )
+    parser.add_argument(
+        "--fail-on-divergence",
+        action="store_true",
+        help="Exit with code 1 if any protocol divergences are detected",
+    )
     args = parser.parse_args(argv)
 
     if not os.path.isfile(args.pcap):
@@ -1338,6 +1385,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         with open(args.json_out, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=2)
         print(f"Wrote JSON audit report to {args.json_out}")
+
+    if args.fail_on_divergence and report["divergences"]:
+        return 1
 
     return 0
 

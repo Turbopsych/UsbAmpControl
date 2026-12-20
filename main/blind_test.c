@@ -572,7 +572,7 @@ esp_err_t blind_test_start_ab(const blind_ab_config_t *cfg) {
   schedule_switch_locked(initial_preset, cfg->mute_on_switch);
   xSemaphoreGive(s_mutex);
 
-  if (need_unmute || (!cfg->mute_on_switch && amp_was_muted)) {
+  if (!cfg->mute_on_switch && (need_unmute || amp_was_muted)) {
     enqueue_mute_command(false);
   }
 
@@ -642,11 +642,10 @@ esp_err_t blind_test_start_abx(const blind_abx_config_t *cfg) {
 
   capture_pre_test_amp_state(cfg->preset_a, cfg->preset_b, NULL);
 
-  bool need_unmute = false;
   int64_t now_ms = bt_now_ms();
 
   xSemaphoreTake(s_mutex, portMAX_DELAY);
-  need_unmute = cancel_active_session_locked(now_ms, false);
+  (void)cancel_active_session_locked(now_ms, false);
 
   s_abx_config = *cfg;
   /* Enforce mute-on-switch for all ABX sessions so DSP filter reload transients
@@ -673,10 +672,6 @@ esp_err_t blind_test_start_abx(const blind_abx_config_t *cfg) {
 
   schedule_switch_locked(cfg->preset_a, true);
   xSemaphoreGive(s_mutex);
-
-  if (need_unmute) {
-    enqueue_mute_command(false);
-  }
 
   ESP_LOGI(TAG, "Started blind ABX test (presets %u vs %u, %u trials, mute=1).",
            (unsigned)cfg->preset_a, (unsigned)cfg->preset_b,
@@ -778,11 +773,15 @@ esp_err_t blind_test_stop(void) {
   bool was_running = false;
   bool need_unmute = false;
   xSemaphoreTake(s_mutex, portMAX_DELAY);
-  if (s_status.mode != BLIND_TEST_MODE_NONE) {
-    was_running = s_status.is_running;
+  if (s_status.mode != BLIND_TEST_MODE_NONE && s_status.is_running) {
+    was_running = true;
     need_unmute = cancel_active_session_locked(bt_now_ms(), true);
   }
   xSemaphoreGive(s_mutex);
+
+  if (!was_running) {
+    return ESP_OK;
+  }
 
   if (need_unmute) {
     enqueue_mute_command(false);
@@ -790,9 +789,7 @@ esp_err_t blind_test_stop(void) {
     usb_driver_unblock_client();
   }
   ESP_LOGI(TAG, "Stopped active blind test.");
-  if (was_running) {
-    usb_driver_refresh_filter_name();
-  }
+  usb_driver_refresh_filter_name();
   wake_worker_task();
   notify_blind_test_changed();
   return ESP_OK;
@@ -808,9 +805,8 @@ esp_err_t blind_test_reset(void) {
   xSemaphoreTake(s_mutex, portMAX_DELAY);
   was_running = s_status.is_running;
   need_unmute = cancel_active_session_locked(bt_now_ms(), false);
-  blind_test_mode_t preserved_mode = s_status.mode;
   memset(&s_status, 0, sizeof(s_status));
-  s_status.mode = preserved_mode;
+  s_status.mode = BLIND_TEST_MODE_NONE;
   s_status.has_p_value = false;
   s_status.p_value = NAN;
   memset(&s_ab_config, 0, sizeof(s_ab_config));
@@ -818,6 +814,9 @@ esp_err_t blind_test_reset(void) {
   s_current_playing_preset = PRESET_NONE;
   s_secret_abx_preset_x = PRESET_NONE;
   s_segment_liked = false;
+  s_has_saved_pre_test_state = false;
+  s_saved_pre_test_preset = PRESET_NONE;
+  s_saved_pre_test_muted = false;
   xSemaphoreGive(s_mutex);
 
   if (need_unmute) {
@@ -846,6 +845,14 @@ esp_err_t blind_test_disable_mode(void) {
 
   xSemaphoreTake(s_mutex, portMAX_DELAY);
   was_running = s_status.is_running;
+  /* Clear any deferred volume write BEFORE releasing the mute-switch gate so
+   * Core 1 cannot auto-unmute the amp on the blind-test preset before the
+   * pre-test preset/mute restore commands are dispatched. */
+  if (s_has_saved_pre_test_state &&
+      (s_saved_pre_test_muted || s_status.is_switching ||
+       s_muted_by_blind_test)) {
+    usb_driver_clear_pending_volume();
+  }
   need_unmute = cancel_active_session_locked(bt_now_ms(), false);
   memset(&s_status, 0, sizeof(s_status));
   s_status.mode = BLIND_TEST_MODE_NONE;
@@ -862,6 +869,8 @@ esp_err_t blind_test_disable_mode(void) {
     restore_preset = s_saved_pre_test_preset;
     restore_muted = s_saved_pre_test_muted;
     s_has_saved_pre_test_state = false;
+    s_saved_pre_test_preset = PRESET_NONE;
+    s_saved_pre_test_muted = false;
   }
   xSemaphoreGive(s_mutex);
 
