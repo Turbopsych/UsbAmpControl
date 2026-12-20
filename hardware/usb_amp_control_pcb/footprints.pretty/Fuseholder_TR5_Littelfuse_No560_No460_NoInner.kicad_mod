@@ -1,0 +1,361 @@
+(footprint "Fuseholder_TR5_Littelfuse_No560_No460_NoInner"
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(layer "F.Cu")
+	(descr "Fuse, Fuseholder, TR5, Littelfuse/Wickmann, No. 460, No560, https://www.littelfuse.com/~/media/electronics/datasheets/fuse_holders/littelfuse_fuse_holder_559_560_datasheet.pdf.pdf")
+	(tags "Fuse Fuseholder TR5 Littelfuse/Wickmann No. 460 No560 ")
+	(property "Reference" "REF**"
+		(at 2.39 -6.89 0)
+		(layer "F.SilkS")
+		(uuid "bf735316-1e2a-402f-bd3e-cfbfac4bbf4a")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "Fuseholder_TR5_Littelfuse_No560_No460"
+		(at 2.39 7.43 0)
+		(layer "F.Fab")
+		(uuid "36ef7953-8ded-4887-8c60-488a9d239737")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Datasheet" ""
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "e33bc444-94fd-43a9-8505-4d45d44653de")
+		(effects
+			(font
+				(size 1.27 1.27)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Description" ""
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "829a6541-3677-4d7a-9ba6-189edf2fa87c")
+		(effects
+			(font
+				(size 1.27 1.27)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr through_hole)
+	(duplicate_pad_numbers_are_jumpers no)
+	(fp_line
+		(start 5.49 3.99)
+		(end 5.36 3.84)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "5d826aaa-b418-4e8f-9cc3-a6a9847ddbec")
+	)
+	(fp_line
+		(start 5.67 4.07)
+		(end 5.49 3.99)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "968d9730-c54e-4d33-9c76-42b3af6410e4")
+	)
+	(fp_line
+		(start 5.96 4.11)
+		(end 5.67 4.07)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "4cd11506-5e85-4e6f-9799-ac6b8716fb97")
+	)
+	(fp_line
+		(start 6.25 4.03)
+		(end 5.96 4.11)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "1bdfdc85-0400-4c87-9468-8c16d8e22b27")
+	)
+	(fp_line
+		(start 6.39 2.79)
+		(end 6.51 2.93)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "42b06e86-c1f5-4033-801a-c75d75d0bb34")
+	)
+	(fp_line
+		(start 6.47 3.86)
+		(end 6.25 4.03)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "13a51781-e8a1-4b3e-b482-bee570f670a9")
+	)
+	(fp_line
+		(start 6.51 2.93)
+		(end 6.6 3.09)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "55dd4b5a-50bd-4c54-8a38-3585d28bb165")
+	)
+	(fp_line
+		(start 6.6 3.09)
+		(end 6.65 3.34)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "3cf87526-511f-404b-a44e-7f071f54314c")
+	)
+	(fp_line
+		(start 6.62 3.6)
+		(end 6.47 3.86)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "2618bc45-f40c-4ca1-b4a1-33ef033ef2c7")
+	)
+	(fp_line
+		(start 6.65 3.34)
+		(end 6.62 3.6)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "456fe2fa-de21-4cae-a912-81eff1d9289e")
+	)
+	(fp_circle
+		(center 2.54 0.01)
+		(end 7.29 0.01)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(fill no)
+		(layer "F.SilkS")
+		(uuid "26767647-fe8a-4325-88b6-8faa8572d7e6")
+	)
+	(fp_line
+		(start -2.46 -4.99)
+		(end -2.46 5.01)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "bd5437e7-4030-4f51-8084-a5b8c793fe0c")
+	)
+	(fp_line
+		(start -2.46 -4.99)
+		(end 7.54 -4.99)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "8edc685e-7c20-4f4a-aaaf-1368ea8859b9")
+	)
+	(fp_line
+		(start 7.54 5.01)
+		(end -2.46 5.01)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "49a2e8f4-16a3-4c9d-b598-6296511fb6d9")
+	)
+	(fp_line
+		(start 7.54 5.01)
+		(end 7.54 -4.99)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "4a60099a-5a53-4b4d-af03-099926f867a4")
+	)
+	(fp_line
+		(start 5.44 3.94)
+		(end 5.31 3.79)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "f8707403-cb4c-481b-a646-fbc2f85feca3")
+	)
+	(fp_line
+		(start 5.62 4.02)
+		(end 5.44 3.94)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "a54aeaa2-16a5-4f3d-87a5-955a5b07d6ed")
+	)
+	(fp_line
+		(start 5.91 4.06)
+		(end 5.62 4.02)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "f41dd958-fb19-4890-b73e-4dabadbc891f")
+	)
+	(fp_line
+		(start 6.2 3.98)
+		(end 5.91 4.06)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "30685513-0b1e-4fcb-ba01-b1537c2de3df")
+	)
+	(fp_line
+		(start 6.34 2.74)
+		(end 6.46 2.88)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "6f71159a-777f-49bd-ab38-62ccba0c4167")
+	)
+	(fp_line
+		(start 6.42 3.81)
+		(end 6.2 3.98)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "6140becc-f38e-4c14-a8a5-9c4fcdfd0d4e")
+	)
+	(fp_line
+		(start 6.46 2.88)
+		(end 6.55 3.04)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "7d8182ef-ba26-4e0d-aab0-d8f146918501")
+	)
+	(fp_line
+		(start 6.55 3.04)
+		(end 6.6 3.29)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "2e62786b-18e6-4b9d-8223-419cf4763192")
+	)
+	(fp_line
+		(start 6.57 3.55)
+		(end 6.42 3.81)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "c8687e5a-189c-41dc-93fe-712ac6d6113c")
+	)
+	(fp_line
+		(start 6.6 3.29)
+		(end 6.57 3.55)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "4e46ac87-0990-4c2e-b67d-4a0a34c03c10")
+	)
+	(fp_circle
+		(center 2.55 0)
+		(end 7.25 0)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(fill no)
+		(layer "F.Fab")
+		(uuid "9ddce1fd-5805-4acb-b55c-4bdd21de4de3")
+	)
+	(fp_text user "${REFERENCE}"
+		(at 2.75 -2.75 0)
+		(layer "F.Fab")
+		(uuid "daebe55d-e527-4a9a-9966-1f9e003806f4")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(pad "1" thru_hole circle
+		(at 0 0)
+		(size 2 2)
+		(drill 1)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers yes)
+		(keep_end_layers yes)
+		(uuid "091c4277-5abe-4f96-9b7d-08fcb51f1d1b")
+	)
+	(pad "2" thru_hole circle
+		(at 5.08 0.01)
+		(size 2 2)
+		(drill 1)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers yes)
+		(keep_end_layers yes)
+		(uuid "a44fca34-0721-4e2a-864d-8ee2e4cace2c")
+	)
+	(embedded_fonts no)
+	(model "${KICAD10_3DMODEL_DIR}/Fuse.3dshapes/Fuseholder_TR5_Littelfuse_No560_No460.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
+)

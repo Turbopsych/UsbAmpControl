@@ -8759,7 +8759,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Relay_THT:Relay_DPDT_Omron_G2RL-2"
+		(property "Footprint" "usb_amp_control_local:Relay_DPDT_Omron_G2RL-2_NoInner"
 			(at 137.16 55.88 0)
 			(hide yes)
 			(effects
@@ -8835,7 +8835,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Fuse:Fuseholder_TR5_Littelfuse_No560_No460"
+		(property "Footprint" "usb_amp_control_local:Fuseholder_TR5_Littelfuse_No560_No460_NoInner"
 			(at 35.56 142.24 0)
 			(hide yes)
 			(effects
