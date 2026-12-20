@@ -610,7 +610,7 @@
 				)
 			)
 		)
-		(property "Value" "Lumberg_1503_09"
+		(property "Value" "Lumberg_1503_17"
 			(at 0 6.35 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -631,7 +631,7 @@
 				)
 			)
 		)
-		(property "Datasheet" "https://downloads.lumberg.com/datenblaetter/en/1503_09.pdf"
+		(property "Datasheet" "https://downloads.lumberg.com/datenblaetter/en/1503_17.pdf"
 			(at 0 0 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -642,7 +642,7 @@
 				)
 			)
 		)
-		(property "Description" "3.5mm TRS Stereo Chassis/PCB Socket with Threaded Collar & Nut, Lumberg 1503 09 (Conrad #738813)"
+		(property "Description" "3.5mm TRS Stereo Chassis/PCB Socket with Threaded Collar & Nut, Lumberg 1503 17 (Conrad #1400660; UL94 V-0 cover, same footprint as 1503 09)"
 			(at 0 0 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -653,7 +653,7 @@
 				)
 			)
 		)
-		(property "ki_keywords" "audio trigger jack receptacle stereo TRS Lumberg 1503_09"
+		(property "ki_keywords" "audio trigger jack receptacle stereo TRS Lumberg 1503_17 1503_09"
 			(at 0 0 0)
 			(show_name no)
 			(do_not_autoplace no)
