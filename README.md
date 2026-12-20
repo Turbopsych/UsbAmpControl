@@ -45,7 +45,7 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 2. **Hypex Fusion Plate Amplifier** connected via USB to the ESP32-S3 USB-OTG Host port.
 3. **(Optional) 3.3V-Compatible Mains Relay Module** switching AC mains to the amplifier(s).
 4. **(Optional) 12V Optocoupler Trigger Interface** (e.g., PC817 / LTV-817 open-collector channels) converting 12V preamp/AVR trigger outputs to active-low 3.3V logic.
-5. **5V Power Supply** continuously powering the ESP32-S3 (or the integrated `IRM-03-5` `5 V` AC/DC PSU + `TLV62569` buck on the Rev 2.3 custom PCB in `hardware/usb_amp_control_pcb/BOM.md`).
+5. **5V Power Supply** continuously powering the ESP32-S3 (or the integrated `IRM-03-5` `5 V` AC/DC PSU + `TLV62569` buck on the Rev 2.4 4-layer `100 × 72 mm` custom PCB in `hardware/usb_amp_control_pcb/BOM.md`).
 6. **Non-Conductive Enclosure** (plastic / 3D-printed, e.g. ABS/PC UL94 V-0) — keeps the ESP32-S3 onboard PCB Wi-Fi antenna unobstructed, avoids 12V trigger-to-`PE` ground loops on the `3.5 mm` jacks, and requires no chassis earthing.
 
 ### Required Hypex Amplifier Setting
@@ -63,11 +63,11 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 | `GPIO 1` | Input (`PULLUP_ENABLE`) | **Preset 1** 12V Trigger | Active-low (`0` = asserted, `U7` Pin 39). External 4.7 kΩ–10 kΩ pull-up to 3.3V recommended for long cable runs. |
 | `GPIO 2` | Input (`PULLUP_ENABLE`) | **Preset 2** 12V Trigger | Active-low (`0` = asserted, `U7` Pin 38). |
 | `GPIO 42` | Input (`PULLUP_ENABLE`) | **Preset 3** 12V Trigger | Active-low (`0` = asserted, `U7` Pin 35). |
-| `GPIO 13` | Input (`PULLUP_ENABLE`) | **USB VBUS Fault (`U9.FAULT`)** | Rev 2.2/2.3 active-low open-drain `/VBUS_FLT_N` (`TPS2553DBVR` + `10 kΩ` pull-up); internal pull-up keeps Rev 2.0/2.1 boards compatible. Evaluated after `250 ms` blanking + 3-sample debounce; immediately latches `GPIO 21` OFF on Rev 2.3 (and latches the `vbus_fault` UI alert until relay off on Rev 2.2/2.3) without cutting `GPIO 14`. |
+| `GPIO 13` | Input (`PULLUP_ENABLE`) | **USB VBUS Fault (`U9.FAULT`)** | Rev 2.2+ active-low open-drain `/VBUS_FLT_N` (`TPS2553DBVR` + `10 kΩ` pull-up); internal pull-up keeps Rev 2.0/2.1 boards compatible. Evaluated after `250 ms` blanking + 3-sample debounce; immediately latches `GPIO 21` OFF on Rev 2.3/2.4 (and latches the `vbus_fault` UI alert until relay off on Rev 2.2+) without cutting `GPIO 14`. |
 | `GPIO 14` | Output (`PULLDOWN_ENABLE`) | **Mains Power Relay** | Active-high (`1` = Relay ON, `0` = Relay OFF). Driven low immediately on boot with Light-Sleep pad hold. |
 | `GPIO 19` | USB-OTG `D-` | **Hypex USB Data -** | Claims internal USB PHY in Host mode. |
 | `GPIO 20` | USB-OTG `D+` | **Hypex USB Data +** | Use the board's `UART0` USB-bridge port (`J2`) for flashing & serial logs. |
-| `GPIO 21` | Output (`PULLDOWN_ENABLE`) | **USB VBUS Enable (`U9.EN`)** | Rev 2.3 active-high `/VBUS_EN` (`10 kΩ` external pull-down); staggered `50 ms` after `GPIO 14`, latched OFF on debounced `GPIO 13` fault, and cycled by `usb_driver.c` during USB bus recovery without cutting `230 V AC` (harmless no-op on Rev 2.0–2.2). |
+| `GPIO 21` | Output (`PULLDOWN_ENABLE`) | **USB VBUS Enable (`U9.EN`)** | Rev 2.3+ active-high `/VBUS_EN` (`10 kΩ` external pull-down); staggered `50 ms` after `GPIO 14`, latched OFF on debounced `GPIO 13` fault, and cycled by `usb_driver.c` during USB bus recovery without cutting `230 V AC` (harmless no-op on Rev 2.0–2.2). |
 
 ---
 
@@ -83,11 +83,11 @@ Activate your ESP-IDF v5.4+ environment and run `idf.py build`:
 idf.py build
 ```
 
-*(Note: `sdkconfig.defaults` targets the Rev 2.2/2.3 `ESP32-S3-WROOM-1-N16R8` with `16 MB` flash, a custom `partitions.csv` (`CONFIG_PARTITION_TABLE_CUSTOM=y`: `2 × 1700 KB` OTA slots at `0x20000` and `0x1d0000`, `256 KB` ELF flash `coredump` partition at `0x379000`, and `nvs` unchanged at `0x9000` / `24 KB` so existing Wi-Fi, hostname, and power settings survive UART reflashing), and `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`. Because `partitions.csv` adds the `coredump` partition after `ota_1`, flash once over UART when migrating from an older partition table.)*
+*(Note: `sdkconfig.defaults` targets the Rev 2.2–2.4 `ESP32-S3-WROOM-1-N16R8` with `16 MB` flash, a custom `partitions.csv` (`CONFIG_PARTITION_TABLE_CUSTOM=y`: `2 × 1700 KB` OTA slots at `0x20000` and `0x1d0000`, `256 KB` ELF flash `coredump` partition at `0x379000`, and `nvs` unchanged at `0x9000` / `24 KB` so existing Wi-Fi, hostname, and power settings survive UART reflashing), and `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`. Because `partitions.csv` adds the `coredump` partition after `ota_1`, flash once over UART when migrating from an older partition table.)*
 
 ### 2. Flash & Monitor
 
-Connect the ESP32-S3's **UART** port to your computer (on the Rev 2.2/2.3 PCB, **unplug `230 V AC` first** and connect `ESP-Prog-2` to `J2`) and flash:
+Connect the ESP32-S3's **UART** port to your computer (on the Rev 2.2–2.4 PCB, **unplug `230 V AC` first** and connect `ESP-Prog-2` to `J2`) and flash:
 
 ```powershell
 idf.py -p COMx flash monitor

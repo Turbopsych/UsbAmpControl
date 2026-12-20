@@ -5,12 +5,12 @@
 	(uuid "e5b42a10-4c91-4d30-9f00-000000000001")
 	(paper "A2")
 	(title_block
-		(title "UsbAmpControl Rev 2.3 — 5V PSU, DPDT Relay & 12V Triggers")
-		(date "2026-04-20")
-		(rev "2.3")
+		(title "UsbAmpControl Rev 2.4 — 4-Layer 5V PSU, DPDT Relay & 12V Triggers")
+		(date "2026-12-20")
+		(rev "2.4")
 		(company "UsbAmpControl (ESP32-S3-WROOM-1-N16R8 Hypex Fusion Controller)")
-		(comment 1 "Single-Sided F.Cu Economic JLCPCB SMT + Home-Soldered HV/Connector THT")
-		(comment 2 "230V AC-SELV: 10.95 mm Air / 11.27 mm B.Cu Creepage + Dual 2.0 mm Slots")
+		(comment 1 "4-Layer 100x72mm (JLC04161H-7628) Single-Sided F.Cu Economic JLCPCB SMT + THT")
+		(comment 2 "230V AC-SELV: >= 10.70 mm Air / >= 10.75 mm Creepage + Dual 2.0 mm Slots (IEC 62368-1)")
 	)
 	(lib_symbols
 		(symbol "usb_amp_control_local:Conn_01x01"
@@ -6048,7 +6048,7 @@
 		)
 		(uuid "373866c6-b0d8-5b22-8908-79de66e0b0c8")
 	)
-	(text "SAFETY: TRU COMPONENTS TC-10088388 fused C14/C13 inlet+outlet (T6.3AH250V, internal PE bridge) + 4.8x0.8mm Faston tabs.\nF1 (T1AH250V) protects Mean Well IRM-03-5 (5V/600mA SELV) + TMOV14RP275E. K1 (G2RL-2-ASI-DC5, AgSnIn) switches BOTH L & N\n(>= 10.95 mm air / >= 11.27 mm B.Cu & 11.41 mm F.Cu creepage from K1 NC pads 12/22 + dual 2.0 mm slots). Non-conductive enclosure."
+	(text "SAFETY: TRU COMPONENTS TC-10088388 fused C14/C13 inlet+outlet (T6.3AH250V, internal PE bridge) + 4.8x0.8mm Faston tabs.\nF1 (Littelfuse 382 TR5 T1A 250V, 100A EBC) protects Mean Well IRM-03-5 (5V/600mA SELV) + TMOV14RP275E. K1 (G2RL-2-ASI-DC5, AgSnIn)\nswitches BOTH L & N (>= 10.70 mm air / >= 10.75 mm creepage + dual 2.0 mm slots; inner layers copper-free on HV/Trigger). Non-conductive enclosure."
 		(exclude_from_sim no)
 		(at 17.78 96.52 0)
 		(effects
@@ -8827,7 +8827,7 @@
 				)
 			)
 		)
-		(property "Value" "T1AH250V (5x20mm)"
+		(property "Value" "T1A 250V (TR5 382)"
 			(at 35.56 147.32 0)
 			(effects
 				(font
@@ -8835,7 +8835,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Fuse:Fuseholder_Cylinder-5x20mm_Schurter_0031_8201_Horizontal_Open"
+		(property "Footprint" "Fuse:Fuseholder_TR5_Littelfuse_No560_No460"
 			(at 35.56 142.24 0)
 			(hide yes)
 			(effects
