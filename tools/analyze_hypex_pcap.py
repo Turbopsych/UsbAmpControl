@@ -210,7 +210,7 @@ def _read_pcap(data: bytes) -> List[UsbPacket]:
         raise ValueError(f"Unsupported pcap magic: 0x{magic_le:08X}")
 
     _ver_maj, _ver_min, _thiszone, _sigfigs, _snaplen, network = struct.unpack_from(
-        f"{endian}HHiiii", data, 4
+        f"{endian}HHiIII", data, 4
     )
     if network != LINKTYPE_USBPCAP:
         raise ValueError(
@@ -619,14 +619,16 @@ def decode_filter_name_0x03(buf: bytes) -> str:
     return raw[:end].decode("utf-8", errors="replace")
 
 
-def decode_device_info_0x06(buf: bytes) -> Dict[str, Any]:
+def decode_device_info_0x06(buf: bytes) -> Optional[Dict[str, Any]]:
     if len(buf) < 16:
         return {"truncated_len": len(buf)}
     product_id = buf[1]
     fw_major = buf[2]
+    if product_id == 0x00 and fw_major != 0x63:
+        return None
     fw_minor = buf[3]
     fw_build = buf[4]
-    channels = buf[5]
+    channels = buf[5] if buf[5] <= 8 else 0
     analog_inputs = buf[13]
     input_flags = buf[14]
     has_digital = bool(input_flags & 0x01)
@@ -818,8 +820,12 @@ def audit_hypex_traffic(
             sanitize_shadow_settings(shadow_settings)
 
         elif is_in and rpt_id == 0x06 and len(buf) >= 16:
-            device_capabilities = decode_device_info_0x06(buf)
-            ev["capabilities"] = device_capabilities
+            parsed_cap = decode_device_info_0x06(buf)
+            if parsed_cap is not None:
+                device_capabilities = parsed_cap
+                ev["capabilities"] = device_capabilities
+            else:
+                ev["capabilities_ignored"] = "pre-probe (product_id=0x00)"
 
         elif is_in and rpt_id == 0x66 and len(buf) >= 13:
             code_idx = buf[11] & 0x1F
@@ -1033,6 +1039,7 @@ def audit_hypex_traffic(
                         vol_c = struct.unpack_from("<h", buf, 3)[0]
                         sim_actions.append(f"SET_VOLUME({vol_c})")
                         sim[3:5] = buf[3:5]
+                        sim[6] &= 0x7F
                     if (buf[6] & 0x80) != (sim[6] & 0x80):
                         mute_v = 1 if (buf[6] & 0x80) else 0
                         sim_actions.append(f"SET_MUTE({mute_v})")
@@ -1356,7 +1363,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"Error: capture file not found: {args.pcap}", file=sys.stderr)
         return 2
 
-    packets = load_capture(args.pcap)
+    try:
+        packets = load_capture(args.pcap)
+    except (OSError, ValueError) as exc:
+        print(f"Error: failed to load capture {args.pcap}: {exc}", file=sys.stderr)
+        return 2
     descriptors = extract_all_descriptors(packets)
     target = select_hypex_device(
         packets, descriptors, args.device_addr, args.bus, args.vid, args.pid

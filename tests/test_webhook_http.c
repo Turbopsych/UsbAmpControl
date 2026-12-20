@@ -164,11 +164,94 @@ static void test_status_parser(void) {
   TEST_ASSERT_EQ_INT(webhook_http_parse_status("HTTP/1.1 099 X", 14U), 0);
   TEST_ASSERT_EQ_INT(webhook_http_parse_status("HTTP/1.1 600 X", 14U), 0);
   TEST_ASSERT_EQ_INT(webhook_http_parse_status(NULL, 12U), 0);
+
+  /* Malformed status lines and length boundaries. */
+  TEST_ASSERT_EQ_INT(webhook_http_parse_status("", 0U), 0);
+  TEST_ASSERT_EQ_INT(webhook_http_parse_status("http/1.1 200 OK", 15U), 0);
+  TEST_ASSERT_EQ_INT(webhook_http_parse_status("HTTP/1.x 200 OK", 15U), 0);
+  TEST_ASSERT_EQ_INT(webhook_http_parse_status("HTTP/1.1\t200 OK", 15U), 0);
+  TEST_ASSERT_EQ_INT(webhook_http_parse_status("HTTP/1.1  200 OK", 16U), 0);
+  TEST_ASSERT_EQ_INT(webhook_http_parse_status("HTTP/1.1 20a OK", 15U), 0);
+  TEST_ASSERT_EQ_INT(webhook_http_parse_status("HTTP/1.1 -20 OK", 15U), 0);
+  TEST_ASSERT_EQ_INT(webhook_http_parse_status("HTTP/1.1 000 OK", 15U), 0);
+  TEST_ASSERT_EQ_INT(webhook_http_parse_status("HTTP/1.1 999 OK", 15U), 0);
+  TEST_ASSERT_EQ_INT(webhook_http_parse_status("HTTP/1.1 200", 11U), 0);
+  TEST_ASSERT_EQ_INT(webhook_http_parse_status("HTTP/1.1 204", 12U), 204);
+}
+
+static void test_injection_boundaries_and_buffer_guards(void) {
+  /* CRLF and control/high-byte header-injection attempts must be rejected. */
+  assert_invalid_url("http://host/path\r\nX-Injected: 1");
+  assert_invalid_url("http://ho\r\nst/path");
+  assert_invalid_url("http://host/?a=1\r\nHost: evil");
+  assert_invalid_url("http://host/a\rb");
+  assert_invalid_url("http://host/a\nb");
+  assert_invalid_url("http://host/a\tb");
+  assert_invalid_url("http://host/a b");
+  assert_invalid_url("http://host/a\x01"
+                     "b");
+  assert_invalid_url("http://host/a\x1F"
+                     "b");
+  assert_invalid_url("http://host/a\x7F"
+                     "b");
+  assert_invalid_url("http://host/a\x80"
+                     "b");
+
+  /* 249-char host (WEBHOOK_HOST_MAX_LEN, 256 total bytes) succeeds;
+   * 250-char host (257 total bytes) fails. */
+  char host_249[WEBHOOK_HOST_MAX_LEN + 1U];
+  memset(host_249, 'h', WEBHOOK_HOST_MAX_LEN);
+  host_249[WEBHOOK_HOST_MAX_LEN] = '\0';
+
+  char url_host_249[WEBHOOK_URL_MAX_LEN + 1U];
+  memcpy(url_host_249, "http://", 7U);
+  memcpy(url_host_249 + 7U, host_249, WEBHOOK_HOST_MAX_LEN);
+  url_host_249[WEBHOOK_URL_MAX_LEN] = '\0';
+  assert_valid_url(url_host_249, host_249, 80U, "/");
+
+  char parsed_host[WEBHOOK_HOST_MAX_LEN + 1U];
+  TEST_ASSERT(!webhook_http_parse_url(url_host_249, parsed_host,
+                                      WEBHOOK_HOST_MAX_LEN, NULL));
+  TEST_ASSERT(webhook_http_parse_url(url_host_249, parsed_host,
+                                     sizeof(parsed_host), NULL));
+  TEST_ASSERT_STR_EQ(parsed_host, host_249);
+
+  char url_host_250[WEBHOOK_URL_MAX_LEN + 2U];
+  memcpy(url_host_250, url_host_249, WEBHOOK_URL_MAX_LEN);
+  url_host_250[WEBHOOK_URL_MAX_LEN] = 'h';
+  url_host_250[WEBHOOK_URL_MAX_LEN + 1U] = '\0';
+  assert_invalid_url(url_host_250);
+
+  /* Port boundary values: :1 and :65535 valid; :65536 and :000001 invalid. */
+  assert_valid_url("http://host:1/ok", "host", 1U, "/ok");
+  assert_valid_url("http://host:65535/ok", "host", 65535U, "/ok");
+  assert_invalid_url("http://host:65536/bad");
+  assert_invalid_url("http://host:000001/bad");
+
+  /* Explicit port directly followed by query string. */
+  assert_valid_url("http://host:80?x=1", "host", 80U, "/?x=1");
+  char buf[256];
+  const char *expected_port_query =
+      "GET /?x=1 HTTP/1.1\r\n"
+      "Host: host:80\r\n"
+      "User-Agent: UsbAmpControl\r\n"
+      "Connection: close\r\n"
+      "\r\n";
+  int n = webhook_http_build_request(buf, sizeof(buf), "http://host:80?x=1");
+  TEST_ASSERT_EQ_INT(n, strlen(expected_port_query));
+  TEST_ASSERT_STR_EQ(buf, expected_port_query);
+
+  /* NULL and 0-size request buffers fail safely. */
+  TEST_ASSERT_EQ_INT(webhook_http_build_request(NULL, sizeof(buf), "http://host/"),
+                     -1);
+  TEST_ASSERT_EQ_INT(webhook_http_build_request(NULL, 0U, "http://host/"), -1);
+  TEST_ASSERT_EQ_INT(webhook_http_build_request(buf, 0U, "http://host/"), -1);
 }
 
 int main(void) {
   RUN_TEST(test_url_table);
   RUN_TEST(test_request_builder);
   RUN_TEST(test_status_parser);
+  RUN_TEST(test_injection_boundaries_and_buffer_guards);
   TEST_MAIN_END("webhook_http");
 }

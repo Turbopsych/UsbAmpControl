@@ -339,3 +339,42 @@ bool web_validate_ota_image_header(const uint8_t *buf, size_t len,
 
   return true;
 }
+
+bool web_json_depth_within_limit(const char *json, size_t max_depth) {
+  if (json == NULL) {
+    return false;
+  }
+
+  size_t depth = 0U;
+  bool in_string = false;
+  bool escaped = false;
+
+  for (const char *p = json; *p != '\0'; p++) {
+    char c = *p;
+    if (in_string) {
+      if (escaped) {
+        escaped = false;
+      } else if (c == '\\') {
+        escaped = true;
+      } else if (c == '"') {
+        in_string = false;
+      }
+      continue;
+    }
+
+    if (c == '"') {
+      in_string = true;
+    } else if (c == '{' || c == '[') {
+      if (depth >= max_depth) {
+        return false;
+      }
+      depth++;
+    } else if (c == '}' || c == ']') {
+      if (depth > 0U) {
+        depth--;
+      }
+    }
+  }
+
+  return true;
+}

@@ -695,7 +695,7 @@
             if (!AppState.volume.boostUnlocked && AppState.volume.currentDb > VOLUME_SOFT_MAX_DB) {
                 AppState.volume.currentDb = VOLUME_SOFT_MAX_DB;
                 this.armVolumeEchoWindow();
-                WsClient.sendCommand('set_volume', VOLUME_SOFT_MAX_DB);
+                this.flushVolumeSend(VOLUME_SOFT_MAX_DB);
             }
             this.syncBoostUi();
             this.renderVolumeValue(AppState.volume.currentDb);
@@ -1645,7 +1645,11 @@
                 isRunning: false,
                 isFinished: false,
             };
-            if (AppState.serverTestMode !== BLIND_MODE.NONE) {
+            const hadServerTest = AppState.serverTestMode !== BLIND_MODE.NONE;
+            const onStaleResultsView =
+                AppState.activeView === 'abResultsView' ||
+                AppState.activeView === 'abxResultsView';
+            if (hadServerTest || onStaleResultsView) {
                 AppState.serverTestMode = BLIND_MODE.NONE;
                 AppState.isTestSwitching = false;
                 AppState.isSegmentLiked = false;
@@ -2054,6 +2058,7 @@
             AppState.firCapable = true;
             AppState.isIdentityMasked = false;
             AppState.ampChannels = 0;
+            AppState.currentPreset = 0;
             AppState.supportedSourcesMask = SOURCE_MASK_ALL;
             AppState.presetOffsetsDb = [0, 0, 0];
             AppState.presetFirLoaded = [false, false, false];
@@ -2079,9 +2084,31 @@
             PowerControls.stopCountdownTimer();
             AppState.power.vbusFault = false;
             AppState.power.crashLockout = false;
+            AppState.power.activeTriggerPreset = 0;
             PowerControls.renderStatusBadge();
             PowerControls.renderVbusFault();
             PowerControls.renderCrashLockout();
+            [1, 2, 3].forEach((preset) => {
+                const pBtn = document.getElementById(`preset${preset}`);
+                if (pBtn) {
+                    setPressedState(pBtn, false);
+                    pBtn.removeAttribute('title');
+                }
+                const eqBtn = document.getElementById(`eqBtn${preset}`);
+                if (eqBtn) {
+                    setPressedState(eqBtn, false);
+                }
+                AmpControls.resetFirButton(preset, `Preset ${preset} FIR`);
+            });
+            const muteBtn = document.getElementById('muteBtn');
+            if (muteBtn) {
+                setPressedState(muteBtn, false);
+            }
+            const triggerEl = document.getElementById('triggerStatusBadge');
+            if (triggerEl) {
+                triggerEl.classList.remove('active');
+                triggerEl.textContent = '12V Trigger: --';
+            }
             document.getElementById('deviceName').textContent = '--';
             document.getElementById('productCode').textContent = '--';
             document.getElementById('fwVersion').textContent = '--';

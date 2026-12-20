@@ -939,7 +939,11 @@ static void trigger_monitor_task(void *arg) {
           (act_ms > last_standby_entry_ms) ? act_ms : last_standby_entry_ms;
       int64_t idle_elapsed_ms = now - idle_since_ms;
 
-      /* Enter radio-off Eco Trigger Sleep once 60 s idle grace elapses */
+      /* Prepare radio-off Eco Trigger Sleep once 60 s idle grace elapses.
+       * Defer wifi_manager_enter_eco_sleep() until after the final standby
+       * level & OTA check so a trigger or OTA arriving during the flush/close
+       * window never suspends Wi-Fi on an aborted standby entry. */
+      bool eco_entry_pending = false;
       if (eco_cfg && !eco_sleep_active && !crash_lockout &&
           eff_mode == POWER_MODE_AUTO &&
           idle_elapsed_ms >= (int64_t)ECO_SLEEP_IDLE_GRACE_MS) {
@@ -967,19 +971,8 @@ static void trigger_monitor_task(void *arg) {
                               wifi_manager_can_eco_sleep();
           if (still_eco_ok) {
             web_server_close_all_clients();
-            bool post_close_trigger =
-                (gpio_get_level(k_trigger_pins[0]) == 0) ||
-                (gpio_get_level(k_trigger_pins[1]) == 0) ||
-                (gpio_get_level(k_trigger_pins[2]) == 0);
-            if (post_close_trigger || web_server_is_ota_in_progress() ||
-                power_control_is_crash_locked_out() ||
-                get_activity_seq() != eco_activity_seq ||
-                wifi_manager_enter_eco_sleep() != ESP_OK) {
-              still_eco_ok = false;
-            }
-          }
-          if (!still_eco_ok) {
-            wifi_manager_exit_eco_sleep();
+            eco_entry_pending = true;
+          } else {
             eco_sleep_active = false;
             prev_notified_eco_act = false;
             last_standby_entry_ms = now_ms();
@@ -994,19 +987,48 @@ static void trigger_monitor_task(void *arg) {
         }
       }
 
-      /* Re-verify pin levels after any Eco Sleep prep wait so a trigger that
-       * asserted during the 60..80 ms flush/close window aborts Light Sleep
-       * entry and is sampled immediately instead of arming the wrong polarity. */
+      /* Re-verify pin levels & OTA state after any Eco Sleep prep wait so a
+       * trigger or OTA starting during the 60..80 ms flush/close window aborts
+       * both Eco Sleep and Light Sleep entry cleanly. */
       current_levels[0] = gpio_get_level(k_trigger_pins[0]);
       current_levels[1] = gpio_get_level(k_trigger_pins[1]);
       current_levels[2] = gpio_get_level(k_trigger_pins[2]);
+      bool ota_now = web_server_is_ota_in_progress();
       if (!power_compute_standby_expected_levels(
               eff_mode == POWER_MODE_AUTO, debounced_trigger, sampled_levels,
               current_levels, expected_levels) ||
-          web_server_is_ota_in_progress()) {
+          ota_now) {
+        if (eco_entry_pending || (eco_sleep_active && ota_now)) {
+          wifi_manager_exit_eco_sleep();
+          eco_sleep_active = false;
+          prev_notified_eco_act = false;
+          last_standby_entry_ms = now_ms();
+          update_cached_status(current_state, relay_on, false, false,
+                               debounced_trigger, 0U, 0U);
+          notify_power_changed();
+        }
         last_sample_ms = now_ms() - (int64_t)TRIGGER_POLL_INTERVAL_MS;
         immediate_rescan = true;
         continue;
+      }
+
+      if (eco_entry_pending) {
+        bool post_close_ok =
+            !power_control_is_crash_locked_out() &&
+            (power_control_get_mode() == POWER_MODE_AUTO) &&
+            power_control_get_eco_sleep() &&
+            (get_activity_seq() == eco_activity_seq) &&
+            (wifi_manager_enter_eco_sleep() == ESP_OK);
+        if (!post_close_ok) {
+          wifi_manager_exit_eco_sleep();
+          eco_sleep_active = false;
+          prev_notified_eco_act = false;
+          last_standby_entry_ms = now_ms();
+          idle_since_ms = last_standby_entry_ms;
+          update_cached_status(current_state, relay_on, false, false,
+                               debounced_trigger, 0U, 0U);
+          notify_power_changed();
+        }
       }
 
       wifi_manager_set_low_power_standby(true);
@@ -1119,17 +1141,39 @@ esp_err_t power_control_init(power_state_change_cb_t on_change, void *cb_ctx) {
   s_on_change_cb = on_change;
   s_on_change_ctx = cb_ctx;
 
-  (void)esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "amp_active",
-                           &s_no_ls_lock);
-  (void)esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "amp_cpu", &s_cpu_max_lock);
-  set_active_pm_locks(true);
+  esp_err_t err = esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "amp_active",
+                                     &s_no_ls_lock);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to create no-light-sleep PM lock: %s",
+             esp_err_to_name(err));
+    return err;
+  }
+  err = esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "amp_cpu", &s_cpu_max_lock);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to create CPU max-freq PM lock: %s",
+             esp_err_to_name(err));
+    (void)esp_pm_lock_delete(s_no_ls_lock);
+    s_no_ls_lock = NULL;
+    return err;
+  }
 
   const esp_timer_create_args_t crash_timer_args = {
       .callback = &crash_streak_timer_cb,
       .dispatch_method = ESP_TIMER_TASK,
       .name = "pwr_crash",
   };
-  (void)esp_timer_create(&crash_timer_args, &s_crash_streak_timer);
+  err = esp_timer_create(&crash_timer_args, &s_crash_streak_timer);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to create crash streak timer: %s",
+             esp_err_to_name(err));
+    (void)esp_pm_lock_delete(s_cpu_max_lock);
+    s_cpu_max_lock = NULL;
+    (void)esp_pm_lock_delete(s_no_ls_lock);
+    s_no_ls_lock = NULL;
+    return err;
+  }
+
+  set_active_pm_locks(true);
 
   if (s_crash_lockout) {
     ESP_LOGE(TAG,
@@ -1211,25 +1255,40 @@ power_mode_t power_control_get_mode(void) {
 }
 
 esp_err_t power_control_set_eco_sleep(bool enable) {
-  if (power_control_get_eco_sleep() == enable) {
+  if (s_power_nvs_mutex == NULL || s_power_mutex == NULL) {
+    return ESP_ERR_INVALID_STATE;
+  }
+
+  if (xSemaphoreTake(s_power_nvs_mutex, portMAX_DELAY) != pdTRUE) {
+    return ESP_ERR_TIMEOUT;
+  }
+
+  bool already_set = false;
+  if (xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+    already_set = (s_status.eco_sleep_enabled == enable);
+    xSemaphoreGive(s_power_mutex);
+  }
+  if (already_set) {
+    xSemaphoreGive(s_power_nvs_mutex);
     power_control_notify_activity();
     return ESP_OK;
   }
 
   esp_err_t err = save_eco_sleep_to_nvs(enable);
   if (err != ESP_OK) {
+    xSemaphoreGive(s_power_nvs_mutex);
     ESP_LOGW(TAG, "Failed to persist eco_sleep in NVS: %s",
              esp_err_to_name(err));
     return err;
   }
 
-  if (s_power_mutex != NULL &&
-      xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+  if (xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
     s_status.eco_sleep_enabled = enable;
     s_last_activity_ms = now_ms();
     s_activity_seq++;
     xSemaphoreGive(s_power_mutex);
   }
+  xSemaphoreGive(s_power_nvs_mutex);
 
   ESP_LOGI(TAG, "Eco Trigger Sleep %s.", enable ? "enabled" : "disabled");
   if (!enable) {

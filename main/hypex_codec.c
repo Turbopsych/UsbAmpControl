@@ -124,11 +124,13 @@ void hypex_apply_command_to_packet(uint8_t *pkt64, control_action_t command,
     case ACTION_SET_SOURCE_P1:
     case ACTION_SET_SOURCE_P2:
     case ACTION_SET_SOURCE_P3: {
-      size_t preset_idx =
-          1U + (size_t)(command.action - ACTION_SET_SOURCE_P1); /* 1..3 */
-      size_t byte_idx = 11U + preset_idx;
-      pkt64[byte_idx] = (uint8_t)((pkt64[byte_idx] & 0xF0U) |
-                                  ((uint8_t)command.value & 0x0FU));
+      if (usb_driver_is_valid_source(command.value)) {
+        size_t preset_idx =
+            1U + (size_t)(command.action - ACTION_SET_SOURCE_P1); /* 1..3 */
+        size_t byte_idx = 11U + preset_idx;
+        pkt64[byte_idx] = (uint8_t)((pkt64[byte_idx] & 0xF0U) |
+                                    ((uint8_t)command.value & 0x0FU));
+      }
       break;
     }
 
@@ -330,6 +332,7 @@ bool hypex_decode_filter_name(const uint8_t *pkt, size_t actual_bytes,
 bool hypex_parse_device_info(const uint8_t *pkt, size_t actual_bytes,
                              hypex_device_info_t *out_info) {
   if (pkt == NULL || out_info == NULL || actual_bytes < 16U ||
+      actual_bytes > HYPEX_PACKET_SIZE ||
       pkt[0] != HYPEX_REPORT_ID_DEVICE_INFO) {
     return false;
   }

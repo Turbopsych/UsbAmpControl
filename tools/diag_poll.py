@@ -9,6 +9,7 @@ import argparse
 import datetime
 import http.client
 import json
+import math
 import sys
 import time
 import urllib.error
@@ -18,6 +19,40 @@ from typing import Any, Dict, Optional
 
 
 MAX_DIAG_RESPONSE_BYTES = 65536
+
+
+def _is_finite_number(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject all HTTP 3xx redirects so polls cannot escape scheme or host."""
+
+    def _reject(self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any) -> None:
+        if fp is not None:
+            try:
+                fp.close()
+            except Exception:
+                pass
+        raise urllib.error.HTTPError(
+            req.full_url,
+            code,
+            f"HTTP redirect blocked ({code} {msg})",
+            headers,
+            None,
+        )
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        self._reject(req, fp, code, msg, headers)
+
+    def http_error_302(self, req, fp, code, msg, headers):  # type: ignore[override]
+        self._reject(req, fp, code, msg, headers)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 def build_diag_url(base_url: str) -> str:
@@ -31,7 +66,9 @@ def build_diag_url(base_url: str) -> str:
         )
     if not parsed.netloc or not parsed.hostname:
         raise ValueError(f"Missing host in URL {base_url!r}")
-    _ = parsed.port  # Validates numeric port range (1..65535) if present
+    port = parsed.port  # Validates numeric port range (0..65535) if present
+    if port is not None and port < 1:
+        raise ValueError(f"Invalid port {port} in URL {base_url!r}")
     path = parsed.path.rstrip("/")
     if not path.endswith("/api/diag"):
         path = (path + "/api/diag") if path else "/api/diag"
@@ -53,7 +90,8 @@ def fetch_diag(url: str, timeout_s: float) -> Dict[str, Any]:
         headers={"Accept": "application/json", "Cache-Control": "no-cache"},
         method="GET",
     )
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+    opener = urllib.request.build_opener(_NoRedirectHandler)
+    with opener.open(req, timeout=timeout_s) as resp:
         raw_bytes = resp.read(MAX_DIAG_RESPONSE_BYTES + 1)
     if len(raw_bytes) > MAX_DIAG_RESPONSE_BYTES:
         raise ValueError(
@@ -90,38 +128,40 @@ class PollTracker:
             print(f"[{ts}] REACHABLE again", flush=True)
         self.reachable = True
 
-        reset = data.get("reset") or {}
-        boots = reset.get("boots")
-        reason = reset.get("reason", "unknown")
-        if isinstance(boots, (int, float)):
-            boots_int = int(boots)
-            if self.last_boots is not None and boots_int > self.last_boots:
-                print(
-                    f"[{ts}] RESET DETECTED: boots {self.last_boots} -> {boots_int} "
-                    f"(reason={reason})",
-                    flush=True,
-                )
-                reset_increased = True
-            self.last_boots = boots_int
+        reset = data.get("reset")
+        if isinstance(reset, dict):
+            boots = reset.get("boots")
+            reason = reset.get("reason", "unknown")
+            if _is_finite_number(boots):
+                boots_int = int(boots)
+                if self.last_boots is not None and boots_int > self.last_boots:
+                    print(
+                        f"[{ts}] RESET DETECTED: boots {self.last_boots} -> {boots_int} "
+                        f"(reason={reason})",
+                        flush=True,
+                    )
+                    reset_increased = True
+                self.last_boots = boots_int
 
-        heap = data.get("heap") or {}
-        min_free = heap.get("min_free")
-        if isinstance(min_free, (int, float)):
-            min_free_int = int(min_free)
-            if self.min_heap_seen is None:
-                self.min_heap_seen = min_free_int
-            elif min_free_int < self.min_heap_seen:
-                print(
-                    f"[{ts}] HEAP NEW LOW: min_free {self.min_heap_seen} -> "
-                    f"{min_free_int} bytes",
-                    flush=True,
-                )
-                self.min_heap_seen = min_free_int
+        heap = data.get("heap")
+        if isinstance(heap, dict):
+            min_free = heap.get("min_free")
+            if _is_finite_number(min_free):
+                min_free_int = int(min_free)
+                if self.min_heap_seen is None:
+                    self.min_heap_seen = min_free_int
+                elif min_free_int < self.min_heap_seen:
+                    print(
+                        f"[{ts}] HEAP NEW LOW: min_free {self.min_heap_seen} -> "
+                        f"{min_free_int} bytes",
+                        flush=True,
+                    )
+                    self.min_heap_seen = min_free_int
 
-        stacks = data.get("stack_min_free") or {}
+        stacks = data.get("stack_min_free")
         if isinstance(stacks, dict):
             for task_name, margin in stacks.items():
-                if not isinstance(margin, (int, float)):
+                if not _is_finite_number(margin):
                     continue
                 margin_int = int(margin)
                 if margin_int < self.stack_threshold:
@@ -134,15 +174,16 @@ class PollTracker:
                         )
                         self.low_stack_reported[task_name] = margin_int
 
-        power = data.get("power") or {}
-        crash_lockout = bool(power.get("crash_lockout", False))
-        if crash_lockout and not self.prev_crash_lockout:
-            streak = power.get("crash_streak")
-            print(
-                f"[{ts}] CRASH LOCKOUT ACTIVE (crash_streak={streak})",
-                flush=True,
-            )
-        self.prev_crash_lockout = crash_lockout
+        power = data.get("power")
+        if isinstance(power, dict):
+            crash_lockout = bool(power.get("crash_lockout", False))
+            if crash_lockout and not self.prev_crash_lockout:
+                streak = power.get("crash_streak")
+                print(
+                    f"[{ts}] CRASH LOCKOUT ACTIVE (crash_streak={streak})",
+                    flush=True,
+                )
+            self.prev_crash_lockout = crash_lockout
 
         return reset_increased
 

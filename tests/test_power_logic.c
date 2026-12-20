@@ -1,5 +1,6 @@
 #include <string.h>
 
+#include "boot_btn_logic.h"
 #include "power_logic.h"
 #include "test_harness.h"
 #include "wifi_ps_logic.h"
@@ -465,6 +466,371 @@ static void test_trigger_mask_from_levels_and_debounce(void) {
       power_debounce_step(3U, 3U, &debounced, &candidate, &stable), 3);
 }
 
+static void test_boot_btn_sm_step_lifecycle_and_edges(void) {
+  /* NULL state pointer is safe and emits no actions */
+  boot_btn_actions_t null_act = boot_btn_sm_step(NULL, true, 100000LL);
+  TEST_ASSERT(!null_act.debounced_press_down);
+  TEST_ASSERT(!null_act.hold_5s_triggered);
+  TEST_ASSERT(!null_act.short_press_release);
+  TEST_ASSERT(!null_act.tracking_ended);
+
+  boot_btn_sm_t sm = {0};
+
+  /* Idle HIGH emits nothing */
+  boot_btn_actions_t act = boot_btn_sm_step(&sm, false, 0LL);
+  TEST_ASSERT(!act.debounced_press_down && !act.hold_5s_triggered &&
+              !act.short_press_release && !act.tracking_ended);
+  TEST_ASSERT(!sm.tracking);
+
+  /* < 50 ms glitch: begins tracking, never debounces, emits tracking_ended
+   * (without short_press_release) on release so Eco Sleep can retry */
+  act = boot_btn_sm_step(&sm, true, 1000000LL);
+  TEST_ASSERT(sm.tracking && !sm.debounced && !sm.reset_latched);
+  TEST_ASSERT(!act.debounced_press_down && !act.hold_5s_triggered &&
+              !act.short_press_release && !act.tracking_ended);
+
+  act = boot_btn_sm_step(&sm, true, 1000000LL + BOOT_BTN_DEBOUNCE_US - 1LL);
+  TEST_ASSERT(sm.tracking && !sm.debounced);
+  TEST_ASSERT(!act.debounced_press_down && !act.hold_5s_triggered &&
+              !act.short_press_release && !act.tracking_ended);
+
+  act = boot_btn_sm_step(&sm, false, 1000000LL + BOOT_BTN_DEBOUNCE_US - 1LL);
+  TEST_ASSERT(!sm.tracking && !sm.debounced && !sm.reset_latched);
+  TEST_ASSERT(!act.debounced_press_down && !act.hold_5s_triggered &&
+              !act.short_press_release && act.tracking_ended);
+
+  /* Exact 50 ms down -> debounced_press_down fires once; short-press release
+   * emits short_press_release + tracking_ended */
+  act = boot_btn_sm_step(&sm, true, 2000000LL);
+  TEST_ASSERT(sm.tracking && !sm.debounced);
+  TEST_ASSERT(!act.debounced_press_down);
+
+  act = boot_btn_sm_step(&sm, true, 2000000LL + BOOT_BTN_DEBOUNCE_US);
+  TEST_ASSERT(sm.tracking && sm.debounced && !sm.reset_latched);
+  TEST_ASSERT(act.debounced_press_down && !act.hold_5s_triggered &&
+              !act.short_press_release && !act.tracking_ended);
+
+  /* Subsequent polls while held do not re-emit debounced_press_down */
+  act = boot_btn_sm_step(&sm, true, 2100000LL);
+  TEST_ASSERT(!act.debounced_press_down && !act.hold_5s_triggered &&
+              !act.short_press_release && !act.tracking_ended);
+
+  /* Release before 5 s -> short_press_release + tracking_ended */
+  act = boot_btn_sm_step(&sm, false, 2000000LL + BOOT_BTN_RESET_HOLD_US - 1LL);
+  TEST_ASSERT(!sm.tracking && !sm.debounced && !sm.reset_latched);
+  TEST_ASSERT(!act.debounced_press_down && !act.hold_5s_triggered &&
+              act.short_press_release && act.tracking_ended);
+
+  /* >= 5 s hold -> hold_5s_triggered fires once and release suppresses
+   * short_press_release */
+  (void)boot_btn_sm_step(&sm, true, 10000000LL);
+  act = boot_btn_sm_step(&sm, true, 10000000LL + BOOT_BTN_DEBOUNCE_US);
+  TEST_ASSERT(act.debounced_press_down && !act.hold_5s_triggered);
+
+  act = boot_btn_sm_step(&sm, true, 10000000LL + BOOT_BTN_RESET_HOLD_US - 1LL);
+  TEST_ASSERT(!act.hold_5s_triggered && !sm.reset_latched);
+
+  act = boot_btn_sm_step(&sm, true, 10000000LL + BOOT_BTN_RESET_HOLD_US);
+  TEST_ASSERT(!act.debounced_press_down && act.hold_5s_triggered &&
+              !act.short_press_release && !act.tracking_ended);
+  TEST_ASSERT(sm.reset_latched);
+
+  /* Continuing to hold past 5 s must not re-fire hold_5s_triggered */
+  act = boot_btn_sm_step(&sm, true, 10000000LL + BOOT_BTN_RESET_HOLD_US + 500000LL);
+  TEST_ASSERT(!act.hold_5s_triggered && !act.debounced_press_down);
+
+  /* Releasing after 5 s hold suppresses short_press_release, ends tracking */
+  act = boot_btn_sm_step(&sm, false, 10000000LL + BOOT_BTN_RESET_HOLD_US + 1000000LL);
+  TEST_ASSERT(!act.debounced_press_down && !act.hold_5s_triggered &&
+              !act.short_press_release && act.tracking_ended);
+  TEST_ASSERT(!sm.tracking && !sm.debounced && !sm.reset_latched);
+
+  /* Release at >= 5 s without prior 5 s poll also suppresses short press */
+  (void)boot_btn_sm_step(&sm, true, 20000000LL);
+  act = boot_btn_sm_step(&sm, true, 20000000LL + BOOT_BTN_DEBOUNCE_US);
+  TEST_ASSERT(act.debounced_press_down);
+  act = boot_btn_sm_step(&sm, false, 20000000LL + BOOT_BTN_RESET_HOLD_US);
+  TEST_ASSERT(!act.short_press_release && act.tracking_ended);
+
+  /* Clean state allows normal short press immediately afterwards */
+  (void)boot_btn_sm_step(&sm, true, 30000000LL);
+  act = boot_btn_sm_step(&sm, true, 30000000LL + BOOT_BTN_DEBOUNCE_US);
+  TEST_ASSERT(act.debounced_press_down);
+  act = boot_btn_sm_step(&sm, false, 30000000LL + BOOT_BTN_DEBOUNCE_US + 10000LL);
+  TEST_ASSERT(act.short_press_release && act.tracking_ended);
+}
+
+static void test_vbus_fault_rearm_blanking_edge_cases(void) {
+  /* NULL pointer safety */
+  power_vbus_fault_init(NULL);
+  power_vbus_fault_rearm_blanking(NULL, 1000);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(NULL, true, true, 1000, 250U, 3U, true),
+      POWER_VBUS_FAULT_EVENT_NONE);
+
+  power_vbus_fault_state_t st;
+  power_vbus_fault_init(&st);
+
+  /* Turn relay ON at t=1000, accumulate 2 of 3 fault samples mid-debounce */
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, true, false, 1000, 250U, 3U, true),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, true, true, 1250, 250U, 3U, true),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, true, true, 1275, 250U, 3U, true),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT(!st.active);
+  TEST_ASSERT_EQ_INT(st.stable_samples, 2);
+
+  /* Rearm blanking mid-debounce at t=1280: clears partial debounce count */
+  power_vbus_fault_rearm_blanking(&st, 1280);
+  TEST_ASSERT(!st.candidate);
+  TEST_ASSERT_EQ_INT(st.stable_samples, 0);
+  TEST_ASSERT_EQ_INT(st.relay_on_since_ms, 1280);
+
+  /* Exact boundary: t = 1280 + 250 - 1 = 1529 is still blanked */
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, true, true, 1529, 250U, 3U, true),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT_EQ_INT(st.stable_samples, 0);
+  TEST_ASSERT(!st.active);
+
+  /* Exact boundary: t = 1280 + 250 = 1530 is NOT blanked (sample 1 of 3) */
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, true, true, 1530, 250U, 3U, true),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT_EQ_INT(st.stable_samples, 1);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, true, true, 1555, 250U, 3U, true),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, true, true, 1580, 250U, 3U, true),
+      POWER_VBUS_FAULT_EVENT_ASSERTED);
+  TEST_ASSERT(st.active);
+
+  /* Rearming blanking while already latched must NOT clear active latch */
+  power_vbus_fault_rearm_blanking(&st, 2000);
+  TEST_ASSERT(st.active);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, true, false, 2025, 250U, 3U, true),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT(st.active);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, true, false, 2500, 250U, 3U, true),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT(st.active);
+
+  /* Relay OFF clears latch */
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, false, false, 2600, 250U, 3U, true),
+      POWER_VBUS_FAULT_EVENT_CLEARED);
+  TEST_ASSERT(!st.active);
+
+  /* Negative elapsed (now_ms < relay_on_since_ms) stays blanked */
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, true, false, 5000, 250U, 3U, true),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  power_vbus_fault_rearm_blanking(&st, 5000);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, true, true, 4900, 250U, 3U, true),
+      POWER_VBUS_FAULT_EVENT_NONE);
+  TEST_ASSERT_EQ_INT(st.stable_samples, 0);
+  TEST_ASSERT(!st.active);
+
+  /* blanking_ms == 0 disables blanking immediately (even when elapsed <= 0) */
+  power_vbus_fault_rearm_blanking(&st, 5000);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, true, true, 4900, 0U, 1U, true),
+      POWER_VBUS_FAULT_EVENT_ASSERTED);
+  TEST_ASSERT(st.active);
+
+  /* required_samples == 0 behaves as 1 sample */
+  (void)power_vbus_fault_step_ex(&st, false, false, 5100, 0U, 0U, true);
+  TEST_ASSERT_EQ_INT(
+      power_vbus_fault_step_ex(&st, true, true, 5200, 0U, 0U, true),
+      POWER_VBUS_FAULT_EVENT_ASSERTED);
+  TEST_ASSERT(st.active);
+}
+
+static void test_crash_guard_validation_and_manual_clear_sequence(void) {
+  power_crash_guard_t g, rtc_g, dram_g;
+  uint8_t streak = 0U;
+  bool lockout = false;
+
+  /* NULL safety */
+  TEST_ASSERT(!power_crash_guard_is_valid(NULL));
+  power_crash_guard_store(NULL, 1U, true);
+  power_crash_evaluate_boot(NULL, NULL, true, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 1);
+  TEST_ASSERT(!lockout);
+  power_crash_evaluate_boot(NULL, NULL, false, NULL, NULL);
+
+  /* Bad magic rejected even when word & XOR are valid */
+  power_crash_guard_store(&g, 2U, false);
+  TEST_ASSERT(power_crash_guard_is_valid(&g));
+  g.magic ^= 0x80000000UL;
+  TEST_ASSERT(!power_crash_guard_is_valid(&g));
+
+  /* Unknown high bit rejected even when XOR matches the corrupted word */
+  power_crash_guard_store(&g, 1U, true);
+  g.word |= (1UL << 9);
+  g.word_xor = g.word ^ POWER_CRASH_XOR_KEY;
+  TEST_ASSERT(!power_crash_guard_is_valid(&g));
+
+  power_crash_guard_store(&g, 0U, false);
+  g.word |= (1UL << 31);
+  g.word_xor = g.word ^ POWER_CRASH_XOR_KEY;
+  TEST_ASSERT(!power_crash_guard_is_valid(&g));
+
+  /* Full manual-clear sequence:
+   * 3 consecutive crashes -> lockout; manual clear sets (2, false) -> 1 more
+   * crash immediately re-locks at (3, true); manual clear + clean reboot
+   * resets to (0, false). */
+  memset(&rtc_g, 0, sizeof(rtc_g));
+  memset(&dram_g, 0, sizeof(dram_g));
+
+  for (uint8_t expected = 1U; expected <= 3U; expected++) {
+    power_crash_evaluate_boot(&rtc_g, &dram_g, true, &streak, &lockout);
+    TEST_ASSERT_EQ_INT(streak, expected);
+    TEST_ASSERT_EQ_INT(lockout ? 1 : 0, (expected >= 3U) ? 1 : 0);
+    power_crash_guard_store(&rtc_g, streak, lockout);
+    power_crash_guard_store(&dram_g, streak, lockout);
+  }
+
+  /* Manual clear persists (streak=2, lockout=false) */
+  power_crash_guard_store(&rtc_g, 2U, false);
+  power_crash_guard_store(&dram_g, 2U, false);
+  TEST_ASSERT(power_crash_guard_is_valid(&rtc_g));
+  TEST_ASSERT(power_crash_guard_is_valid(&dram_g));
+
+  /* Next single crash immediately re-triggers lockout */
+  power_crash_evaluate_boot(&rtc_g, &dram_g, true, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 3);
+  TEST_ASSERT(lockout);
+  power_crash_guard_store(&rtc_g, streak, lockout);
+  power_crash_guard_store(&dram_g, streak, lockout);
+
+  /* Manual clear again, followed by clean non-crash reboot -> fully cleared */
+  power_crash_guard_store(&rtc_g, 2U, false);
+  power_crash_guard_store(&dram_g, 2U, false);
+  power_crash_evaluate_boot(&rtc_g, &dram_g, false, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 0);
+  TEST_ASSERT(!lockout);
+}
+
+static void test_debounce_step_edge_cases(void) {
+  uint8_t debounced = 2U;
+  uint8_t candidate = 2U;
+  uint8_t stable = 3U;
+
+  /* NULL pointer safety (any of the 3 inout pointers NULL returns 0) */
+  TEST_ASSERT_EQ_INT(power_debounce_step(1U, 3U, NULL, &candidate, &stable), 0);
+  TEST_ASSERT_EQ_INT(power_debounce_step(1U, 3U, &debounced, NULL, &stable), 0);
+  TEST_ASSERT_EQ_INT(power_debounce_step(1U, 3U, &debounced, &candidate, NULL),
+                     0);
+  TEST_ASSERT_EQ_INT(debounced, 2);
+
+  /* required_samples == 1 transitions immediately on every raw change */
+  debounced = 0U;
+  candidate = 0U;
+  stable = 0U;
+  TEST_ASSERT_EQ_INT(power_debounce_step(2U, 1U, &debounced, &candidate, &stable),
+                     2);
+  TEST_ASSERT_EQ_INT(stable, 1);
+  TEST_ASSERT_EQ_INT(power_debounce_step(3U, 1U, &debounced, &candidate, &stable),
+                     3);
+  TEST_ASSERT_EQ_INT(stable, 1);
+  TEST_ASSERT_EQ_INT(power_debounce_step(0U, 1U, &debounced, &candidate, &stable),
+                     0);
+  TEST_ASSERT_EQ_INT(stable, 1);
+
+  /* required_samples == 0 transitions immediately without underflow/stuck */
+  debounced = 0U;
+  candidate = 0U;
+  stable = 0U;
+  TEST_ASSERT_EQ_INT(power_debounce_step(1U, 0U, &debounced, &candidate, &stable),
+                     1);
+  TEST_ASSERT_EQ_INT(power_debounce_step(1U, 0U, &debounced, &candidate, &stable),
+                     1);
+  TEST_ASSERT_EQ_INT(power_debounce_step(0U, 0U, &debounced, &candidate, &stable),
+                     0);
+
+  /* Saturation: stable_samples clamps at required_samples and never wraps */
+  debounced = 0U;
+  candidate = 0U;
+  stable = 0U;
+  for (int i = 0; i < 300; i++) {
+    (void)power_debounce_step(1U, 3U, &debounced, &candidate, &stable);
+  }
+  TEST_ASSERT_EQ_INT(debounced, 1);
+  TEST_ASSERT_EQ_INT(stable, 3);
+}
+
+static void test_standby_levels_and_rtc_guard_edge_cases(void) {
+  int expected[3] = {-1, -1, -1};
+  const int all_high[3] = {1, 1, 1};
+  const int truthy_high[3] = {2, 5, 1};
+  const int truthy_p2_low[3] = {4, 0, 7};
+  const int all_low[3] = {0, 0, 0};
+  const int p1_low[3] = {0, 1, 1};
+  const int p3_low[3] = {1, 1, 0};
+
+  /* NULL pointer guards */
+  TEST_ASSERT(!power_compute_standby_expected_levels(true, 0U, NULL, all_high,
+                                                     expected));
+  TEST_ASSERT(!power_compute_standby_expected_levels(true, 0U, all_high, NULL,
+                                                     expected));
+  TEST_ASSERT(!power_compute_standby_expected_levels(true, 0U, all_high,
+                                                     all_high, NULL));
+
+  /* AUTO mode rejects any single asserted pin (P1 or P3 as well as P2) */
+  TEST_ASSERT(!power_compute_standby_expected_levels(true, 0U, all_high, p1_low,
+                                                     expected));
+  TEST_ASSERT(!power_compute_standby_expected_levels(true, 0U, all_high, p3_low,
+                                                     expected));
+  TEST_ASSERT(power_compute_standby_expected_levels(true, 0U, all_high,
+                                                    truthy_high, expected));
+  TEST_ASSERT_EQ_INT(expected[0], 1);
+  TEST_ASSERT_EQ_INT(expected[1], 1);
+  TEST_ASSERT_EQ_INT(expected[2], 1);
+
+  /* FORCE_OFF normalizes non-zero truthy pin readings to 1 and handles all-low */
+  TEST_ASSERT(power_compute_standby_expected_levels(false, 2U, truthy_p2_low,
+                                                    truthy_p2_low, expected));
+  TEST_ASSERT_EQ_INT(expected[0], 1);
+  TEST_ASSERT_EQ_INT(expected[1], 0);
+  TEST_ASSERT_EQ_INT(expected[2], 1);
+
+  TEST_ASSERT(power_compute_standby_expected_levels(false, 1U, all_low, all_low,
+                                                    expected));
+  TEST_ASSERT_EQ_INT(expected[0], 0);
+  TEST_ASSERT_EQ_INT(expected[1], 0);
+  TEST_ASSERT_EQ_INT(expected[2], 0);
+
+  TEST_ASSERT(!power_compute_standby_expected_levels(false, 3U, p3_low, all_high,
+                                                     expected));
+
+  /* power_rtc_guard_t NULL & dual-flag edge cases */
+  TEST_ASSERT(!power_rtc_guard_is_valid(NULL));
+  power_rtc_guard_store(NULL, true, true);
+
+  power_rtc_guard_t idle, both;
+  power_rtc_guard_store(&idle, false, false);
+  power_rtc_guard_store(&both, true, true);
+  TEST_ASSERT(power_rtc_guard_is_valid(&both));
+  TEST_ASSERT_EQ_INT((int)both.flags,
+                     (int)(POWER_RTC_FLAG_RELAY_ON | POWER_RTC_FLAG_COOLDOWN));
+
+  TEST_ASSERT(power_boot_cooldown_required(NULL, NULL, false));
+  TEST_ASSERT(!power_boot_cooldown_required(&idle, NULL, false));
+  TEST_ASSERT(!power_boot_cooldown_required(NULL, &idle, false));
+  TEST_ASSERT(power_boot_cooldown_required(&idle, NULL, true));
+  TEST_ASSERT(power_boot_cooldown_required(&both, &idle, false));
+  TEST_ASSERT(power_boot_cooldown_required(&idle, &both, false));
+}
+
 int main(void) {
   RUN_TEST(test_trigger_priority_truth_table);
   RUN_TEST(test_debounce_glitch_rejection_and_1_to_3_fallback);
@@ -476,5 +842,10 @@ int main(void) {
   RUN_TEST(test_wifi_ps_policy_table);
   RUN_TEST(test_crash_lockout_boot_table);
   RUN_TEST(test_trigger_mask_from_levels_and_debounce);
+  RUN_TEST(test_boot_btn_sm_step_lifecycle_and_edges);
+  RUN_TEST(test_vbus_fault_rearm_blanking_edge_cases);
+  RUN_TEST(test_crash_guard_validation_and_manual_clear_sequence);
+  RUN_TEST(test_debounce_step_edge_cases);
+  RUN_TEST(test_standby_levels_and_rtc_guard_edge_cases);
   TEST_MAIN_END("test_power_logic");
 }

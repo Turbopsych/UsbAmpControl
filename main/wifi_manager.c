@@ -1,4 +1,5 @@
 #include "wifi_manager.h"
+#include "boot_btn_logic.h"
 #include "web_security.h"
 #include "wifi_ps_logic.h"
 
@@ -31,10 +32,26 @@
 
 /* NVS storage configuration */
 #define WIFI_NVS_NAMESPACE "wifi_cfg"
+#define WIFI_NVS_KEY_CRED_BLOB "cred_blob"
 #define WIFI_NVS_KEY_SSID "ssid"
 #define WIFI_NVS_KEY_PASS "password"
+#define WIFI_CRED_BLOB_MAGIC 0x57434231UL /* "WCB1" */
+#define WIFI_CRED_BLOB_VERSION 1U
 #define WIFI_NET_NVS_NAMESPACE "net_cfg"
 #define WIFI_NET_NVS_KEY_HOSTNAME "hostname"
+
+typedef struct {
+  uint32_t magic;
+  uint8_t version;
+  uint8_t ssid_len;
+  uint8_t pass_len;
+  uint8_t reserved;
+  char ssid[32];
+  char pass[64];
+} wifi_cred_blob_t;
+
+_Static_assert(sizeof(wifi_cred_blob_t) == 104U,
+               "unexpected wifi_cred_blob_t layout");
 
 /* SoftAP & Captive DNS parameters */
 #define WIFI_AP_SSID_PREFIX "UsbAmpControl-"
@@ -59,8 +76,6 @@
 #define WIFI_RESET_BUTTON_GPIO GPIO_NUM_0
 #define WIFI_WORKER_POLL_MS 100U
 #define WIFI_BTN_DEBOUNCE_POLL_MS 10U
-#define WIFI_BTN_DEBOUNCE_US (50LL * 1000LL) /* 50 ms continuous LOW debounce */
-#define WIFI_RESET_HOLD_US (5000LL * 1000LL) /* 5.0 s continuous hold */
 #define WIFI_STA_LISTEN_INTERVAL 3U
 #define WIFI_CLIENT_ACTIVE_WINDOW_MS 65000U /* Hold MIN_MODEM while UI open */
 
@@ -133,6 +148,7 @@ static bool s_unprov_ap_off = false;
 static bool s_sta_connected = false;
 static bool s_has_saved_creds = false;
 static bool s_active_provision_attempt = false;
+static bool s_provision_sta_applied = false;
 static bool s_pending_nvs_commit = false;
 static bool s_nvs_commit_needed = false;
 static bool s_ignoring_intentional_disc = false;
@@ -233,6 +249,9 @@ static bool validate_credentials(const char *ssid, const char *password) {
 
 static bool load_credentials_from_nvs(char *out_ssid, size_t ssid_sz,
                                       char *out_pass, size_t pass_sz) {
+  if (out_ssid == NULL || ssid_sz == 0U || out_pass == NULL || pass_sz == 0U) {
+    return false;
+  }
   out_ssid[0] = '\0';
   secure_zero_memory(out_pass, pass_sz);
 
@@ -242,6 +261,51 @@ static bool load_credentials_from_nvs(char *out_ssid, size_t ssid_sz,
     return false;
   }
 
+  /* Prefer single atomic credential blob; fall back to legacy ssid/password
+   * string keys only when cred_blob is absent. */
+  wifi_cred_blob_t blob;
+  memset(&blob, 0, sizeof(blob));
+  size_t blob_len = sizeof(blob);
+  err = nvs_get_blob(nvs_hdl, WIFI_NVS_KEY_CRED_BLOB, &blob, &blob_len);
+  if (err == ESP_OK) {
+    nvs_close(nvs_hdl);
+    bool valid =
+        (blob_len == sizeof(blob)) && (blob.magic == WIFI_CRED_BLOB_MAGIC) &&
+        (blob.version == WIFI_CRED_BLOB_VERSION) && (blob.reserved == 0U) &&
+        (blob.ssid_len >= 1U) && (blob.ssid_len <= sizeof(blob.ssid)) &&
+        ((size_t)blob.ssid_len < ssid_sz) &&
+        (blob.pass_len <= sizeof(blob.pass) - 1U) &&
+        ((size_t)blob.pass_len < pass_sz) &&
+        (memchr(blob.ssid, '\0', blob.ssid_len) == NULL) &&
+        (blob.pass_len == 0U ||
+         memchr(blob.pass, '\0', blob.pass_len) == NULL);
+    if (valid) {
+      memcpy(out_ssid, blob.ssid, blob.ssid_len);
+      out_ssid[blob.ssid_len] = '\0';
+      if (blob.pass_len > 0U) {
+        memcpy(out_pass, blob.pass, blob.pass_len);
+      }
+      out_pass[blob.pass_len] = '\0';
+    }
+    secure_zero_memory(&blob, sizeof(blob));
+    if (!valid || !validate_credentials(out_ssid, out_pass)) {
+      ESP_LOGW(TAG, "Corrupt Wi-Fi credential blob in NVS; rejecting.");
+      out_ssid[0] = '\0';
+      secure_zero_memory(out_pass, pass_sz);
+      return false;
+    }
+    return true;
+  }
+  secure_zero_memory(&blob, sizeof(blob));
+  if (err != ESP_ERR_NVS_NOT_FOUND) {
+    ESP_LOGW(TAG,
+             "Failed to read Wi-Fi credential blob from NVS (%s); rejecting.",
+             esp_err_to_name(err));
+    nvs_close(nvs_hdl);
+    return false;
+  }
+
+  /* Backward-compatible fallback to legacy split keys ("ssid" + "password"). */
   size_t ssid_len = ssid_sz;
   err = nvs_get_str(nvs_hdl, WIFI_NVS_KEY_SSID, out_ssid, &ssid_len);
   if (err != ESP_OK || out_ssid[0] == '\0') {
@@ -276,19 +340,45 @@ static bool load_credentials_from_nvs(char *out_ssid, size_t ssid_sz,
 
 static esp_err_t save_credentials_to_nvs(const char *ssid,
                                          const char *password) {
+  const char *safe_pass = (password != NULL) ? password : "";
+  if (!validate_credentials(ssid, safe_pass)) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  size_t ssid_len = strlen(ssid);
+  size_t pass_len = strlen(safe_pass);
+
+  wifi_cred_blob_t blob;
+  memset(&blob, 0, sizeof(blob));
+  blob.magic = WIFI_CRED_BLOB_MAGIC;
+  blob.version = WIFI_CRED_BLOB_VERSION;
+  blob.ssid_len = (uint8_t)ssid_len;
+  blob.pass_len = (uint8_t)pass_len;
+  blob.reserved = 0U;
+  memcpy(blob.ssid, ssid, ssid_len);
+  if (pass_len > 0U) {
+    memcpy(blob.pass, safe_pass, pass_len);
+  }
+
   nvs_handle_t nvs_hdl = 0;
   esp_err_t err = nvs_open(WIFI_NVS_NAMESPACE, NVS_READWRITE, &nvs_hdl);
   if (err != ESP_OK) {
+    secure_zero_memory(&blob, sizeof(blob));
     return err;
   }
 
-  err = nvs_set_str(nvs_hdl, WIFI_NVS_KEY_SSID, ssid);
-  if (err == ESP_OK) {
-    err = nvs_set_str(nvs_hdl, WIFI_NVS_KEY_PASS,
-                      (password != NULL) ? password : "");
-  }
+  err = nvs_set_blob(nvs_hdl, WIFI_NVS_KEY_CRED_BLOB, &blob, sizeof(blob));
+  secure_zero_memory(&blob, sizeof(blob));
   if (err == ESP_OK) {
     err = nvs_commit(nvs_hdl);
+  }
+  if (err == ESP_OK) {
+    /* Best-effort cleanup of legacy split keys after atomic blob commit. */
+    esp_err_t e1 = nvs_erase_key(nvs_hdl, WIFI_NVS_KEY_SSID);
+    esp_err_t e2 = nvs_erase_key(nvs_hdl, WIFI_NVS_KEY_PASS);
+    if (e1 == ESP_OK || e2 == ESP_OK) {
+      (void)nvs_commit(nvs_hdl);
+    }
   }
   nvs_close(nvs_hdl);
   return err;
@@ -303,7 +393,19 @@ static esp_err_t erase_credentials_in_nvs(void) {
   if (err != ESP_OK) {
     return err;
   }
-  err = nvs_erase_all(nvs_hdl);
+  const char *const keys[3] = {
+      WIFI_NVS_KEY_CRED_BLOB,
+      WIFI_NVS_KEY_SSID,
+      WIFI_NVS_KEY_PASS,
+  };
+  err = ESP_OK;
+  for (size_t i = 0U; i < 3U; i++) {
+    esp_err_t erase_err = nvs_erase_key(nvs_hdl, keys[i]);
+    if (erase_err != ESP_OK && erase_err != ESP_ERR_NVS_NOT_FOUND) {
+      err = erase_err;
+      break;
+    }
+  }
   if (err == ESP_OK) {
     err = nvs_commit(nvs_hdl);
   }
@@ -1066,6 +1168,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
         delay_ms = 500U;
       } else {
         s_active_provision_attempt = false;
+        s_provision_sta_applied = false;
         s_pending_nvs_commit = false;
         s_pending_ssid[0] = '\0';
         secure_zero_memory(s_pending_pass, sizeof(s_pending_pass));
@@ -1139,6 +1242,69 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
 
   if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
     const ip_event_got_ip_t *event = (const ip_event_got_ip_t *)event_data;
+    wifi_ap_record_t ap_info;
+    memset(&ap_info, 0, sizeof(ap_info));
+    bool have_ap_info = (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK);
+    char ap_ssid[33] = {0};
+    if (have_ap_info) {
+      memcpy(ap_ssid, ap_info.ssid, 32U);
+      ap_ssid[32] = '\0';
+    }
+
+    bool ignore_stale = false;
+    bool keep_ap_grace = false;
+    bool commit_nvs = false;
+    char ip_copy[16] = {0};
+    size_t ap_len = have_ap_info ? strlen(ap_ssid) : 0U;
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    bool pending_ssid_matches = false;
+    if (s_pending_nvs_commit && s_pending_ssid[0] != '\0') {
+      size_t pend_len = strlen(s_pending_ssid);
+      pending_ssid_matches = have_ap_info && (ap_len == pend_len) &&
+                             (memcmp(ap_ssid, s_pending_ssid, pend_len) == 0);
+    }
+    if (s_active_provision_attempt) {
+      if (!s_provision_sta_applied ||
+          (s_pending_nvs_commit && s_pending_ssid[0] != '\0' &&
+           !pending_ssid_matches)) {
+        ignore_stale = true;
+      }
+    }
+    if (!ignore_stale) {
+      snprintf(s_sta_ip, sizeof(s_sta_ip), IPSTR, IP2STR(&event->ip_info.ip));
+      strlcpy(ip_copy, s_sta_ip, sizeof(ip_copy));
+      if (s_pending_nvs_commit && s_pending_ssid[0] != '\0' &&
+          s_provision_sta_applied && pending_ssid_matches) {
+        strlcpy(s_configured_ssid, s_pending_ssid, sizeof(s_configured_ssid));
+        strlcpy(s_configured_pass, s_pending_pass, sizeof(s_configured_pass));
+        s_has_saved_creds = true;
+        s_pending_nvs_commit = false;
+        s_pending_ssid[0] = '\0';
+        secure_zero_memory(s_pending_pass, sizeof(s_pending_pass));
+        s_nvs_commit_needed = true;
+        commit_nvs = true;
+      }
+      s_last_attempt_ssid[0] = '\0';
+      s_sta_connected = true;
+      s_active_provision_attempt = false;
+      s_provision_sta_applied = false;
+      s_ignoring_intentional_disc = false;
+      s_provision_retries_left = 0;
+      s_retry_delay_ms = WIFI_RECONNECT_INITIAL_MS;
+      s_fail_reason[0] = '\0';
+      s_state = WIFI_ONBOARD_STATE_CONNECTED;
+      keep_ap_grace = s_ap_active;
+    }
+    xSemaphoreGive(s_wifi_mutex);
+
+    if (ignore_stale) {
+      ESP_LOGW(TAG,
+               "Ignoring stale IP_EVENT_STA_GOT_IP during provisioning "
+               "(ap_info=%s).",
+               have_ap_info ? ap_ssid : "unavailable");
+      return;
+    }
+
     if (s_reconnect_timer != NULL) {
       (void)esp_timer_stop(s_reconnect_timer);
     }
@@ -1154,33 +1320,6 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
     if (s_no_ip_timer != NULL) {
       (void)esp_timer_stop(s_no_ip_timer);
     }
-
-    bool keep_ap_grace = false;
-    bool commit_nvs = false;
-    char ip_copy[16] = {0};
-    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-    snprintf(s_sta_ip, sizeof(s_sta_ip), IPSTR, IP2STR(&event->ip_info.ip));
-    strlcpy(ip_copy, s_sta_ip, sizeof(ip_copy));
-    if (s_pending_nvs_commit && s_pending_ssid[0] != '\0') {
-      strlcpy(s_configured_ssid, s_pending_ssid, sizeof(s_configured_ssid));
-      strlcpy(s_configured_pass, s_pending_pass, sizeof(s_configured_pass));
-      s_has_saved_creds = true;
-      s_pending_nvs_commit = false;
-      s_pending_ssid[0] = '\0';
-      secure_zero_memory(s_pending_pass, sizeof(s_pending_pass));
-      s_nvs_commit_needed = true;
-      commit_nvs = true;
-    }
-    s_last_attempt_ssid[0] = '\0';
-    s_sta_connected = true;
-    s_active_provision_attempt = false;
-    s_ignoring_intentional_disc = false;
-    s_provision_retries_left = 0;
-    s_retry_delay_ms = WIFI_RECONNECT_INITIAL_MS;
-    s_fail_reason[0] = '\0';
-    s_state = WIFI_ONBOARD_STATE_CONNECTED;
-    keep_ap_grace = s_ap_active;
-    xSemaphoreGive(s_wifi_mutex);
 
     if (commit_nvs) {
       notify_worker(WIFI_EVT_COMMIT_NVS);
@@ -1284,9 +1423,13 @@ static void execute_credential_reset_hw(void) {
     (void)esp_timer_stop(s_eco_wake_retry_timer);
   }
 
+  bool was_eco = false;
+  bool was_unprov_off = false;
   bool was_radio_stopped = false;
   xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-  was_radio_stopped = s_eco_suspended || s_unprov_ap_off;
+  was_eco = s_eco_suspended;
+  was_unprov_off = s_unprov_ap_off;
+  was_radio_stopped = was_eco || was_unprov_off;
   s_eco_desired = false;
   s_eco_suspended = false;
   s_unprov_ap_off = false;
@@ -1295,7 +1438,29 @@ static void execute_credential_reset_hw(void) {
   xSemaphoreGive(s_wifi_mutex);
 
   if (was_radio_stopped) {
-    (void)esp_wifi_start();
+    esp_err_t start_err = esp_wifi_start();
+    if (start_err != ESP_OK) {
+      ESP_LOGE(TAG,
+               "Credential reset: esp_wifi_start() failed (%s); retrying in "
+               "%u ms.",
+               esp_err_to_name(start_err), (unsigned)WIFI_AP_MODE_RETRY_MS);
+      xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+      s_eco_suspended = was_eco;
+      s_unprov_ap_off = was_unprov_off;
+      s_sta_connected = false;
+      s_sta_ip[0] = '\0';
+      s_state = WIFI_ONBOARD_STATE_IDLE;
+      s_diag_connect_errors++;
+      xSemaphoreGive(s_wifi_mutex);
+      xSemaphoreGive(s_scan_mutex);
+      sync_wifi_pm_and_ps();
+      if (s_reset_defer_timer != NULL) {
+        (void)esp_timer_stop(s_reset_defer_timer);
+        (void)esp_timer_start_once(s_reset_defer_timer,
+                                   (uint64_t)WIFI_AP_MODE_RETRY_MS * 1000ULL);
+      }
+      return;
+    }
     (void)start_mdns_service();
   }
 
@@ -1349,7 +1514,6 @@ static void handle_eco_power_transition(void) {
                        !s_boot_btn_pressed;
       if (still_eligible) {
         s_eco_suspended = true;
-        s_eco_wake_retry_ms = WIFI_RECONNECT_INITIAL_MS;
         s_client_recently_active = false;
         s_sta_connected = false;
         s_sta_ip[0] = '\0';
@@ -1383,9 +1547,45 @@ static void handle_eco_power_transition(void) {
         (void)esp_wifi_disconnect();
         esp_err_t stop_err = esp_wifi_stop();
         if (stop_err != ESP_OK) {
-          ESP_LOGW(TAG, "esp_wifi_stop() for Eco Sleep returned %s",
-                   esp_err_to_name(stop_err));
+          uint32_t retry_ms = WIFI_RECONNECT_INITIAL_MS;
+          bool arm_retry = false;
+          bool need_reconnect = false;
+          xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+          s_eco_suspended = false;
+          s_diag_connect_errors++;
+          if (s_eco_desired && s_has_saved_creds && !s_ap_active &&
+              !s_active_provision_attempt) {
+            retry_ms = s_eco_wake_retry_ms;
+            s_eco_wake_retry_ms =
+                (s_eco_wake_retry_ms * 2U > WIFI_RECONNECT_MAX_MS)
+                    ? WIFI_RECONNECT_MAX_MS
+                    : (s_eco_wake_retry_ms * 2U);
+            arm_retry = true;
+          } else if (s_has_saved_creds && !s_ap_active &&
+                     !s_active_provision_attempt) {
+            s_state = WIFI_ONBOARD_STATE_CONNECTING;
+            s_retry_delay_ms = WIFI_RECONNECT_INITIAL_MS;
+            need_reconnect = true;
+          }
+          xSemaphoreGive(s_wifi_mutex);
+
+          (void)start_mdns_service();
+          sync_no_ip_timer();
+          ESP_LOGW(TAG, "esp_wifi_stop() for Eco Sleep failed (%s); %s",
+                   esp_err_to_name(stop_err),
+                   arm_retry ? "rolled back and retrying with backoff"
+                             : "rolled back");
+          if (arm_retry && s_eco_wake_retry_timer != NULL) {
+            (void)esp_timer_stop(s_eco_wake_retry_timer);
+            (void)esp_timer_start_once(s_eco_wake_retry_timer,
+                                       (uint64_t)retry_ms * 1000ULL);
+          } else if (need_reconnect) {
+            notify_worker(WIFI_EVT_RECONNECT_STA);
+          }
         } else {
+          xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+          s_eco_wake_retry_ms = WIFI_RECONNECT_INITIAL_MS;
+          xSemaphoreGive(s_wifi_mutex);
           ESP_LOGI(TAG, "Wi-Fi & mDNS suspended for Eco Trigger Sleep.");
         }
       }
@@ -1632,56 +1832,6 @@ static void handle_no_ip_restart(void) {
   sync_no_ip_timer();
 }
 
-typedef struct {
-  bool tracking;
-  bool debounced;
-  bool reset_latched;
-  int64_t press_start_us;
-} boot_btn_sm_t;
-
-typedef struct {
-  bool debounced_press_down;
-  bool hold_5s_triggered;
-  bool short_press_release;
-  bool tracking_ended;
-} boot_btn_actions_t;
-
-static boot_btn_actions_t boot_btn_sm_step(boot_btn_sm_t *sm, bool is_low,
-                                           int64_t now_us) {
-  boot_btn_actions_t act = {0};
-  if (is_low) {
-    if (!sm->tracking) {
-      sm->tracking = true;
-      sm->debounced = false;
-      sm->reset_latched = false;
-      sm->press_start_us = now_us;
-    }
-    int64_t held_us = now_us - sm->press_start_us;
-    if (!sm->debounced && held_us >= WIFI_BTN_DEBOUNCE_US) {
-      sm->debounced = true;
-      act.debounced_press_down = true;
-    }
-    if (sm->debounced && !sm->reset_latched && held_us >= WIFI_RESET_HOLD_US) {
-      sm->reset_latched = true;
-      act.hold_5s_triggered = true;
-    }
-  } else {
-    if (sm->tracking) {
-      int64_t held_us = now_us - sm->press_start_us;
-      if (sm->debounced && !sm->reset_latched &&
-          held_us >= WIFI_BTN_DEBOUNCE_US && held_us < WIFI_RESET_HOLD_US) {
-        act.short_press_release = true;
-      }
-      act.tracking_ended = true;
-    }
-    sm->tracking = false;
-    sm->debounced = false;
-    sm->reset_latched = false;
-    sm->press_start_us = 0;
-  }
-  return act;
-}
-
 static void wifi_worker_task(void *arg) {
   (void)arg;
 
@@ -1770,10 +1920,15 @@ static void wifi_worker_task(void *arg) {
       int64_t now_us = esp_timer_get_time();
       boot_btn_actions_t act = boot_btn_sm_step(&boot_sm, false, now_us);
       if (act.tracking_ended) {
+        bool retry_eco = false;
         xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
         s_boot_btn_pressed = false;
+        retry_eco = (s_eco_desired && !s_eco_suspended);
         xSemaphoreGive(s_wifi_mutex);
         sync_wifi_pm_and_ps();
+        if (retry_eco) {
+          notify_worker(WIFI_EVT_SYNC_POWER);
+        }
       }
       if (act.short_press_release && s_boot_btn_cb != NULL) {
         s_boot_btn_cb(WIFI_BOOT_BTN_EVENT_PRESS, s_boot_btn_ctx);
@@ -1859,16 +2014,10 @@ static void wifi_worker_task(void *arg) {
       char pass_copy[64] = {0};
       bool do_provision = false;
       xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-      if (s_active_provision_attempt) {
-        if (s_pending_nvs_commit && s_pending_ssid[0] != '\0') {
-          strlcpy(ssid_copy, s_pending_ssid, sizeof(ssid_copy));
-          strlcpy(pass_copy, s_pending_pass, sizeof(pass_copy));
-          do_provision = true;
-        } else if (s_configured_ssid[0] != '\0') {
-          strlcpy(ssid_copy, s_configured_ssid, sizeof(ssid_copy));
-          strlcpy(pass_copy, s_configured_pass, sizeof(pass_copy));
-          do_provision = true;
-        }
+      if (s_active_provision_attempt &&
+          ((s_pending_nvs_commit && s_pending_ssid[0] != '\0') ||
+           s_configured_ssid[0] != '\0')) {
+        do_provision = true;
       }
       xSemaphoreGive(s_wifi_mutex);
 
@@ -1894,41 +2043,88 @@ static void wifi_worker_task(void *arg) {
         /* Avoid interrupting an in-flight scan */
         if (xSemaphoreTake(s_scan_mutex, pdMS_TO_TICKS(5000)) == pdTRUE) {
           bool was_eco = false;
+          bool still_provisioning = false;
           xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-          was_eco = s_eco_suspended;
-          s_eco_desired = false;
-          s_eco_suspended = false;
-          s_ignoring_intentional_disc = true;
-          xSemaphoreGive(s_wifi_mutex);
-          if (was_eco) {
-            (void)esp_wifi_start();
-            (void)start_mdns_service();
+          if (s_active_provision_attempt) {
+            if (s_pending_nvs_commit && s_pending_ssid[0] != '\0') {
+              strlcpy(ssid_copy, s_pending_ssid, sizeof(ssid_copy));
+              strlcpy(pass_copy, s_pending_pass, sizeof(pass_copy));
+              still_provisioning = true;
+            } else if (s_configured_ssid[0] != '\0') {
+              strlcpy(ssid_copy, s_configured_ssid, sizeof(ssid_copy));
+              strlcpy(pass_copy, s_configured_pass, sizeof(pass_copy));
+              still_provisioning = true;
+            }
           }
-          (void)esp_wifi_disconnect();
+          if (still_provisioning) {
+            was_eco = s_eco_suspended;
+            s_eco_desired = false;
+            s_eco_suspended = false;
+            s_provision_sta_applied = false;
+            s_ignoring_intentional_disc = true;
+          }
+          xSemaphoreGive(s_wifi_mutex);
 
-          esp_err_t cfg_err = apply_sta_config(ssid_copy, pass_copy);
-          secure_zero_memory(pass_copy, sizeof(pass_copy));
-          if (cfg_err == ESP_OK) {
-            esp_err_t conn_err = esp_wifi_connect();
-            if (conn_err != ESP_OK) {
-              ESP_LOGW(TAG, "esp_wifi_connect() returned %s",
-                       esp_err_to_name(conn_err));
+          if (still_provisioning) {
+            esp_err_t start_err = ESP_OK;
+            if (was_eco) {
+              start_err = esp_wifi_start();
+              if (start_err == ESP_OK) {
+                (void)start_mdns_service();
+              } else {
+                ESP_LOGW(TAG, "PROVISION_START: esp_wifi_start() failed (%s).",
+                         esp_err_to_name(start_err));
+              }
+            }
+            esp_err_t disc_err =
+                (start_err == ESP_OK) ? esp_wifi_disconnect() : start_err;
+            esp_err_t cfg_err = (disc_err == ESP_OK)
+                                    ? apply_sta_config(ssid_copy, pass_copy)
+                                    : disc_err;
+            secure_zero_memory(pass_copy, sizeof(pass_copy));
+            if (cfg_err == ESP_OK) {
+              bool should_connect = false;
+              xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+              if (s_active_provision_attempt &&
+                  (!s_pending_nvs_commit ||
+                   strcmp(s_pending_ssid, ssid_copy) == 0)) {
+                s_provision_sta_applied = true;
+                should_connect = true;
+              }
+              xSemaphoreGive(s_wifi_mutex);
+              if (should_connect) {
+                esp_err_t conn_err = esp_wifi_connect();
+                if (conn_err != ESP_OK) {
+                  schedule_connect_error_retry(conn_err, "PROVISION_START");
+                }
+              }
+            } else {
+              bool restore_saved = false;
+              if (s_provision_timer != NULL) {
+                (void)esp_timer_stop(s_provision_timer);
+              }
+              xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+              if (was_eco && start_err != ESP_OK) {
+                s_eco_suspended = true;
+              }
+              s_active_provision_attempt = false;
+              s_provision_sta_applied = false;
+              s_pending_nvs_commit = false;
+              s_pending_ssid[0] = '\0';
+              secure_zero_memory(s_pending_pass, sizeof(s_pending_pass));
+              s_state = WIFI_ONBOARD_STATE_FAILED;
+              restore_saved = s_has_saved_creds && !s_eco_suspended;
+              strlcpy(s_fail_reason,
+                      (disc_err != ESP_OK) ? "Wi-Fi station restart failed"
+                                           : "Invalid Wi-Fi station parameters",
+                      sizeof(s_fail_reason));
+              xSemaphoreGive(s_wifi_mutex);
+              if (restore_saved) {
+                notify_worker(WIFI_EVT_RESTORE_SAVED_STA);
+              }
             }
           } else {
-            bool restore_saved = false;
-            xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-            s_active_provision_attempt = false;
-            s_pending_nvs_commit = false;
-            s_pending_ssid[0] = '\0';
-            secure_zero_memory(s_pending_pass, sizeof(s_pending_pass));
-            s_state = WIFI_ONBOARD_STATE_FAILED;
-            restore_saved = s_has_saved_creds;
-            strlcpy(s_fail_reason, "Invalid Wi-Fi station parameters",
-                    sizeof(s_fail_reason));
-            xSemaphoreGive(s_wifi_mutex);
-            if (restore_saved) {
-              notify_worker(WIFI_EVT_RESTORE_SAVED_STA);
-            }
+            secure_zero_memory(pass_copy, sizeof(pass_copy));
           }
           xSemaphoreGive(s_scan_mutex);
         } else {
@@ -1946,6 +2142,7 @@ static void wifi_worker_task(void *arg) {
       xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
       if (s_active_provision_attempt && !s_sta_connected) {
         s_active_provision_attempt = false;
+        s_provision_sta_applied = false;
         s_provision_retries_left = 0;
         s_pending_nvs_commit = false;
         s_pending_ssid[0] = '\0';
@@ -2344,11 +2541,17 @@ void wifi_manager_notify_client_activity(void) {
   }
   bool need_sync = false;
   if (xSemaphoreTake(s_wifi_mutex, portMAX_DELAY) == pdTRUE) {
+    if (s_eco_suspended || s_unprov_ap_off) {
+      xSemaphoreGive(s_wifi_mutex);
+      return;
+    }
     if (!s_client_recently_active) {
       s_client_recently_active = true;
-      need_sync = !s_eco_suspended && !s_unprov_ap_off && !s_ap_active;
+      need_sync = !s_ap_active;
     }
     xSemaphoreGive(s_wifi_mutex);
+  } else {
+    return;
   }
   (void)esp_timer_stop(s_client_ps_timer);
   (void)esp_timer_start_once(
@@ -2720,6 +2923,7 @@ esp_err_t wifi_manager_save_and_connect(const char *ssid,
   s_fail_reason[0] = '\0';
   s_state = WIFI_ONBOARD_STATE_CONNECTING;
   s_active_provision_attempt = true;
+  s_provision_sta_applied = false;
   s_provision_retries_left = 1U;
   s_retry_delay_ms = WIFI_RECONNECT_INITIAL_MS;
   xSemaphoreGive(s_wifi_mutex);
@@ -2750,6 +2954,7 @@ esp_err_t wifi_manager_reset_credentials(void) {
   s_eco_desired = false;
   s_has_saved_creds = false;
   s_active_provision_attempt = false;
+  s_provision_sta_applied = false;
   s_pending_nvs_commit = false;
   s_nvs_commit_needed = false;
   s_provision_retries_left = 0U;

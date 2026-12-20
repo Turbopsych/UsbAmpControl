@@ -23,7 +23,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command {
 ```
 
 ## Wi-Fi Provisioning (NVS Captive Portal — No `secrets.h` Needed)
-- Wi-Fi credentials are stored in NVS (`"wifi_cfg"` namespace) via the mobile captive-portal onboarding page (`UsbAmpControl-XXXX` SoftAP -> `http://192.168.4.1/setup`, or `http://amp.local/setup`).
+- Wi-Fi credentials are stored in NVS (`"wifi_cfg"` namespace) and provisioned exclusively via the mobile captive-portal onboarding page while the `UsbAmpControl-XXXX` Setup SoftAP is active (`http://192.168.4.1/setup`); once on LAN, `http://amp.local/settings` (also aliased at `/setup`) is for LAN Settings (Device Name, OTA), Webhooks, and Diagnostics with Wi-Fi endpoints locked.
 - No `main/secrets.h` file is required to build.
 - **Public repository warning:** `Turbopsych/UsbAmpControl` is public on GitHub. Never read, stage, or commit any legacy `secrets.h` file, real Wi-Fi credentials, or local LAN IP addresses.
 

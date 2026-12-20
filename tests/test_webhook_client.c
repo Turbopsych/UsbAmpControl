@@ -23,6 +23,9 @@ typedef enum {
   SERVER_MODE_PARTIAL_THEN_STALL,
   SERVER_MODE_CLOSE_IMMEDIATELY,
   SERVER_MODE_GARBAGE_AND_CLOSE,
+  SERVER_MODE_SLOW_DRIP_50MS,
+  SERVER_MODE_FRAGMENTED_204,
+  SERVER_MODE_EXACT_12_EOF,
 } server_mode_t;
 
 typedef struct {
@@ -36,6 +39,13 @@ static int64_t now_ms(void) {
   struct timespec ts;
   TEST_ASSERT(clock_gettime(CLOCK_MONOTONIC, &ts) == 0);
   return ((int64_t)ts.tv_sec * 1000LL) + ((int64_t)ts.tv_nsec / 1000000LL);
+}
+
+static void sleep_ms(uint32_t ms) {
+  struct timespec ts;
+  ts.tv_sec = (time_t)(ms / 1000U);
+  ts.tv_nsec = (long)((ms % 1000U) * 1000000UL);
+  (void)nanosleep(&ts, NULL);
 }
 
 static int create_loopback_socket(bool do_listen, uint16_t *out_port) {
@@ -129,6 +139,36 @@ static void *mock_server_thread(void *arg) {
                         &ctx->received_len);
       const char *garbage = "HELLO WORLD!\r\n";
       (void)send(client_fd, garbage, strlen(garbage), 0);
+      break;
+    }
+    case SERVER_MODE_SLOW_DRIP_50MS: {
+      read_http_request(client_fd, ctx->received, sizeof(ctx->received),
+                        &ctx->received_len);
+      const char *resp = "HTTP/1.1 200 OK\r\n\r\n";
+      size_t resp_len = strlen(resp);
+      for (size_t i = 0U; i < resp_len; i++) {
+        sleep_ms(50U);
+        if (send(client_fd, resp + i, 1U, MSG_NOSIGNAL) <= 0) {
+          break;
+        }
+      }
+      break;
+    }
+    case SERVER_MODE_FRAGMENTED_204: {
+      read_http_request(client_fd, ctx->received, sizeof(ctx->received),
+                        &ctx->received_len);
+      const char *part1 = "HTTP/1.";
+      const char *part2 = "1 204";
+      (void)send(client_fd, part1, strlen(part1), MSG_NOSIGNAL);
+      sleep_ms(20U);
+      (void)send(client_fd, part2, strlen(part2), MSG_NOSIGNAL);
+      break;
+    }
+    case SERVER_MODE_EXACT_12_EOF: {
+      read_http_request(client_fd, ctx->received, sizeof(ctx->received),
+                        &ctx->received_len);
+      const char *exact = "HTTP/1.1 202";
+      (void)send(client_fd, exact, strlen(exact), MSG_NOSIGNAL);
       break;
     }
   }
@@ -241,6 +281,53 @@ static void test_bound_not_listening(void) {
   TEST_ASSERT_EQ_INT(rc, WEBHOOK_CLIENT_ERR_TRANSPORT);
 }
 
+static void test_slow_drip_hits_cumulative_deadline(void) {
+  int64_t elapsed_ms = 0;
+  int rc = run_server_case(SERVER_MODE_SLOW_DRIP_50MS, "/drip", 300U, NULL, 0U,
+                           NULL, 0U, &elapsed_ms);
+  TEST_ASSERT_EQ_INT(rc, WEBHOOK_CLIENT_ERR_TRANSPORT);
+  TEST_ASSERT(elapsed_ms < 2000LL);
+}
+
+static void test_resolve_failure_returns_err_resolve(void) {
+  /* Double-dot empty DNS label passes webhook_http_parse_url() host charset
+   * ([a-z0-9.-]) and is rejected immediately by getaddrinfo() without relying
+   * on external DNS reachability. */
+  int rc = webhook_client_send("http://invalid..host/hook", 1000U);
+  TEST_ASSERT_EQ_INT(rc, WEBHOOK_CLIENT_ERR_RESOLVE);
+}
+
+static void test_invalid_url_returns_err_transport(void) {
+  TEST_ASSERT_EQ_INT(webhook_client_send(NULL, 1000U),
+                     WEBHOOK_CLIENT_ERR_TRANSPORT);
+  TEST_ASSERT_EQ_INT(webhook_client_send("", 1000U),
+                     WEBHOOK_CLIENT_ERR_TRANSPORT);
+  TEST_ASSERT_EQ_INT(webhook_client_send("https://127.0.0.1/hook", 1000U),
+                     WEBHOOK_CLIENT_ERR_TRANSPORT);
+  TEST_ASSERT_EQ_INT(webhook_client_send("http://127.0.0.1/a\r\nb", 1000U),
+                     WEBHOOK_CLIENT_ERR_TRANSPORT);
+}
+
+static void test_fragmented_status_line(void) {
+  int rc = run_server_case(SERVER_MODE_FRAGMENTED_204, "/frag", 2000U, NULL, 0U,
+                           NULL, 0U, NULL);
+  TEST_ASSERT_EQ_INT(rc, 204);
+}
+
+static void test_exact_12_byte_status_and_eof(void) {
+  int rc = run_server_case(SERVER_MODE_EXACT_12_EOF, "/exact12", 2000U, NULL,
+                           0U, NULL, 0U, NULL);
+  TEST_ASSERT_EQ_INT(rc, 202);
+}
+
+static void test_zero_timeout_fails_immediately(void) {
+  int64_t elapsed_ms = 0;
+  int rc = run_server_case(SERVER_MODE_STALL_NO_REPLY, "/zero", 0U, NULL, 0U,
+                           NULL, 0U, &elapsed_ms);
+  TEST_ASSERT_EQ_INT(rc, WEBHOOK_CLIENT_ERR_TRANSPORT);
+  TEST_ASSERT(elapsed_ms < 500LL);
+}
+
 int main(void) {
   signal(SIGPIPE, SIG_IGN);
 
@@ -251,5 +338,11 @@ int main(void) {
   RUN_TEST(test_close_without_sending);
   RUN_TEST(test_garbage_status_and_close);
   RUN_TEST(test_bound_not_listening);
+  RUN_TEST(test_slow_drip_hits_cumulative_deadline);
+  RUN_TEST(test_resolve_failure_returns_err_resolve);
+  RUN_TEST(test_invalid_url_returns_err_transport);
+  RUN_TEST(test_fragmented_status_line);
+  RUN_TEST(test_exact_12_byte_status_and_eof);
+  RUN_TEST(test_zero_timeout_fails_immediately);
   TEST_MAIN_END("webhook_client");
 }
