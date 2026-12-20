@@ -553,6 +553,25 @@
         "via_diameter": 2.0,
         "via_drill": 1.0,
         "wire_width": 10
+      },
+      {
+        "bus_width": 12,
+        "clearance": 0.2,
+        "diff_pair_gap": 0.25,
+        "diff_pair_via_gap": 0.25,
+        "diff_pair_width": 0.2,
+        "line_style": 0,
+        "microvia_diameter": 0.3,
+        "microvia_drill": 0.1,
+        "name": "TRIG_12V",
+        "pcb_color": "rgba(230, 150, 20, 0.902)",
+        "priority": 1,
+        "schematic_color": "rgb(200, 120, 0)",
+        "track_width": 0.4,
+        "tuning_profile": "",
+        "via_diameter": 0.6,
+        "via_drill": 0.3,
+        "wire_width": 6
       }
     ],
     "meta": {
@@ -574,6 +593,33 @@
       ],
       "/AC_N_OUT": [
         "HV_MAINS"
+      ],
+      "/TRIG1_ANODE": [
+        "TRIG_12V"
+      ],
+      "/TRIG1_RTN": [
+        "TRIG_12V"
+      ],
+      "/TRIG1_TIP": [
+        "TRIG_12V"
+      ],
+      "/TRIG2_ANODE": [
+        "TRIG_12V"
+      ],
+      "/TRIG2_RTN": [
+        "TRIG_12V"
+      ],
+      "/TRIG2_TIP": [
+        "TRIG_12V"
+      ],
+      "/TRIG3_ANODE": [
+        "TRIG_12V"
+      ],
+      "/TRIG3_RTN": [
+        "TRIG_12V"
+      ],
+      "/TRIG3_TIP": [
+        "TRIG_12V"
       ],
       "AC_L_FUSED": [
         "HV_MAINS"
@@ -599,6 +645,18 @@
       {
         "netclass": "HV_MAINS",
         "pattern": "unconnected-(K1-Pad22)"
+      },
+      {
+        "netclass": "TRIG_12V",
+        "pattern": "unconnected-(J8-*)"
+      },
+      {
+        "netclass": "TRIG_12V",
+        "pattern": "unconnected-(J9-*)"
+      },
+      {
+        "netclass": "TRIG_12V",
+        "pattern": "unconnected-(J10-*)"
       }
     ]
   },

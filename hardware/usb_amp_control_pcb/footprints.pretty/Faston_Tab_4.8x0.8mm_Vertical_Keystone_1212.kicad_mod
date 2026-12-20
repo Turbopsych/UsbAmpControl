@@ -8,7 +8,7 @@
 	(property "Reference" "REF**"
 		(at 0 -3.5 0)
 		(layer "F.SilkS")
-		(uuid "c1b2c3d4-0001-4000-8000-000000000001")
+		(uuid "41518db3-0fb5-444c-b994-e911d928e5cb")
 		(effects
 			(font
 				(size 1 1)
@@ -19,7 +19,7 @@
 	(property "Value" "Faston_Tab_4.8x0.8mm_Vertical_Keystone_1212"
 		(at 0 3.5 0)
 		(layer "F.Fab")
-		(uuid "c1b2c3d4-0002-4000-8000-000000000002")
+		(uuid "df4af42d-18da-4331-befb-cd2759ee01a8")
 		(effects
 			(font
 				(size 1 1)
@@ -32,7 +32,7 @@
 		(unlocked yes)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "c1b2c3d4-0003-4000-8000-000000000003")
+		(uuid "63b82471-af17-42dc-b265-1f19f6428d5c")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -45,7 +45,7 @@
 		(unlocked yes)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "c1b2c3d4-0004-4000-8000-000000000004")
+		(uuid "4ee90d34-19c5-4f79-9615-39d3e5ca5aba")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -56,26 +56,15 @@
 	(attr through_hole)
 	(duplicate_pad_numbers_are_jumpers no)
 	(fp_rect
-		(start -4.4 -2.0)
-		(end 4.4 2.0)
+		(start -4.4 -2)
+		(end 4.4 2)
 		(stroke
 			(width 0.15)
 			(type solid)
 		)
 		(fill no)
 		(layer "F.SilkS")
-		(uuid "c1b2c3d4-0005-4000-8000-000000000005")
-	)
-	(fp_rect
-		(start -2.375 -0.405)
-		(end 2.375 0.405)
-		(stroke
-			(width 0.12)
-			(type solid)
-		)
-		(fill no)
-		(layer "F.Fab")
-		(uuid "c1b2c3d4-0006-4000-8000-000000000006")
+		(uuid "6c34147e-169a-433b-b271-22dd8b946235")
 	)
 	(fp_rect
 		(start -4.7 -2.3)
@@ -86,12 +75,23 @@
 		)
 		(fill no)
 		(layer "F.CrtYd")
-		(uuid "c1b2c3d4-0007-4000-8000-000000000007")
+		(uuid "cf49b49f-f41a-46f0-97c6-5e634099bba9")
+	)
+	(fp_rect
+		(start -2.375 -0.405)
+		(end 2.375 0.405)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(fill no)
+		(layer "F.Fab")
+		(uuid "178cbf0b-8067-4243-a852-641ddb792d09")
 	)
 	(fp_text user "${REFERENCE}"
 		(at 0 0 0)
 		(layer "F.Fab")
-		(uuid "c1b2c3d4-0008-4000-8000-000000000008")
+		(uuid "7e20f63b-7cf6-4ad4-9f2a-1616e7d904e1")
 		(effects
 			(font
 				(size 0.8 0.8)
@@ -101,21 +101,23 @@
 	)
 	(pad "1" thru_hole roundrect
 		(at -2.54 0)
-		(size 3.0 3.0)
+		(size 3 3)
 		(drill 1.4)
 		(layers "*.Cu" "*.Mask")
-		(remove_unused_layers no)
+		(remove_unused_layers yes)
+		(keep_end_layers yes)
 		(roundrect_rratio 0.15)
-		(uuid "c1b2c3d4-0009-4000-8000-000000000009")
+		(uuid "d6cb5f6f-e2f6-4056-b4d8-e37ee6e66f25")
 	)
 	(pad "1" thru_hole roundrect
 		(at 2.54 0)
-		(size 3.0 3.0)
+		(size 3 3)
 		(drill 1.4)
 		(layers "*.Cu" "*.Mask")
-		(remove_unused_layers no)
+		(remove_unused_layers yes)
+		(keep_end_layers yes)
 		(roundrect_rratio 0.15)
-		(uuid "c1b2c3d4-0010-4000-8000-000000000010")
+		(uuid "efd8ddf4-a6bd-4316-a5e3-8c9937681c24")
 	)
 	(embedded_fonts no)
 	(model "${KIPRJMOD}/3dmodels/Faston_Tab_4.8x0.8mm_Vertical_Keystone_1212.step"

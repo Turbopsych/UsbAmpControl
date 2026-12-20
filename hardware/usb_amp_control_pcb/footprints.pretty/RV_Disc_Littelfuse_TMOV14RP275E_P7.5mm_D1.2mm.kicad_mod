@@ -8,7 +8,7 @@
 	(property "Reference" "REF**"
 		(at 0 -5.9 0)
 		(layer "F.SilkS")
-		(uuid "14275000-0001-4000-8000-000000000001")
+		(uuid "3acd48b2-20d3-450b-987b-95b850f7a401")
 		(effects
 			(font
 				(size 1 1)
@@ -19,7 +19,7 @@
 	(property "Value" "TMOV14RP275E"
 		(at 0 5.9 0)
 		(layer "F.Fab")
-		(uuid "14275000-0002-4000-8000-000000000002")
+		(uuid "e88c3b35-40ea-45f7-b4b8-a53aa035feee")
 		(effects
 			(font
 				(size 1 1)
@@ -32,7 +32,7 @@
 		(unlocked yes)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "14275000-0003-4000-8000-000000000003")
+		(uuid "4a3072aa-3b6e-4014-aa87-5feef82082bb")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -45,7 +45,7 @@
 		(unlocked yes)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "14275000-0004-4000-8000-000000000004")
+		(uuid "38a3e7d3-db07-493f-9734-d4e4deeb5143")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -56,17 +56,6 @@
 	(attr through_hole exclude_from_pos_files)
 	(duplicate_pad_numbers_are_jumpers no)
 	(fp_rect
-		(start -8.5 -4.75)
-		(end 8.5 4.75)
-		(stroke
-			(width 0.1)
-			(type solid)
-		)
-		(fill no)
-		(layer "F.Fab")
-		(uuid "14275000-0010-4000-8000-000000000010")
-	)
-	(fp_rect
 		(start -8.65 -4.9)
 		(end 8.65 4.9)
 		(stroke
@@ -75,7 +64,7 @@
 		)
 		(fill no)
 		(layer "F.SilkS")
-		(uuid "14275000-0011-4000-8000-000000000011")
+		(uuid "09d3fdfc-af31-4d8d-a801-636c17ede544")
 	)
 	(fp_rect
 		(start -8.9 -5.15)
@@ -86,12 +75,23 @@
 		)
 		(fill no)
 		(layer "F.CrtYd")
-		(uuid "14275000-0012-4000-8000-000000000012")
+		(uuid "993f4505-ecbb-4c9a-8d8d-1edea69e80b8")
+	)
+	(fp_rect
+		(start -8.5 -4.75)
+		(end 8.5 4.75)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(fill no)
+		(layer "F.Fab")
+		(uuid "d6ec5a3c-65c4-4a1b-b9a5-ab355ddddcf7")
 	)
 	(fp_text user "${REFERENCE}"
 		(at 0 -2.6 0)
 		(layer "F.Fab")
-		(uuid "14275000-0013-4000-8000-000000000013")
+		(uuid "49f4b3e5-88f5-48c0-a96f-9c17461d1f53")
 		(effects
 			(font
 				(size 1 1)
@@ -104,16 +104,18 @@
 		(size 2.4 2.4)
 		(drill 1.2)
 		(layers "*.Cu" "*.Mask")
-		(remove_unused_layers no)
-		(uuid "14275000-0021-4000-8000-000000000021")
+		(remove_unused_layers yes)
+		(keep_end_layers yes)
+		(uuid "4433f7e1-74f2-493a-b453-f43a7966fbf1")
 	)
 	(pad "2" thru_hole circle
 		(at 3.75 0)
 		(size 2.4 2.4)
 		(drill 1.2)
 		(layers "*.Cu" "*.Mask")
-		(remove_unused_layers no)
-		(uuid "14275000-0022-4000-8000-000000000022")
+		(remove_unused_layers yes)
+		(keep_end_layers yes)
+		(uuid "499c5668-fa98-4491-8e05-b2f6acb1a560")
 	)
 	(embedded_fonts no)
 	(model "${KIPRJMOD}/3dmodels/RV_Disc_Littelfuse_TMOV14RP275E.step"
