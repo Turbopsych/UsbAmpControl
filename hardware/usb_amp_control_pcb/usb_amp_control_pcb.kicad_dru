@@ -1,7 +1,7 @@
 (version 1)
 
 (rule "mains_to_selv_clearance"
-  (condition "A.NetClass == 'HV_MAINS' && !B.hasNetclass('HV_MAINS') && B.Pad_Type != 'NPTH, mechanical'")
+  (condition "A.NetClass == 'HV_MAINS' && !B.hasNetclass('HV_MAINS') && (B.Type != 'Pad' || B.Pad_Type != 'NPTH, mechanical')")
   (constraint clearance (min 6.5mm)))
 
 (rule "mains_to_netless_pad"
@@ -9,7 +9,7 @@
   (constraint physical_clearance (min 6.5mm)))
 
 (rule "mains_to_selv_creepage"
-  (condition "A.NetClass == 'HV_MAINS' && !B.hasNetclass('HV_MAINS') && B.Pad_Type != 'NPTH, mechanical'")
+  (condition "A.NetClass == 'HV_MAINS' && !B.hasNetclass('HV_MAINS') && (B.Type != 'Pad' || B.Pad_Type != 'NPTH, mechanical')")
   (constraint creepage (min 8mm)))
 
 (rule "hv_internal_clearance"
