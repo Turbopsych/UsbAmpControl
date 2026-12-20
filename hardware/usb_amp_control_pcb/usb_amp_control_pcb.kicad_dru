@@ -1,18 +1,33 @@
 (version 1)
 
 (rule "mains_to_selv_clearance"
-  (condition "A.NetClass == 'HV_MAINS' && B.NetClass != 'HV_MAINS'")
+  (condition "A.NetClass == 'HV_MAINS' && !B.hasNetclass('HV_MAINS') && B.Pad_Type != 'NPTH, mechanical'")
   (constraint clearance (min 6.5mm)))
 
+(rule "mains_to_netless_pad"
+  (condition "A.NetClass == 'HV_MAINS' && B.Type == 'Pad' && B.NetName == '' && B.Pad_Type != 'NPTH, mechanical'")
+  (constraint physical_clearance (min 6.5mm)))
+
 (rule "mains_to_selv_creepage"
-  (condition "A.NetClass == 'HV_MAINS' && B.NetClass != 'HV_MAINS'")
+  (condition "A.NetClass == 'HV_MAINS' && !B.hasNetclass('HV_MAINS') && B.Pad_Type != 'NPTH, mechanical'")
   (constraint creepage (min 8mm)))
 
+(rule "hv_internal_clearance"
+  (condition "A.NetClass == 'HV_MAINS' && B.NetClass == 'HV_MAINS'")
+  (constraint clearance (min 2.5mm)))
+
+(rule "hv_edge"
+  (condition "A.NetClass == 'HV_MAINS'")
+  (constraint edge_clearance (min 3mm)))
+
 (rule "trigger_to_selv_clearance"
-  (condition "A.NetClass == 'TRIG_12V' && B.NetClass != 'TRIG_12V'")
+  (condition "A.NetClass == 'TRIG_12V' && !B.hasNetclass('TRIG_12V')")
   (constraint clearance (min 7.7mm)))
+
+(rule "trigger_to_netless_pad"
+  (condition "A.NetClass == 'TRIG_12V' && B.Type == 'Pad' && B.NetName == '' && B.Pad_Type != 'NPTH, mechanical'")
+  (constraint physical_clearance (min 7.7mm)))
 
 (rule "mains_to_npth"
   (condition "A.NetClass == 'HV_MAINS' && B.Pad_Type == 'NPTH, mechanical'")
-  (constraint hole_clearance (min 3mm)))
-
+  (constraint hole_clearance (min 4.6mm)))
