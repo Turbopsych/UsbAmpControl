@@ -347,7 +347,7 @@
 		(uuid "eaf3d279-f330-4b21-9235-625a03f54d7e")
 	)
 	(embedded_fonts no)
-	(model "${KICAD10_3DMODEL_DIR}/Relay_THT.3dshapes/Relay_DPDT_Omron_G2RL-2.step"
+	(model "${KICAD10_3DMODEL_DIR}/Relay_THT.3dshapes/Relay_DPDT_Omron_G2RL.step"
 		(offset
 			(xyz 0 0 0)
 		)
@@ -355,7 +355,7 @@
 			(xyz 1 1 1)
 		)
 		(rotate
-			(xyz 0 0 0)
+			(xyz 0 0 90)
 		)
 	)
 )
