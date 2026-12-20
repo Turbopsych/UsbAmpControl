@@ -11,3 +11,8 @@
 (rule "trigger_to_selv_clearance"
   (condition "A.NetClass == 'TRIG_12V' && B.NetClass != 'TRIG_12V'")
   (constraint clearance (min 7.7mm)))
+
+(rule "mains_to_npth"
+  (condition "A.NetClass == 'HV_MAINS' && B.Pad_Type == 'NPTH, mechanical'")
+  (constraint hole_clearance (min 3mm)))
+
