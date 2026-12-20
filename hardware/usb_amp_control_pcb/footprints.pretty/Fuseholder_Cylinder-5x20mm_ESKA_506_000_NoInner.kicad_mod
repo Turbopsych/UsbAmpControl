@@ -1,0 +1,239 @@
+(footprint "Fuseholder_Cylinder-5x20mm_ESKA_506_000_NoInner"
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(layer "F.Cu")
+	(descr "Fuseholder horizontal 5x20mm, 250V AC, 6.3A VDE, 22.6mm pitch, ESKA 506.000 / Stelvio-Kontek PTF78 (inner annular rings stripped)")
+	(tags "Fuseholder horizontal 5x20 ESKA 506.000 PTF78")
+	(property "Reference" "REF**"
+		(at 11.3 -6 0)
+		(layer "F.SilkS")
+		(uuid "a1f50600-0001-4000-8000-000000000001")
+		(effects
+			(font
+				(size 0.8 0.8)
+				(thickness 0.12)
+			)
+		)
+	)
+	(property "Value" "Fuseholder_Cylinder-5x20mm_ESKA_506_000_NoInner"
+		(at 11.3 6 0)
+		(layer "F.Fab")
+		(uuid "a1f50600-0001-4000-8000-000000000002")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Datasheet" ""
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "a1f50600-0001-4000-8000-000000000003")
+		(effects
+			(font
+				(size 1.27 1.27)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Description" ""
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "a1f50600-0001-4000-8000-000000000004")
+		(effects
+			(font
+				(size 1.27 1.27)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr through_hole)
+	(duplicate_pad_numbers_are_jumpers no)
+	(fp_line
+		(start -1.0 -4.8)
+		(end 23.6 -4.8)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "a1f50600-0001-4000-8000-000000000010")
+	)
+	(fp_line
+		(start -1.0 4.8)
+		(end 23.6 4.8)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "a1f50600-0001-4000-8000-000000000011")
+	)
+	(fp_line
+		(start -1.0 -4.8)
+		(end -1.0 -1.9)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "a1f50600-0001-4000-8000-000000000012")
+	)
+	(fp_line
+		(start -1.0 1.9)
+		(end -1.0 4.8)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "a1f50600-0001-4000-8000-000000000013")
+	)
+	(fp_line
+		(start 23.6 -4.8)
+		(end 23.6 -1.9)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "a1f50600-0001-4000-8000-000000000014")
+	)
+	(fp_line
+		(start 23.6 1.9)
+		(end 23.6 4.8)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "a1f50600-0001-4000-8000-000000000015")
+	)
+	(fp_line
+		(start -1.75 -4.95)
+		(end 24.35 -4.95)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "a1f50600-0001-4000-8000-000000000020")
+	)
+	(fp_line
+		(start 24.35 -4.95)
+		(end 24.35 4.95)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "a1f50600-0001-4000-8000-000000000021")
+	)
+	(fp_line
+		(start 24.35 4.95)
+		(end -1.75 4.95)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "a1f50600-0001-4000-8000-000000000022")
+	)
+	(fp_line
+		(start -1.75 4.95)
+		(end -1.75 -4.95)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "a1f50600-0001-4000-8000-000000000023")
+	)
+	(fp_line
+		(start -0.9 -4.7)
+		(end 23.5 -4.7)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "a1f50600-0001-4000-8000-000000000030")
+	)
+	(fp_line
+		(start 23.5 -4.7)
+		(end 23.5 4.7)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "a1f50600-0001-4000-8000-000000000031")
+	)
+	(fp_line
+		(start 23.5 4.7)
+		(end -0.9 4.7)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "a1f50600-0001-4000-8000-000000000032")
+	)
+	(fp_line
+		(start -0.9 4.7)
+		(end -0.9 -4.7)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "a1f50600-0001-4000-8000-000000000033")
+	)
+	(fp_text user "${REFERENCE}"
+		(at 11.3 0 0)
+		(layer "F.Fab")
+		(uuid "a1f50600-0001-4000-8000-000000000034")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(pad "1" thru_hole circle
+		(at 0 0)
+		(size 3 3)
+		(drill 1.5)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers yes)
+		(keep_end_layers yes)
+		(uuid "a1f50600-0001-4000-8000-000000000041")
+	)
+	(pad "2" thru_hole circle
+		(at 22.6 0)
+		(size 3 3)
+		(drill 1.5)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers yes)
+		(keep_end_layers yes)
+		(uuid "a1f50600-0001-4000-8000-000000000042")
+	)
+	(embedded_fonts no)
+	(model "${KICAD10_3DMODEL_DIR}/Fuse.3dshapes/Fuseholder_Cylinder-5x20mm_Stelvio-Kontek_PTF78_Horizontal_Open.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
+)
