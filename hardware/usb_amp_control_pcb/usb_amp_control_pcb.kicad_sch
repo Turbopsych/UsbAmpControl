@@ -10,7 +10,7 @@
 		(rev "2.4")
 		(company "UsbAmpControl (ESP32-S3-WROOM-1-N16R8 Hypex Fusion Controller)")
 		(comment 1 "4-Layer 100x72mm (JLC04161H-7628) Single-Sided F.Cu Economic JLCPCB SMT + THT")
-		(comment 2 "230V AC-SELV: >= 10.70 mm Air / >= 10.75 mm Creepage + Dual 2.0 mm Slots (IEC 62368-1)")
+		(comment 2 "230V AC-SELV: >= 9.10 mm Air & Creepage (10.70 mm K1/PS1) + Dual 2.0 mm Slots (IEC 62368-1)")
 	)
 	(lib_symbols
 		(symbol "usb_amp_control_local:Conn_01x01"
@@ -6048,7 +6048,7 @@
 		)
 		(uuid "373866c6-b0d8-5b22-8908-79de66e0b0c8")
 	)
-	(text "SAFETY: TRU COMPONENTS TC-10088388 fused C14/C13 inlet+outlet (T6.3AH250V, internal PE bridge) + 4.8x0.8mm Faston tabs.\nF1 (ESKA 506.000 + 5x20mm T1AH250V, 1500A HBC) protects Mean Well IRM-03-5 (5V/600mA SELV) + TMOV14RP275E. K1 (G2RL-2-ASI-DC5, AgSnIn)\nswitches BOTH L & N (>= 10.70 mm air / >= 10.75 mm creepage + dual 2.0 mm slots; inner layers copper-free on HV/Trigger). Non-conductive enclosure."
+	(text "SAFETY: TRU COMPONENTS TC-10088388 fused C14/C13 inlet+outlet (T6.3AH250V, internal PE bridge) + 4.8x0.8mm Faston tabs.\nF1 (ESKA 506.000 + 5x20mm T1AH250V, 1500A HBC) protects Mean Well IRM-03-5 (5V/600mA SELV) + TMOV14RP275E. K1 (G2RL-2-ASI-DC5, AgSnIn)\nswitches BOTH L & N (>= 9.10 mm air & creepage, 10.70 mm at K1/PS1 + dual 2.0 mm slots; inner layers copper-free on HV/Trigger). Non-conductive enclosure."
 		(exclude_from_sim no)
 		(at 17.78 96.52 0)
 		(effects
@@ -13912,7 +13912,7 @@
 				)
 			)
 		)
-		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+		(property "Footprint" "usb_amp_control_local:MountingHole_3.2mm_M3_Hardware"
 			(at 208.28 185.42 0)
 			(hide yes)
 			(effects
@@ -13964,7 +13964,7 @@
 				)
 			)
 		)
-		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+		(property "Footprint" "usb_amp_control_local:MountingHole_3.2mm_M3_Hardware"
 			(at 226.06 185.42 0)
 			(hide yes)
 			(effects
@@ -14016,7 +14016,7 @@
 				)
 			)
 		)
-		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+		(property "Footprint" "usb_amp_control_local:MountingHole_3.2mm_M3_Hardware"
 			(at 243.84 185.42 0)
 			(hide yes)
 			(effects
@@ -14068,7 +14068,7 @@
 				)
 			)
 		)
-		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+		(property "Footprint" "usb_amp_control_local:MountingHole_3.2mm_M3_Hardware"
 			(at 261.62 185.42 0)
 			(hide yes)
 			(effects
