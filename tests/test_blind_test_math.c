@@ -4,6 +4,8 @@
 static void test_abx_binomial_p_values(void) {
   /* Degenerate / boundary cases */
   TEST_ASSERT_NEAR(blind_test_compute_abx_p_value(0U, 0U), 1.0, 1e-12);
+  TEST_ASSERT_NEAR(blind_test_compute_abx_p_value(0U, 1U), 0.0, 1e-12);
+  TEST_ASSERT_NEAR(blind_test_compute_abx_p_value(0U, 5U), 0.0, 1e-12);
   TEST_ASSERT_NEAR(blind_test_compute_abx_p_value(10U, 0U), 1.0, 1e-12);
   TEST_ASSERT_NEAR(blind_test_compute_abx_p_value(5U, 6U), 0.0, 1e-12);
 
@@ -34,6 +36,14 @@ static void test_abx_binomial_p_values(void) {
   }
   TEST_ASSERT_NEAR(blind_test_compute_abx_p_value(100U, 50U), 0.539794618693,
                    1e-9);
+
+  /* UINT16_MAX termination & numerical stability (no uint16_t loop wrap) */
+  double p_max_all = blind_test_compute_abx_p_value(UINT16_MAX, UINT16_MAX);
+  TEST_ASSERT(isfinite(p_max_all) && p_max_all >= 0.0 && p_max_all < 1e-12);
+  double p_max_mid = blind_test_compute_abx_p_value(UINT16_MAX, 32768U);
+  TEST_ASSERT(isfinite(p_max_mid));
+  TEST_ASSERT_NEAR(p_max_mid, 0.5, 1e-7);
+  TEST_ASSERT_NEAR(blind_test_compute_abx_p_value(UINT16_MAX, 1U), 1.0, 1e-9);
 }
 
 static void test_balanced_ab_run_length_cap(void) {

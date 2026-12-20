@@ -169,10 +169,13 @@ static void add_stack_margins(cJSON *root) {
     return;
   }
 
+  /* Omit ephemeral tasks such as "mdns" (deleted/recreated across Eco Sleep
+   * via mdns_free()) so unsynchronized xTaskGetHandle() + HWM queries cannot
+   * race with task deletion. */
   static const char *const k_task_names[] = {
       "main",   "trigger_monitor", "usb_host", "usb_driver", "wifi_mgr",
       "blind_test", "httpd",       "sys_evt",  "esp_timer",  "tiT",
-      "wifi",   "mdns",            "liveness", "webhook",
+      "wifi",   "liveness",        "webhook",
   };
 
   TaskHandle_t self_hdl = xTaskGetCurrentTaskHandle();
@@ -335,9 +338,10 @@ cJSON *diag_build_json(bool include_pm) {
             }
           }
 
-          char sha_buf[APP_ELF_SHA256_SZ + 1];
-          memcpy(sha_buf, summary->app_elf_sha256, APP_ELF_SHA256_SZ);
-          sha_buf[APP_ELF_SHA256_SZ] = '\0';
+          char sha_buf[sizeof(summary->app_elf_sha256) + 1];
+          utf8_sanitize_bytes((const uint8_t *)summary->app_elf_sha256,
+                              sizeof(summary->app_elf_sha256), sha_buf,
+                              sizeof(sha_buf));
           cJSON_AddStringToObject(coredump, "app_sha256", sha_buf);
         }
         free(summary);

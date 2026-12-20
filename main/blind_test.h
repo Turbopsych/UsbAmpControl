@@ -143,7 +143,8 @@ esp_err_t blind_test_abx_submit_guess(bool guess_is_a);
 esp_err_t blind_test_stop(void);
 
 /**
- * @brief Clear finished test results while remaining in the blind test setup view.
+ * @brief Clear finished test results and return server state to idle
+ *        (BLIND_TEST_MODE_NONE); the initiating client remains on setup view.
  */
 esp_err_t blind_test_reset(void);
 

@@ -73,6 +73,10 @@ static const gpio_num_t k_trigger_pins[3] = {
 
 static SemaphoreHandle_t s_power_mutex = NULL;
 static StaticSemaphore_t s_power_mutex_buf;
+/* Serializes NVS persistence separately from leaf s_power_mutex (lock order:
+ * s_power_nvs_mutex -> s_power_mutex; s_power_mutex is never held across NVS). */
+static SemaphoreHandle_t s_power_nvs_mutex = NULL;
+static StaticSemaphore_t s_power_nvs_mutex_buf;
 static TaskHandle_t s_trigger_task_hdl = NULL;
 static _Atomic uint32_t s_liveness_count = 0U;
 static gpio_glitch_filter_handle_t s_glitch_filters[3] = {NULL, NULL, NULL};
@@ -410,6 +414,7 @@ static bool energize_relay(int64_t now, bool *relay_on,
       xSemaphoreGive(s_power_mutex);
       return false;
     }
+    set_persisted_power_guard(true, false);
     s_vbus_fault_latched = false;
     s_vbus_host_inhibit = false;
     s_vbus_stagger_ready = false;
@@ -419,9 +424,7 @@ static bool energize_relay(int64_t now, bool *relay_on,
     s_relay_cycles++;
     xSemaphoreGive(s_power_mutex);
   } else {
-    set_vbus_en_level(false);
-    set_relay_level(true);
-    s_relay_cycles++;
+    return false;
   }
 
   set_active_pm_locks(true);
@@ -433,7 +436,6 @@ static bool energize_relay(int64_t now, bool *relay_on,
   *usb_wait_active = true;
   *usb_wait_end_ms = now + (int64_t)USB_CONNECT_TIMEOUT_MS;
   *usb_timeout_logged = false;
-  set_persisted_power_guard(true, false);
   return true;
 }
 
@@ -1110,6 +1112,10 @@ esp_err_t power_control_init(power_state_change_cb_t on_change, void *cb_ctx) {
   if (s_power_mutex == NULL) {
     return ESP_ERR_NO_MEM;
   }
+  s_power_nvs_mutex = xSemaphoreCreateMutexStatic(&s_power_nvs_mutex_buf);
+  if (s_power_nvs_mutex == NULL) {
+    return ESP_ERR_NO_MEM;
+  }
   s_on_change_cb = on_change;
   s_on_change_ctx = cb_ctx;
 
@@ -1173,10 +1179,22 @@ esp_err_t power_control_set_mode(power_mode_t mode) {
     notify_power_changed();
   }
   if (changed) {
-    esp_err_t err = save_power_mode_to_nvs(mode);
-    if (err != ESP_OK) {
-      ESP_LOGW(TAG, "Failed to persist power mode %d in NVS: %s", (int)mode,
-               esp_err_to_name(err));
+    if (s_power_nvs_mutex != NULL &&
+        xSemaphoreTake(s_power_nvs_mutex, portMAX_DELAY) == pdTRUE) {
+      power_mode_t mode_to_persist = mode;
+      if (s_power_mutex != NULL &&
+          xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
+        mode_to_persist = s_status.mode;
+        xSemaphoreGive(s_power_mutex);
+      }
+      esp_err_t err = save_power_mode_to_nvs(mode_to_persist);
+      xSemaphoreGive(s_power_nvs_mutex);
+      if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to persist power mode %d in NVS: %s",
+                 (int)mode_to_persist, esp_err_to_name(err));
+      }
+    } else {
+      ESP_LOGW(TAG, "Failed to serialize power mode NVS persistence.");
     }
   }
   return ESP_OK;

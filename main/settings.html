@@ -3043,10 +3043,12 @@
                         })
                         .then((data) => {
                             clearTimeout(timer);
-                            if (this.fetchCtrl === ctrl) {
+                            const isCurrent = this.fetchCtrl === ctrl;
+                            if (isCurrent) {
                                 this.fetchCtrl = null;
                                 this.fetchAbortTimer = null;
                             }
+                            if (!isCurrent) return;
                             this.renderWebhooks(data, Boolean(preserveDirty));
                         })
                         .catch((err) => {
@@ -3113,9 +3115,11 @@
                         )
                         .then(({ ok, status, body }) => {
                             clearTimeout(timer);
-                            if (this.pendingActions.get(actionKey) === entry) {
+                            const isCurrent = this.pendingActions.get(actionKey) === entry;
+                            if (isCurrent) {
                                 this.pendingActions.delete(actionKey);
                             }
+                            if (!isCurrent) return;
                             if (!ok || !body || !body.ok) {
                                 const msg =
                                     body && typeof body.error === 'string' && body.error
@@ -3132,10 +3136,11 @@
                         })
                         .catch((err) => {
                             clearTimeout(timer);
-                            if (this.pendingActions.get(actionKey) === entry) {
+                            const isCurrent = this.pendingActions.get(actionKey) === entry;
+                            if (isCurrent) {
                                 this.pendingActions.delete(actionKey);
                             }
-                            if (activeTab !== 'webhooks') return;
+                            if (!isCurrent || activeTab !== 'webhooks') return;
                             const msg =
                                 err && err.name === 'AbortError'
                                     ? 'Save timed out.'
@@ -3186,9 +3191,11 @@
                         )
                         .then(({ ok, status, body }) => {
                             clearTimeout(timer);
-                            if (this.pendingActions.get(actionKey) === entry) {
+                            const isCurrent = this.pendingActions.get(actionKey) === entry;
+                            if (isCurrent) {
                                 this.pendingActions.delete(actionKey);
                             }
+                            if (!isCurrent) return;
                             if (!ok || !body || !body.ok) {
                                 const msg =
                                     body && typeof body.error === 'string' && body.error
@@ -3210,10 +3217,11 @@
                         })
                         .catch((err) => {
                             clearTimeout(timer);
-                            if (this.pendingActions.get(actionKey) === entry) {
+                            const isCurrent = this.pendingActions.get(actionKey) === entry;
+                            if (isCurrent) {
                                 this.pendingActions.delete(actionKey);
                             }
-                            if (activeTab !== 'webhooks') return;
+                            if (!isCurrent || activeTab !== 'webhooks') return;
                             const msg =
                                 err && err.name === 'AbortError'
                                     ? 'Test request timed out.'
@@ -3221,7 +3229,9 @@
                             this.showRowMsg(trigger, eventName, msg, true);
                         })
                         .finally(() => {
-                            if (testBtn) testBtn.disabled = false;
+                            if (testBtn && !this.pendingActions.has(actionKey)) {
+                                testBtn.disabled = false;
+                            }
                         });
                 },
             };
@@ -3334,6 +3344,7 @@
                         this.showError('Diagnostics unavailable (invalid response).');
                         return;
                     }
+                    this.clearError();
 
                     /* 1. Resets */
                     const reset = data.reset && typeof data.reset === 'object' ? data.reset : {};
@@ -3500,19 +3511,23 @@
                         })
                         .then((data) => {
                             clearTimeout(timer);
-                            if (this.fetchCtrl === ctrl) {
+                            const isCurrent = this.fetchCtrl === ctrl;
+                            if (isCurrent) {
                                 this.fetchCtrl = null;
                                 this.fetchAbortTimer = null;
                             }
+                            if (!isCurrent) return;
                             this.renderDiag(data);
                         })
                         .catch((err) => {
                             clearTimeout(timer);
-                            if (this.fetchCtrl === ctrl) {
+                            const isCurrent = this.fetchCtrl === ctrl;
+                            if (isCurrent) {
                                 this.fetchCtrl = null;
                                 this.fetchAbortTimer = null;
                             }
-                            if (activeTab !== 'diagnostics') return;
+                            /* A request replaced by a newer one reports nothing */
+                            if (!isCurrent || activeTab !== 'diagnostics') return;
                             const reason =
                                 err && err.name === 'AbortError'
                                     ? 'Request timed out.'
@@ -3520,7 +3535,7 @@
                             this.showError(reason);
                         })
                         .finally(() => {
-                            if (refreshBtn) {
+                            if (refreshBtn && this.fetchCtrl === null) {
                                 refreshBtn.disabled = false;
                             }
                         });

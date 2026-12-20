@@ -108,6 +108,15 @@ static void test_rtc_cooldown_guard_integrity_and_en_reset_survival(void) {
   TEST_ASSERT(!power_boot_cooldown_required(&inv, &idle, false));
   TEST_ASSERT(!power_boot_cooldown_required(&idle, &idle, false));
   TEST_ASSERT(power_boot_cooldown_required(&idle, &relay_on, false));
+  TEST_ASSERT(power_boot_cooldown_required(&relay_on, &idle, false));
+  TEST_ASSERT(power_boot_cooldown_required(&idle, &cooldown, false));
+  TEST_ASSERT(power_boot_cooldown_required(&cooldown, &idle, false));
+  TEST_ASSERT(power_boot_cooldown_required(&relay_on, &inv, false));
+  TEST_ASSERT(power_boot_cooldown_required(&inv, &relay_on, false));
+  TEST_ASSERT(power_boot_cooldown_required(&cooldown, &inv, false));
+  TEST_ASSERT(power_boot_cooldown_required(&inv, &cooldown, false));
+  TEST_ASSERT(power_boot_cooldown_required(&relay_on, &bad_magic, false));
+  TEST_ASSERT(power_boot_cooldown_required(&bad_magic, &relay_on, false));
   TEST_ASSERT(power_boot_cooldown_required(&cooldown, &cooldown, false));
   TEST_ASSERT(power_boot_cooldown_required(&bad_magic, &inv, false));
   TEST_ASSERT(power_boot_cooldown_required(&bad_xor, &inv, false));
@@ -388,6 +397,45 @@ static void test_crash_lockout_boot_table(void) {
   TEST_ASSERT(!power_crash_guard_is_valid(&g));
   power_crash_evaluate_boot(&g, &inv, true, &streak, &lockout);
   TEST_ASSERT_EQ_INT(streak, 1);
+  TEST_ASSERT(!lockout);
+
+  /* Both RTC and DRAM guards valid but disagreeing: merge conservatively
+   * (max streak, OR lockout) so mid-update resets never undercount. */
+  power_crash_guard_t rtc_g, dram_g;
+
+  /* RTC cleared (0, no), DRAM still at (2, no) -> max=2, +1=3, lockout=yes */
+  power_crash_guard_store(&rtc_g, 0U, false);
+  power_crash_guard_store(&dram_g, 2U, false);
+  power_crash_evaluate_boot(&rtc_g, &dram_g, true, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 3);
+  TEST_ASSERT(lockout);
+
+  /* Symmetric: RTC at (2, no), DRAM at (0, no) -> max=2, +1=3, lockout=yes */
+  power_crash_guard_store(&rtc_g, 2U, false);
+  power_crash_guard_store(&dram_g, 0U, false);
+  power_crash_evaluate_boot(&rtc_g, &dram_g, true, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 3);
+  TEST_ASSERT(lockout);
+
+  /* Lockout set only in DRAM (0, yes) while RTC is (1, no) -> max=1, +1=2, lockout=yes */
+  power_crash_guard_store(&rtc_g, 1U, false);
+  power_crash_guard_store(&dram_g, 0U, true);
+  power_crash_evaluate_boot(&rtc_g, &dram_g, true, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 2);
+  TEST_ASSERT(lockout);
+
+  /* Lockout set only in RTC (0, yes) while DRAM is (2, no) -> max=2, +1=3, lockout=yes */
+  power_crash_guard_store(&rtc_g, 0U, true);
+  power_crash_guard_store(&dram_g, 2U, false);
+  power_crash_evaluate_boot(&rtc_g, &dram_g, true, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 3);
+  TEST_ASSERT(lockout);
+
+  /* Non-crash reset clears even when both guards are valid and disagree */
+  power_crash_guard_store(&rtc_g, 0U, false);
+  power_crash_guard_store(&dram_g, 3U, true);
+  power_crash_evaluate_boot(&rtc_g, &dram_g, false, &streak, &lockout);
+  TEST_ASSERT_EQ_INT(streak, 0);
   TEST_ASSERT(!lockout);
 }
 

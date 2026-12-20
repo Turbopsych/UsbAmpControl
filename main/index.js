@@ -1142,6 +1142,18 @@
             } else if (!AppState.usbConnected) {
                 AppState.hasSyncedVolume = false;
                 AppState.volume.lastServerDb = null;
+                AppState.volume.isDragging = false;
+                AppState.volume.pointerJustStarted = false;
+                AppState.volume.ignoreEchoUntilMs = 0;
+                AppState.volume.pendingSendDb = null;
+                if (AppState.volume.throttleTimer !== null) {
+                    clearTimeout(AppState.volume.throttleTimer);
+                    AppState.volume.throttleTimer = null;
+                }
+                if (AppState.volume.echoSyncTimer !== null) {
+                    clearTimeout(AppState.volume.echoSyncTimer);
+                    AppState.volume.echoSyncTimer = null;
+                }
                 document.getElementById('volumeValue').textContent = '--.- dB';
                 document.getElementById('volumeValue').classList.remove('volume-positive');
             }
@@ -2017,6 +2029,28 @@
             AppState.usbConnected = false;
             AppState.hasSyncedVolume = false;
             AppState.volume.lastServerDb = null;
+            AppState.volume.isDragging = false;
+            AppState.volume.pointerJustStarted = false;
+            AppState.volume.ignoreEchoUntilMs = 0;
+            AppState.volume.pendingSendDb = null;
+            if (AppState.volume.throttleTimer !== null) {
+                clearTimeout(AppState.volume.throttleTimer);
+                AppState.volume.throttleTimer = null;
+            }
+            if (AppState.volume.echoSyncTimer !== null) {
+                clearTimeout(AppState.volume.echoSyncTimer);
+                AppState.volume.echoSyncTimer = null;
+            }
+            if (AppState.power.ecoRevertTimer !== null) {
+                clearTimeout(AppState.power.ecoRevertTimer);
+                AppState.power.ecoRevertTimer = null;
+            }
+            for (let i = 0; i < AppState.sourceRevertTimers.length; i++) {
+                if (AppState.sourceRevertTimers[i] !== null) {
+                    clearTimeout(AppState.sourceRevertTimers[i]);
+                    AppState.sourceRevertTimers[i] = null;
+                }
+            }
             AppState.firCapable = true;
             AppState.isIdentityMasked = false;
             AppState.ampChannels = 0;

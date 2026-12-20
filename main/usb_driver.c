@@ -62,6 +62,8 @@
 #define MAX_EP_RECOVERY_RETRIES 5U
 #define MAX_CMD_SUBMIT_RETRIES 3U
 #define MAX_DEV_REOPEN_RETRIES 5U
+#define USB_CLOSE_URB_DRAIN_TIMEOUT_MS 150U
+#define USB_CLOSE_URB_DRAIN_SLICE_MS 10U
 
 #define ACTION_OPEN_DEV (1U << 0)
 #define ACTION_TRANSFER (1U << 1)
@@ -71,6 +73,11 @@
 #define ACTION_GET_FILTER_NAME (1U << 5)
 #define ACTION_GET_DEVICE_INFO (1U << 6)
 #define ACTION_GET_EXT_INFO (1U << 7)
+
+typedef struct {
+  control_action_t cmd;
+  uint32_t seq;
+} queued_command_t;
 
 typedef struct {
   uint32_t actions;
@@ -104,8 +111,6 @@ typedef struct {
   uint8_t ep_in_recovery_count;
   bool ep_recovery_exhausted;
   uint8_t cmd_submit_retries;
-  bool has_pending_volume;
-  int16_t pending_volume_centi_db;
   bool shadow_resync_ready;
 } class_driver_t;
 
@@ -140,8 +145,14 @@ static volatile usb_host_client_handle_t s_client_hdl = NULL;
 
 static StaticQueue_t s_command_queue_buf;
 static uint8_t
-    s_command_queue_storage[COMMAND_QUEUE_LENGTH * sizeof(control_action_t)];
+    s_command_queue_storage[COMMAND_QUEUE_LENGTH * sizeof(queued_command_t)];
 static QueueHandle_t s_command_queue = NULL;
+
+static portMUX_TYPE s_cmd_mux = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t s_cmd_seq = 0U;
+static bool s_has_pending_volume = false;
+static int16_t s_pending_volume_centi_db = 0;
+static uint32_t s_pending_volume_seq = 0U;
 
 static esp_pm_lock_handle_t s_usb_no_ls_lock = NULL;
 static StaticSemaphore_t s_usb_pm_mutex_buf;
@@ -582,6 +593,21 @@ void usb_driver_refresh_filter_name(void) {
   usb_driver_unblock_client();
 }
 
+static bool has_pending_volume(void) {
+  bool pending = false;
+  portENTER_CRITICAL(&s_cmd_mux);
+  pending = s_has_pending_volume;
+  portEXIT_CRITICAL(&s_cmd_mux);
+  return pending;
+}
+
+void usb_driver_clear_pending_volume(void) {
+  portENTER_CRITICAL(&s_cmd_mux);
+  s_has_pending_volume = false;
+  s_pending_volume_centi_db = 0;
+  portEXIT_CRITICAL(&s_cmd_mux);
+}
+
 void usb_driver_unblock_client(void) {
   if (!s_dev_opened) {
     return;
@@ -609,6 +635,10 @@ static void in_transfer_callback(usb_transfer_t *transfer) {
   ESP_LOGD(TAG_DRIVER, "IN transfer callback (status=%d, bytes=%d)",
            (int)transfer->status, transfer->actual_num_bytes);
 
+  if (!s_dev_opened) {
+    return;
+  }
+
   if (transfer->status == USB_TRANSFER_STATUS_COMPLETED) {
     if (driver_obj != NULL) {
       driver_obj->ep_in_recovery_count = 0U;
@@ -630,7 +660,7 @@ static void in_transfer_callback(usb_transfer_t *transfer) {
             bool in_settle_window =
                 (settings_settle_remaining_ms(driver_obj, now_ms) > 0U);
             sync_shadow = !driver_obj->out_inflight && !in_settle_window &&
-                          !driver_obj->has_pending_volume &&
+                          !has_pending_volume() &&
                           (uxQueueMessagesWaiting(s_command_queue) == 0U);
             if (sync_shadow) {
               driver_obj->shadow_resync_ready = false;
@@ -638,7 +668,7 @@ static void in_transfer_callback(usb_transfer_t *transfer) {
                        (now_ms - driver_obj->last_settings_out_ms) >= 80LL) {
               /* Mark the +135.5 ms DSP-committed IN 0x05 (or any unsolicited
                * IR/front-panel report outside the +2.3 ms echo) for deferred
-               * shadow sync once the write settle window and queue go idle. */
+               * shadow sync once the write settle window expires. */
               driver_obj->shadow_resync_ready = true;
             }
           }
@@ -736,6 +766,10 @@ static void out_transfer_callback(usb_transfer_t *transfer) {
   ESP_LOGD(TAG_DRIVER, "OUT transfer callback (status=%d, bytes=%d)",
            (int)transfer->status, transfer->actual_num_bytes);
 
+  if (!s_dev_opened) {
+    return;
+  }
+
   if (transfer->status == USB_TRANSFER_STATUS_COMPLETED) {
     if (driver_obj != NULL) {
       driver_obj->ep_out_recovery_count = 0U;
@@ -787,9 +821,8 @@ static esp_err_t submit_out_packet(class_driver_t *driver_obj) {
 }
 
 esp_err_t usb_driver_enqueue_command(control_action_t command) {
-  if (s_command_queue == NULL || !s_dev_opened) {
-    ESP_LOGW(TAG_CLASS,
-             "Dropping command %d: USB amplifier not open/connected.",
+  if (s_command_queue == NULL || !s_dev_opened || !s_has_valid_state) {
+    ESP_LOGW(TAG_CLASS, "Dropping command %d: USB amplifier not ready.",
              (int)command.action);
     return ESP_ERR_INVALID_STATE;
   }
@@ -835,7 +868,51 @@ esp_err_t usb_driver_enqueue_command(control_action_t command) {
     }
   }
 
-  if (xQueueSend(s_command_queue, &command, 0) != pdPASS) {
+  /* Coalesce continuous volume slider updates directly into the dedicated
+   * pending-volume slot so rapid WS bursts can never saturate s_command_queue
+   * and drop discrete mute/preset commands. */
+  if (command.action == ACTION_SET_VOLUME) {
+    bool accepted = false;
+    portENTER_CRITICAL(&s_cmd_mux);
+    if (s_dev_opened && s_has_valid_state) {
+      s_pending_volume_centi_db = command.value;
+      s_pending_volume_seq = ++s_cmd_seq;
+      s_has_pending_volume = true;
+      accepted = true;
+    }
+    portEXIT_CRITICAL(&s_cmd_mux);
+
+    if (!accepted) {
+      ESP_LOGW(TAG_CLASS, "Dropping command %d: USB amplifier not ready.",
+               (int)command.action);
+      return ESP_ERR_INVALID_STATE;
+    }
+
+    ESP_LOGD(TAG_DRIVER, "Coalesced volume command (%d centi-dB).",
+             (int)command.value);
+
+    usb_host_client_handle_t client_hdl = s_client_hdl;
+    if (client_hdl != NULL) {
+      (void)usb_host_client_unblock(client_hdl);
+    }
+    return ESP_OK;
+  }
+
+  queued_command_t qcmd = {
+      .cmd = command,
+      .seq = 0U,
+  };
+  portENTER_CRITICAL(&s_cmd_mux);
+  if (!s_dev_opened || !s_has_valid_state) {
+    portEXIT_CRITICAL(&s_cmd_mux);
+    ESP_LOGW(TAG_CLASS, "Dropping command %d: USB amplifier not ready.",
+             (int)command.action);
+    return ESP_ERR_INVALID_STATE;
+  }
+  qcmd.seq = ++s_cmd_seq;
+  portEXIT_CRITICAL(&s_cmd_mux);
+
+  if (xQueueSend(s_command_queue, &qcmd, 0) != pdPASS) {
     ESP_LOGW(TAG_DRIVER, "Command queue full; dropping command %d.",
              (int)command.action);
     return ESP_ERR_TIMEOUT;
@@ -867,27 +944,49 @@ static void action_execute_command(class_driver_t *driver_obj) {
     return;
   }
 
-  /* Drain any leading volume slider updates from s_command_queue into
-   * pending_volume_centi_db. While blind_test is inside a muted preset switch,
-   * hold pending_volume_centi_db (since DSP3-213 auto-unmutes hardware on any
-   * volume write) while allowing mute/preset commands behind it to proceed. */
-  control_action_t next_cmd;
-  while (xQueuePeek(s_command_queue, &next_cmd, 0) == pdPASS &&
-         next_cmd.action == ACTION_SET_VOLUME) {
-    (void)xQueueReceive(s_command_queue, &next_cmd, 0);
-    driver_obj->pending_volume_centi_db = next_cmd.value;
-    driver_obj->has_pending_volume = true;
+  /* Snapshot any coalesced pending volume update. While blind_test is inside a
+   * muted preset switch, hold pending volume (since DSP3-213 auto-unmutes
+   * hardware on any volume write) while allowing discrete mute/preset commands
+   * in s_command_queue to proceed. Queued ACTION_SET_PRESET commands also run
+   * ahead of pending volume so preset restores never unmute on the wrong preset. */
+  bool has_vol = false;
+  int16_t vol_val = 0;
+  uint32_t vol_seq = 0U;
+  portENTER_CRITICAL(&s_cmd_mux);
+  has_vol = s_has_pending_volume;
+  vol_val = s_pending_volume_centi_db;
+  vol_seq = s_pending_volume_seq;
+  portEXIT_CRITICAL(&s_cmd_mux);
+
+  bool can_send_vol = has_vol && !blind_test_is_mute_switching();
+
+  queued_command_t qcmd;
+  bool has_qcmd = (xQueuePeek(s_command_queue, &qcmd, 0) == pdPASS);
+
+  bool dispatch_vol = false;
+  if (can_send_vol) {
+    if (!has_qcmd) {
+      dispatch_vol = true;
+    } else if (qcmd.cmd.action != ACTION_SET_PRESET &&
+               (int32_t)(vol_seq - qcmd.seq) < 0) {
+      dispatch_vol = true;
+    }
   }
 
-  control_action_t command;
-  if (driver_obj->has_pending_volume && !blind_test_is_mute_switching()) {
-    command.action = ACTION_SET_VOLUME;
-    command.value = driver_obj->pending_volume_centi_db;
+  if (dispatch_vol) {
+    control_action_t command = {
+        .action = ACTION_SET_VOLUME,
+        .value = vol_val,
+    };
     prepare_command_packet(driver_obj->out_transfer->data_buffer, command);
     esp_err_t vol_err = submit_out_packet(driver_obj);
     if (vol_err == ESP_OK) {
       int64_t sent_ms = usb_now_ms();
-      driver_obj->has_pending_volume = false;
+      portENTER_CRITICAL(&s_cmd_mux);
+      if (s_has_pending_volume && s_pending_volume_seq == vol_seq) {
+        s_has_pending_volume = false;
+      }
+      portEXIT_CRITICAL(&s_cmd_mux);
       driver_obj->shadow_resync_ready = false;
       commit_shadow_settings(driver_obj->out_transfer->data_buffer);
       driver_obj->has_sent_settings_out = true;
@@ -903,7 +1002,11 @@ static void action_execute_command(class_driver_t *driver_obj) {
     driver_obj->cmd_submit_retries++;
     if (driver_obj->cmd_submit_retries >= MAX_CMD_SUBMIT_RETRIES ||
         vol_err == ESP_ERR_NOT_FOUND || vol_err == ESP_ERR_INVALID_ARG) {
-      driver_obj->has_pending_volume = false;
+      portENTER_CRITICAL(&s_cmd_mux);
+      if (s_has_pending_volume && s_pending_volume_seq == vol_seq) {
+        s_has_pending_volume = false;
+      }
+      portEXIT_CRITICAL(&s_cmd_mux);
       driver_obj->cmd_submit_retries = 0U;
       ESP_LOGW(TAG_DRIVER, "Dropping volume command after submit error: %s",
                esp_err_to_name(vol_err));
@@ -913,15 +1016,17 @@ static void action_execute_command(class_driver_t *driver_obj) {
     return;
   }
 
-  if (xQueuePeek(s_command_queue, &command, 0) != pdPASS) {
+  if (!has_qcmd) {
     return;
   }
+
+  control_action_t command = qcmd.cmd;
 
   /* Re-validate against live DSP capabilities in case command was enqueued
    * before IN 0x06 device info arrived. */
   if (hypex_validate_command(&command, usb_driver_get_supported_sources_mask()) !=
       HYPEX_CMD_OK) {
-    control_action_t dropped;
+    queued_command_t dropped;
     (void)xQueueReceive(s_command_queue, &dropped, 0);
     driver_obj->cmd_submit_retries = 0U;
     ESP_LOGW(TAG_CLASS, "Dropping command %d rejected by DSP capability mask.",
@@ -932,7 +1037,7 @@ static void action_execute_command(class_driver_t *driver_obj) {
   prepare_command_packet(driver_obj->out_transfer->data_buffer, command);
   esp_err_t err = submit_out_packet(driver_obj);
   if (err == ESP_OK) {
-    control_action_t popped;
+    queued_command_t popped;
     (void)xQueueReceive(s_command_queue, &popped, 0);
     int64_t sent_ms = usb_now_ms();
     driver_obj->shadow_resync_ready = false;
@@ -948,7 +1053,7 @@ static void action_execute_command(class_driver_t *driver_obj) {
     driver_obj->cmd_submit_retries++;
     if (driver_obj->cmd_submit_retries >= MAX_CMD_SUBMIT_RETRIES ||
         err == ESP_ERR_NOT_FOUND || err == ESP_ERR_INVALID_ARG) {
-      control_action_t dropped;
+      queued_command_t dropped;
       (void)xQueueReceive(s_command_queue, &dropped, 0);
       driver_obj->cmd_submit_retries = 0U;
       ESP_LOGW(TAG_DRIVER, "Dropping command %d after submit error: %s",
@@ -1148,6 +1253,7 @@ static bool action_open_dev(class_driver_t *driver_obj) {
   }
 
   clear_caches();
+  usb_driver_clear_pending_volume();
   xQueueReset(s_command_queue);
 
   driver_obj->dev_hdl = dev_hdl;
@@ -1183,8 +1289,6 @@ static bool action_open_dev(class_driver_t *driver_obj) {
   driver_obj->ep_out_recovery_count = 0U;
   driver_obj->ep_in_recovery_count = 0U;
   driver_obj->cmd_submit_retries = 0U;
-  driver_obj->has_pending_volume = false;
-  driver_obj->pending_volume_centi_db = 0;
   driver_obj->shadow_resync_ready = false;
 
   driver_obj->in_transfer->device_handle = dev_hdl;
@@ -1195,7 +1299,13 @@ static bool action_open_dev(class_driver_t *driver_obj) {
 
 static void action_close_dev(class_driver_t *driver_obj) {
   bool was_connected = s_device_connected || s_has_valid_state;
+  portENTER_CRITICAL(&s_cmd_mux);
+  s_dev_opened = false;
+  s_has_pending_volume = false;
+  s_pending_volume_centi_db = 0;
+  portEXIT_CRITICAL(&s_cmd_mux);
   s_device_connected = false;
+  driver_obj->device_gone_seen = true;
   xQueueReset(s_command_queue);
 
   if (driver_obj->dev_hdl != NULL) {
@@ -1203,13 +1313,29 @@ static void action_close_dev(class_driver_t *driver_obj) {
              driver_obj->open_dev_addr);
 
     if (driver_obj->interface_claimed) {
-      /* Halt & flush both endpoints and drain pending client URB completions so
-       * usb_host_interface_release() never fails with ESP_ERR_INVALID_STATE. */
+      /* Halt & flush both endpoints and drain pending client URB completions in
+       * a bounded loop so usb_host_interface_release() does not fail with
+       * ESP_ERR_INVALID_STATE while DWC2 pipe halt completes asynchronously. */
       (void)usb_host_endpoint_halt(driver_obj->dev_hdl, HYPEX_EP_OUT_ADDR);
       (void)usb_host_endpoint_flush(driver_obj->dev_hdl, HYPEX_EP_OUT_ADDR);
       (void)usb_host_endpoint_halt(driver_obj->dev_hdl, HYPEX_EP_IN_ADDR);
       (void)usb_host_endpoint_flush(driver_obj->dev_hdl, HYPEX_EP_IN_ADDR);
-      (void)usb_host_client_handle_events(driver_obj->client_hdl, 0);
+
+      int64_t drain_deadline_ms =
+          usb_now_ms() + (int64_t)USB_CLOSE_URB_DRAIN_TIMEOUT_MS;
+      do {
+        TickType_t slice = (driver_obj->in_inflight || driver_obj->out_inflight)
+                               ? ms_to_ticks_min1(USB_CLOSE_URB_DRAIN_SLICE_MS)
+                               : 0;
+        (void)usb_host_client_handle_events(driver_obj->client_hdl, slice);
+      } while ((driver_obj->in_inflight || driver_obj->out_inflight) &&
+               usb_now_ms() < drain_deadline_ms);
+
+      if (driver_obj->in_inflight || driver_obj->out_inflight) {
+        ESP_LOGW(TAG_CLASS,
+                 "URB drain timed out before interface release (in=%d, out=%d)",
+                 (int)driver_obj->in_inflight, (int)driver_obj->out_inflight);
+      }
 
       esp_err_t rel_err = usb_host_interface_release(
           driver_obj->client_hdl, driver_obj->dev_hdl, HYPEX_INTF_NUM);
@@ -1231,7 +1357,6 @@ static void action_close_dev(class_driver_t *driver_obj) {
   driver_obj->in_transfer->device_handle = NULL;
   driver_obj->out_transfer->device_handle = NULL;
   driver_obj->dev_hdl = NULL;
-  s_dev_opened = false;
   driver_obj->open_dev_addr = 0U;
   driver_obj->out_inflight = false;
   driver_obj->in_inflight = false;
@@ -1244,10 +1369,9 @@ static void action_close_dev(class_driver_t *driver_obj) {
   driver_obj->boot_settle_until_ms = 0;
   driver_obj->last_init_req_ms = 0;
   driver_obj->init_req_sent_once = false;
-  driver_obj->has_pending_volume = false;
-  driver_obj->pending_volume_centi_db = 0;
   driver_obj->shadow_resync_ready = false;
 
+  was_connected = was_connected || s_device_connected || s_has_valid_state;
   clear_caches();
   if (!s_host_desired_enabled && s_host_installed) {
     (void)usb_host_lib_unblock();
@@ -1343,7 +1467,7 @@ static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
     }
 
     bool can_send_vol =
-        driver_obj->has_pending_volume && !blind_test_is_mute_switching();
+        has_pending_volume() && !blind_test_is_mute_switching();
     bool has_cmds =
         can_send_vol || (uxQueueMessagesWaiting(s_command_queue) > 0U);
     bool get_info_pending =
@@ -1770,6 +1894,36 @@ static void usb_driver_task(void *arg) {
         ((driver_obj.actions & ACTION_OPEN_DEV) == 0U) &&
         (driver_obj.reopen_addr == 0U) && !power_control_has_vbus_fault();
     if (can_check_stuck_attach) {
+      uint8_t rejected_addr = 0U;
+      portENTER_CRITICAL(&s_usb_pm_mux);
+      rejected_addr = s_rejected_dev_addr;
+      portEXIT_CRITICAL(&s_usb_pm_mux);
+
+      if (rejected_addr != 0U) {
+        uint8_t addr_list[8] = {0};
+        int num_devs = 0;
+        if (usb_host_device_addr_list_fill(8, addr_list, &num_devs) == ESP_OK) {
+          bool still_present = false;
+          for (int i = 0; i < num_devs; i++) {
+            if (addr_list[i] == rejected_addr) {
+              still_present = true;
+              break;
+            }
+          }
+          if (!still_present) {
+            ESP_LOGI(TAG_CLASS,
+                     "Rejected USB device (addr %u) detached; re-enabling "
+                     "stuck-attach recovery.",
+                     (unsigned)rejected_addr);
+            portENTER_CRITICAL(&s_usb_pm_mux);
+            if (s_rejected_dev_addr == rejected_addr) {
+              s_rejected_dev_addr = 0U;
+            }
+            portEXIT_CRITICAL(&s_usb_pm_mux);
+          }
+        }
+      }
+
       bool bus_non_se0 = is_active_bus_line_non_se0();
       int64_t check_ms = usb_now_ms();
       bool trigger_port_cycle = false;
@@ -1851,10 +2005,12 @@ static void usb_driver_task(void *arg) {
                        (int64_t)INIT_REQ_RETRY_INTERVAL_MS);
       bool settings_write_due =
           (settings_settle_remaining_ms(&driver_obj, now_ms) == 0U);
+      bool can_send_vol =
+          has_pending_volume() && !blind_test_is_mute_switching();
       UBaseType_t queued_cmds = uxQueueMessagesWaiting(s_command_queue);
-      bool has_cmds = driver_obj.has_pending_volume || (queued_cmds > 0U);
+      bool has_cmds = can_send_vol || (queued_cmds > 0U);
 
-      if (driver_obj.shadow_resync_ready && settings_write_due && !has_cmds) {
+      if (driver_obj.shadow_resync_ready && settings_write_due) {
         driver_obj.shadow_resync_ready = false;
         resync_shadow_from_state_cache();
       }
@@ -1925,7 +2081,7 @@ esp_err_t usb_driver_init(usb_state_change_cb_t on_state_change, void *cb_ctx) {
   s_state_change_ctx = cb_ctx;
 
   s_command_queue =
-      xQueueCreateStatic(COMMAND_QUEUE_LENGTH, sizeof(control_action_t),
+      xQueueCreateStatic(COMMAND_QUEUE_LENGTH, sizeof(queued_command_t),
                          s_command_queue_storage, &s_command_queue_buf);
   s_state_mutex = xSemaphoreCreateMutexStatic(&s_state_mutex_buf);
   s_usb_pm_mutex = xSemaphoreCreateMutexStatic(&s_usb_pm_mutex_buf);
@@ -1943,6 +2099,12 @@ esp_err_t usb_driver_init(usb_state_change_cb_t on_state_change, void *cb_ctx) {
   s_dev_opened = false;
   s_device_connected = false;
   s_has_valid_state = false;
+  portENTER_CRITICAL(&s_cmd_mux);
+  s_cmd_seq = 0U;
+  s_has_pending_volume = false;
+  s_pending_volume_centi_db = 0;
+  s_pending_volume_seq = 0U;
+  portEXIT_CRITICAL(&s_cmd_mux);
   clear_caches();
   return ESP_OK;
 }
@@ -1950,10 +2112,17 @@ esp_err_t usb_driver_init(usb_state_change_cb_t on_state_change, void *cb_ctx) {
 esp_err_t usb_driver_start(UBaseType_t host_lib_prio,
                            UBaseType_t class_driver_prio,
                            BaseType_t core_id) {
-  /* Keep USB Host library task at >= class driver priority on the same core so
-   * bus-level pipe flush / DEV_GONE processing completes atomically. */
-  if (host_lib_prio < class_driver_prio) {
-    host_lib_prio = class_driver_prio;
+  /* Keep USB Host library task strictly above class driver priority on the
+   * same core so bus-level pipe flush / DEV_GONE processing preempts cleanly. */
+  if (host_lib_prio <= class_driver_prio) {
+    if (class_driver_prio + 1U < configMAX_PRIORITIES) {
+      host_lib_prio = class_driver_prio + 1U;
+    } else {
+      host_lib_prio = configMAX_PRIORITIES - 1U;
+      if (class_driver_prio >= host_lib_prio && host_lib_prio > 0U) {
+        class_driver_prio = host_lib_prio - 1U;
+      }
+    }
   }
 
   BaseType_t created = xTaskCreatePinnedToCore(

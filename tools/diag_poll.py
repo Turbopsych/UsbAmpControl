@@ -17,10 +17,21 @@ import urllib.request
 from typing import Any, Dict, Optional
 
 
+MAX_DIAG_RESPONSE_BYTES = 65536
+
+
 def build_diag_url(base_url: str) -> str:
-    parsed = urllib.parse.urlparse(base_url.strip())
-    if not parsed.scheme:
-        parsed = urllib.parse.urlparse("http://" + base_url.strip())
+    raw = base_url.strip()
+    if "://" not in raw:
+        raw = "http://" + raw
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(
+            f"Unsupported URL scheme {parsed.scheme!r}; expected 'http' or 'https'"
+        )
+    if not parsed.netloc or not parsed.hostname:
+        raise ValueError(f"Missing host in URL {base_url!r}")
+    _ = parsed.port  # Validates numeric port range (1..65535) if present
     path = parsed.path.rstrip("/")
     if not path.endswith("/api/diag"):
         path = (path + "/api/diag") if path else "/api/diag"
@@ -43,7 +54,12 @@ def fetch_diag(url: str, timeout_s: float) -> Dict[str, Any]:
         method="GET",
     )
     with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-        body = resp.read().decode("utf-8", errors="replace")
+        raw_bytes = resp.read(MAX_DIAG_RESPONSE_BYTES + 1)
+    if len(raw_bytes) > MAX_DIAG_RESPONSE_BYTES:
+        raise ValueError(
+            f"/api/diag response exceeded {MAX_DIAG_RESPONSE_BYTES} bytes"
+        )
+    body = raw_bytes.decode("utf-8", errors="replace")
     data = json.loads(body)
     if not isinstance(data, dict):
         raise ValueError("Expected JSON object from /api/diag")
@@ -169,7 +185,11 @@ def main(argv: Optional[list] = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    target_url = build_diag_url(args.url)
+    try:
+        target_url = build_diag_url(args.url)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
     tracker = PollTracker(stack_threshold=512)
     polls_done = 0
 

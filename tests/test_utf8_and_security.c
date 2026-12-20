@@ -217,6 +217,13 @@ static void test_hostname_validation_and_mangled_allowlist(void) {
   TEST_ASSERT(!web_normalize_hostname("amp.local", out, sizeof(out)));
   TEST_ASSERT(!web_normalize_hostname("amp 1", out, sizeof(out)));
   TEST_ASSERT(!web_normalize_hostname(NULL, out, sizeof(out)));
+  /* Reserved RFC 6761 hostname must be rejected case-insensitively */
+  TEST_ASSERT(!web_normalize_hostname("localhost", out, sizeof(out)));
+  TEST_ASSERT_STR_EQ(out, "");
+  TEST_ASSERT(!web_normalize_hostname("LOCALHOST", out, sizeof(out)));
+  TEST_ASSERT_STR_EQ(out, "");
+  TEST_ASSERT(!web_normalize_hostname("LocalHost", out, sizeof(out)));
+  TEST_ASSERT_STR_EQ(out, "");
 
   /* Allowlist with H = "amp": mangled B-<1..3 digits>[.local] accepted */
   const char *sta_ip = "192.0.2.42";

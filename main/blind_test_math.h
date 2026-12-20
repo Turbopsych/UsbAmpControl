@@ -57,7 +57,7 @@ static inline uint8_t blind_test_pick_balanced_preset(
  *        in log-space so large trial counts never overflow IEEE-754 double.
  */
 static inline double blind_test_compute_abx_p_value(uint16_t n, uint16_t k) {
-  if (n == 0U || k == 0U) {
+  if (k == 0U) {
     return 1.0;
   }
   if (k > n) {
@@ -68,9 +68,9 @@ static inline double blind_test_compute_abx_p_value(uint16_t n, uint16_t k) {
   double ln_pmf = -(double)n * ln2;
   double tail_sum = 0.0;
 
-  for (uint16_t i = 1U; i <= n; i++) {
-    ln_pmf += log((double)(n - i + 1U) / (double)i);
-    if (i >= k) {
+  for (uint32_t i = 1U; i <= (uint32_t)n; i++) {
+    ln_pmf += log((double)((uint32_t)n - i + 1U) / (double)i);
+    if (i >= (uint32_t)k) {
       tail_sum += exp(ln_pmf);
     }
   }

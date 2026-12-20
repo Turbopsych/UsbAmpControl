@@ -365,9 +365,15 @@ static inline void power_crash_evaluate_boot(
   if (power_crash_guard_is_valid(rtc_guard)) {
     stored_streak = (uint8_t)(rtc_guard->word & 0xFFUL);
     stored_lockout = (rtc_guard->word & POWER_CRASH_WORD_LOCKOUT_BIT) != 0UL;
-  } else if (power_crash_guard_is_valid(dram_guard)) {
-    stored_streak = (uint8_t)(dram_guard->word & 0xFFUL);
-    stored_lockout = (dram_guard->word & POWER_CRASH_WORD_LOCKOUT_BIT) != 0UL;
+  }
+  if (power_crash_guard_is_valid(dram_guard)) {
+    uint8_t dram_streak = (uint8_t)(dram_guard->word & 0xFFUL);
+    bool dram_lockout =
+        (dram_guard->word & POWER_CRASH_WORD_LOCKOUT_BIT) != 0UL;
+    if (dram_streak > stored_streak) {
+      stored_streak = dram_streak;
+    }
+    stored_lockout = stored_lockout || dram_lockout;
   }
 
   uint8_t next_streak = 0U;

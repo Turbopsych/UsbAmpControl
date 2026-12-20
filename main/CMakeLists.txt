@@ -36,6 +36,8 @@ idf_component_register(
     usb
 )
 
+target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Werror)
+
 idf_build_get_property(python PYTHON)
 set(web_assets_dir "${CMAKE_CURRENT_BINARY_DIR}/web_assets")
 set(gzip_script "${CMAKE_CURRENT_SOURCE_DIR}/../tools/gzip_asset.py")

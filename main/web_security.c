@@ -98,6 +98,10 @@ bool web_normalize_hostname(const char *input, char *out, size_t out_size) {
     out[i] = c;
   }
   out[len] = '\0';
+  if (strcmp(out, "localhost") == 0) {
+    out[0] = '\0';
+    return false;
+  }
   return true;
 }
 
