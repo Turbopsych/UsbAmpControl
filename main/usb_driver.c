@@ -155,6 +155,9 @@ static uint32_t s_cmd_seq = 0U;
 static bool s_has_pending_volume = false;
 static int16_t s_pending_volume_centi_db = 0;
 static uint32_t s_pending_volume_seq = 0U;
+static bool s_standby_pending = false;
+static bool s_standby_latched = false;
+static bool s_boot_settled = false;
 
 static esp_pm_lock_handle_t s_usb_no_ls_lock = NULL;
 static StaticSemaphore_t s_usb_pm_mutex_buf;
@@ -235,6 +238,13 @@ static bool is_active_bus_line_non_se0(void) {
 
 void usb_driver_set_host_enabled(bool enable) {
   int64_t now_ms = usb_now_ms();
+  if (!enable) {
+    portENTER_CRITICAL(&s_cmd_mux);
+    s_standby_pending = false;
+    s_standby_latched = false;
+    s_boot_settled = false;
+    portEXIT_CRITICAL(&s_cmd_mux);
+  }
   if (s_usb_pm_mutex != NULL &&
       xSemaphoreTake(s_usb_pm_mutex, portMAX_DELAY) == pdTRUE) {
     portENTER_CRITICAL(&s_usb_pm_mux);
@@ -582,13 +592,24 @@ void usb_driver_get_filter_name(char *out_name, size_t max_len) {
   }
 }
 
+static bool is_standby_latched(void) {
+  bool latched = false;
+  portENTER_CRITICAL(&s_cmd_mux);
+  latched = s_standby_latched;
+  portEXIT_CRITICAL(&s_cmd_mux);
+  return latched;
+}
+
 void usb_driver_refresh_filter_name(void) {
+  if (is_standby_latched()) {
+    return;
+  }
   if (s_state_mutex != NULL &&
       xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
     s_filter_name[0] = '\0';
     xSemaphoreGive(s_state_mutex);
   }
-  if (!s_dev_opened) {
+  if (!s_dev_opened || is_standby_latched()) {
     return;
   }
   s_request_filter_refresh = true;
@@ -679,7 +700,7 @@ static void in_transfer_callback(usb_transfer_t *transfer) {
           /* Official HFD re-queries 0x03 0x08 after preset switches; suppress
            * during blind tests so USB/UART/WS traffic stays indistinguishable. */
           if (preset_changed && driver_obj != NULL &&
-              !blind_test_should_mask_state()) {
+              !blind_test_should_mask_state() && !is_standby_latched()) {
             driver_obj->actions |= ACTION_GET_FILTER_NAME;
             driver_obj->filter_req_retries = 0U;
             driver_obj->init_req_sent_once = false;
@@ -730,6 +751,24 @@ static void in_transfer_callback(usb_transfer_t *transfer) {
         } else {
           ESP_LOGW(TAG_DRIVER,
                    "Ignoring truncated extended device info packet (%d bytes).",
+                   transfer->actual_num_bytes);
+        }
+      } else if (report_id == HYPEX_REPORT_ID_DSP_ACTION) {
+        if (transfer->actual_num_bytes >= 2 &&
+            (size_t)transfer->actual_num_bytes <= HYPEX_PACKET_SIZE) {
+          uint8_t status = transfer->data_buffer[1];
+          if (is_standby_latched()) {
+            ESP_LOGI(TAG_CLASS,
+                     "Hypex DSP standby reply (IN 0x08): status=0x%02X (%d bytes).",
+                     (unsigned)status, transfer->actual_num_bytes);
+          } else {
+            ESP_LOGD(TAG_DRIVER,
+                     "Unsolicited DSP action packet (IN 0x08): status=0x%02X (%d bytes).",
+                     (unsigned)status, transfer->actual_num_bytes);
+          }
+        } else {
+          ESP_LOGW(TAG_DRIVER,
+                   "Ignoring malformed DSP action packet (%d bytes).",
                    transfer->actual_num_bytes);
         }
       } else {
@@ -832,7 +871,8 @@ static esp_err_t submit_out_packet(class_driver_t *driver_obj) {
 }
 
 esp_err_t usb_driver_enqueue_command(control_action_t command) {
-  if (s_command_queue == NULL || !s_dev_opened || !s_has_valid_state) {
+  if (s_command_queue == NULL || !s_dev_opened || !s_has_valid_state ||
+      is_standby_latched()) {
     ESP_LOGW(TAG_CLASS, "Dropping command %d: USB amplifier not ready.",
              (int)command.action);
     return ESP_ERR_INVALID_STATE;
@@ -885,7 +925,7 @@ esp_err_t usb_driver_enqueue_command(control_action_t command) {
   if (command.action == ACTION_SET_VOLUME) {
     bool accepted = false;
     portENTER_CRITICAL(&s_cmd_mux);
-    if (s_dev_opened && s_has_valid_state) {
+    if (s_dev_opened && s_has_valid_state && !s_standby_latched) {
       s_pending_volume_centi_db = command.value;
       s_pending_volume_seq = ++s_cmd_seq;
       s_has_pending_volume = true;
@@ -914,7 +954,7 @@ esp_err_t usb_driver_enqueue_command(control_action_t command) {
       .seq = 0U,
   };
   portENTER_CRITICAL(&s_cmd_mux);
-  if (!s_dev_opened || !s_has_valid_state) {
+  if (!s_dev_opened || !s_has_valid_state || s_standby_latched) {
     portEXIT_CRITICAL(&s_cmd_mux);
     ESP_LOGW(TAG_CLASS, "Dropping command %d: USB amplifier not ready.",
              (int)command.action);
@@ -932,6 +972,31 @@ esp_err_t usb_driver_enqueue_command(control_action_t command) {
   ESP_LOGD(TAG_DRIVER, "Enqueued command %d (value=%d).", (int)command.action,
            (int)command.value);
 
+  usb_host_client_handle_t client_hdl = s_client_hdl;
+  if (client_hdl != NULL) {
+    (void)usb_host_client_unblock(client_hdl);
+  }
+  return ESP_OK;
+}
+
+esp_err_t usb_driver_request_standby(void) {
+  bool accepted = false;
+  portENTER_CRITICAL(&s_cmd_mux);
+  if (s_dev_opened && s_has_valid_state && s_boot_settled &&
+      !s_standby_latched) {
+    s_standby_pending = true;
+    s_standby_latched = true;
+    s_has_pending_volume = false;
+    s_pending_volume_centi_db = 0;
+    accepted = true;
+  }
+  portEXIT_CRITICAL(&s_cmd_mux);
+
+  if (!accepted) {
+    return ESP_ERR_INVALID_STATE;
+  }
+
+  s_request_filter_refresh = false;
   usb_host_client_handle_t client_hdl = s_client_hdl;
   if (client_hdl != NULL) {
     (void)usb_host_client_unblock(client_hdl);
@@ -1093,6 +1158,39 @@ static void action_execute_command(class_driver_t *driver_obj) {
       driver_obj->cmd_submit_retries = 0U;
       ESP_LOGW(TAG_DRIVER, "Dropping command %d after submit error: %s",
                (int)command.action, esp_err_to_name(err));
+    } else {
+      vTaskDelay(ms_to_ticks_min1(5U));
+    }
+  }
+}
+
+static void action_send_standby(class_driver_t *driver_obj) {
+  if (driver_obj->out_inflight) {
+    return;
+  }
+  if (!hypex_build_standby_packet(driver_obj->out_transfer->data_buffer)) {
+    portENTER_CRITICAL(&s_cmd_mux);
+    s_standby_pending = false;
+    portEXIT_CRITICAL(&s_cmd_mux);
+    return;
+  }
+  esp_err_t err = submit_out_packet(driver_obj);
+  if (err == ESP_OK) {
+    portENTER_CRITICAL(&s_cmd_mux);
+    s_standby_pending = false;
+    portEXIT_CRITICAL(&s_cmd_mux);
+    driver_obj->cmd_submit_retries = 0U;
+    ESP_LOGI(TAG_CLASS, "Sent Hypex USB standby command (OUT 0x08 0x00).");
+  } else {
+    driver_obj->cmd_submit_retries++;
+    if (driver_obj->cmd_submit_retries >= MAX_CMD_SUBMIT_RETRIES ||
+        err == ESP_ERR_NOT_FOUND || err == ESP_ERR_INVALID_ARG) {
+      portENTER_CRITICAL(&s_cmd_mux);
+      s_standby_pending = false;
+      portEXIT_CRITICAL(&s_cmd_mux);
+      driver_obj->cmd_submit_retries = 0U;
+      ESP_LOGW(TAG_DRIVER, "Dropping USB standby command after submit error: %s",
+               esp_err_to_name(err));
     } else {
       vTaskDelay(ms_to_ticks_min1(5U));
     }
@@ -1339,7 +1437,12 @@ static bool action_open_dev(class_driver_t *driver_obj) {
 
   driver_obj->in_transfer->device_handle = dev_hdl;
   driver_obj->out_transfer->device_handle = dev_hdl;
+  portENTER_CRITICAL(&s_cmd_mux);
+  s_standby_pending = false;
+  s_standby_latched = false;
+  s_boot_settled = (driver_obj->boot_settle_until_ms == 0);
   s_dev_opened = true;
+  portEXIT_CRITICAL(&s_cmd_mux);
   return true;
 }
 
@@ -1347,6 +1450,8 @@ static bool action_close_dev(class_driver_t *driver_obj) {
   bool was_connected = s_device_connected || s_has_valid_state;
   portENTER_CRITICAL(&s_cmd_mux);
   s_dev_opened = false;
+  s_boot_settled = false;
+  s_standby_pending = false;
   s_has_pending_volume = false;
   s_pending_volume_centi_db = 0;
   portEXIT_CRITICAL(&s_cmd_mux);
@@ -1467,7 +1572,8 @@ static bool action_close_dev(class_driver_t *driver_obj) {
 
 defer_close:
   driver_obj->close_deferred = true;
-  if (!driver_obj->close_port_cycle_sent && s_host_desired_enabled) {
+  if (!driver_obj->close_port_cycle_sent && s_host_desired_enabled &&
+      !is_standby_latched()) {
     driver_obj->close_port_cycle_sent = true;
     portENTER_CRITICAL(&s_usb_pm_mux);
     s_port_cycle_requested = true;
@@ -1496,6 +1602,15 @@ static void recover_halted_endpoint(class_driver_t *driver_obj,
 
   if (driver_obj->dev_hdl == NULL || driver_obj->device_gone_seen ||
       (driver_obj->actions & ACTION_CLOSE_DEV) != 0U) {
+    return;
+  }
+
+  if (is_standby_latched()) {
+    ESP_LOGI(TAG_DRIVER,
+             "Endpoint 0x%02X halted during USB standby; closing device.",
+             ep_addr);
+    driver_obj->device_gone_seen = true;
+    driver_obj->actions |= ACTION_CLOSE_DEV;
     return;
   }
 
@@ -1538,8 +1653,15 @@ static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
   if ((driver_obj->actions & ACTION_OPEN_DEV) != 0U) {
     return 0;
   }
-  if (s_request_filter_refresh && driver_obj->dev_hdl != NULL &&
-      !driver_obj->device_gone_seen) {
+  bool standby_pending = false;
+  bool standby_latched = false;
+  portENTER_CRITICAL(&s_cmd_mux);
+  standby_pending = s_standby_pending;
+  standby_latched = s_standby_latched;
+  portEXIT_CRITICAL(&s_cmd_mux);
+
+  if (s_request_filter_refresh && !standby_latched &&
+      driver_obj->dev_hdl != NULL && !driver_obj->device_gone_seen) {
     return 0;
   }
   if (driver_obj->ep_in_halted || driver_obj->ep_out_halted) {
@@ -1572,6 +1694,31 @@ static TickType_t compute_client_wait_ticks(const class_driver_t *driver_obj) {
     if (boot_rem_ms > 0U) {
       TickType_t boot_wait = ms_to_ticks_min1(boot_rem_ms);
       return (boot_wait < wait_ticks) ? boot_wait : wait_ticks;
+    }
+
+    if (standby_latched) {
+      if (standby_pending) {
+        uint32_t settle_rem_ms = settings_settle_remaining_ms(driver_obj, now_ms);
+        uint32_t ack_rem_ms = 0U;
+        if (driver_obj->awaiting_state_ack) {
+          int64_t ack_elapsed_ms = now_ms - driver_obj->state_ack_start_ms;
+          if (ack_elapsed_ms >= 0 &&
+              ack_elapsed_ms < (int64_t)STATE_ACK_TIMEOUT_MS) {
+            ack_rem_ms =
+                (uint32_t)((int64_t)STATE_ACK_TIMEOUT_MS - ack_elapsed_ms);
+          }
+        }
+        uint32_t cmd_wait_ms =
+            (settle_rem_ms > ack_rem_ms) ? settle_rem_ms : ack_rem_ms;
+        if (cmd_wait_ms == 0U) {
+          return 0;
+        }
+        TickType_t cmd_wait = ms_to_ticks_min1(cmd_wait_ms);
+        if (cmd_wait < wait_ticks) {
+          wait_ticks = cmd_wait;
+        }
+      }
+      return wait_ticks;
     }
 
     bool can_send_vol =
@@ -1895,9 +2042,10 @@ static void usb_driver_task(void *arg) {
     /* 1. Always process CLOSE before OPEN so rapid VBUS/relay bounces never
      *    overwrite an active handle or leak HCD channels. */
     if ((driver_obj.actions & ACTION_CLOSE_DEV) != 0U) {
+      bool standby_latched = is_standby_latched();
       uint32_t keep_open =
           s_host_desired_enabled ? (driver_obj.actions & ACTION_OPEN_DEV) : 0U;
-      bool non_detach_close = s_host_desired_enabled &&
+      bool non_detach_close = s_host_desired_enabled && !standby_latched &&
                               !driver_obj.device_gone_seen &&
                               driver_obj.open_dev_addr != 0U &&
                               keep_open == 0U;
@@ -2008,7 +2156,8 @@ static void usb_driver_task(void *arg) {
     bool can_check_stuck_attach =
         (driver_obj.dev_hdl == NULL) &&
         ((driver_obj.actions & ACTION_OPEN_DEV) == 0U) &&
-        (driver_obj.reopen_addr == 0U) && !power_control_has_vbus_fault();
+        (driver_obj.reopen_addr == 0U) && !power_control_has_vbus_fault() &&
+        !is_standby_latched();
     if (can_check_stuck_attach) {
       uint8_t rejected_addr = 0U;
       portENTER_CRITICAL(&s_usb_pm_mux);
@@ -2069,7 +2218,7 @@ static void usb_driver_task(void *arg) {
     if (s_request_filter_refresh) {
       s_request_filter_refresh = false;
       if (driver_obj.dev_hdl != NULL && !driver_obj.device_gone_seen &&
-          !blind_test_should_mask_state()) {
+          !blind_test_should_mask_state() && !is_standby_latched()) {
         driver_obj.actions |= ACTION_GET_FILTER_NAME;
         driver_obj.filter_req_retries = 0U;
         driver_obj.init_req_sent_once = false;
@@ -2116,11 +2265,35 @@ static void usb_driver_task(void *arg) {
     if (!driver_obj.out_inflight && !driver_obj.device_gone_seen &&
         driver_obj.dev_hdl != NULL &&
         boot_settle_remaining_ms(&driver_obj, now_ms) == 0U) {
+      bool standby_pending = false;
+      bool standby_latched = false;
+      portENTER_CRITICAL(&s_cmd_mux);
+      if (s_dev_opened) {
+        s_boot_settled = true;
+      }
+      standby_pending = s_standby_pending;
+      standby_latched = s_standby_latched;
+      portEXIT_CRITICAL(&s_cmd_mux);
+
+      bool settings_write_due =
+          (settings_settle_remaining_ms(&driver_obj, now_ms) == 0U);
+
+      if (standby_latched) {
+        xQueueReset(s_command_queue);
+        driver_obj.actions &=
+            ~(ACTION_GET_DEVICE_INFO | ACTION_GET_STATE | ACTION_GET_EXT_INFO |
+              ACTION_GET_FILTER_NAME);
+        s_request_filter_refresh = false;
+        if (standby_pending && !driver_obj.awaiting_state_ack &&
+            settings_write_due) {
+          action_send_standby(&driver_obj);
+        }
+        continue;
+      }
+
       bool init_due = !driver_obj.init_req_sent_once ||
                       ((now_ms - driver_obj.last_init_req_ms) >=
                        (int64_t)INIT_REQ_RETRY_INTERVAL_MS);
-      bool settings_write_due =
-          (settings_settle_remaining_ms(&driver_obj, now_ms) == 0U);
       bool can_send_vol =
           has_pending_volume() && !blind_test_is_mute_switching();
       UBaseType_t queued_cmds = uxQueueMessagesWaiting(s_command_queue);
@@ -2220,6 +2393,9 @@ esp_err_t usb_driver_init(usb_state_change_cb_t on_state_change, void *cb_ctx) {
   s_has_pending_volume = false;
   s_pending_volume_centi_db = 0;
   s_pending_volume_seq = 0U;
+  s_standby_pending = false;
+  s_standby_latched = false;
+  s_boot_settled = false;
   portEXIT_CRITICAL(&s_cmd_mux);
   clear_caches();
   return ESP_OK;

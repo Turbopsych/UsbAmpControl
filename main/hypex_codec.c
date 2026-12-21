@@ -73,6 +73,16 @@ void hypex_build_settings_packet(const uint8_t *shadow44, uint8_t *out_pkt64) {
   hypex_sanitize_shadow_settings(out_pkt64);
 }
 
+bool hypex_build_standby_packet(uint8_t *out_pkt64) {
+  if (out_pkt64 == NULL) {
+    return false;
+  }
+  memset(out_pkt64, 0x00, HYPEX_PACKET_SIZE);
+  out_pkt64[0] = HYPEX_REPORT_ID_DSP_ACTION;
+  out_pkt64[1] = HYPEX_DSP_ACTION_STANDBY;
+  return true;
+}
+
 bool hypex_is_preset_fir_loaded(const uint8_t *pkt64, preset_t preset,
                                 uint8_t amp_channels) {
   if (pkt64 == NULL || preset < PRESET_1 || preset > PRESET_3) {

@@ -240,7 +240,10 @@
 
         syncControlStates() {
             const wsReady = AppState.wsConnected;
-            const ampReady = AppState.wsConnected && AppState.usbConnected;
+            const isUsbShutdown =
+                AppState.power.state === POWER_STATE.SHUTTING_DOWN &&
+                AppState.power.offDelayRemainingMs <= 0;
+            const ampReady = AppState.wsConnected && AppState.usbConnected && !isUsbShutdown;
 
             document.querySelectorAll('.ws-control').forEach((el) => {
                 el.disabled = !wsReady;
@@ -488,12 +491,16 @@
                         0,
                         Math.ceil((AppState.power.offDelayRemainingMs - elapsedSinceRx) / 1000)
                     );
-                    this.setBadgeLabel(
-                        badgeEl,
-                        'status-pending',
-                        'Auto-Off Delay',
-                        ` (${remSec}s)`
-                    );
+                    if (remSec > 0) {
+                        this.setBadgeLabel(
+                            badgeEl,
+                            'status-pending',
+                            'Auto-Off Delay',
+                            ` (${remSec}s)`
+                        );
+                    } else {
+                        this.setBadgeLabel(badgeEl, 'status-pending', 'Shutting Down…', '');
+                    }
                     break;
                 }
                 case POWER_STATE.ON:
@@ -992,7 +999,10 @@
                 codeEl.textContent = '--';
                 fwEl.textContent = '--';
                 filterEl.textContent =
-                    usbOpen || AppState.power.relayOn ? 'Waiting for DSP…' : '--';
+                    (usbOpen || AppState.power.relayOn) &&
+                    AppState.power.state !== POWER_STATE.SHUTTING_DOWN
+                        ? 'Waiting for DSP…'
+                        : '--';
                 [1, 2, 3].forEach((preset) => {
                     const pBtn = document.getElementById(`preset${preset}`);
                     setPressedState(pBtn, false);

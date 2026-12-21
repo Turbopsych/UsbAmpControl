@@ -392,4 +392,70 @@ static inline void power_crash_evaluate_boot(
   }
 }
 
+/**
+ * @brief State for sending Hypex USB standby (OUT 0x08 0x00) to Master + linked
+ *        Slave speakers and waiting for clean USB detach before opening the
+ *        230 V AC mains relay.
+ */
+typedef struct {
+  bool active;
+  bool detach_seen;
+  int64_t deadline_ms;
+  int64_t settle_end_ms;
+} power_usb_shutdown_t;
+
+typedef enum {
+  POWER_USB_SHUTDOWN_PENDING = 0,       /**< Waiting for detach or settle */
+  POWER_USB_SHUTDOWN_DONE_DETACHED = 1, /**< USB detached & settled */
+  POWER_USB_SHUTDOWN_DONE_TIMEOUT = 2,  /**< Safety deadline reached */
+} power_usb_shutdown_result_t;
+
+static inline void power_usb_shutdown_reset(power_usb_shutdown_t *st) {
+  if (st == NULL) {
+    return;
+  }
+  st->active = false;
+  st->detach_seen = false;
+  st->deadline_ms = 0;
+  st->settle_end_ms = 0;
+}
+
+static inline void power_usb_shutdown_start(power_usb_shutdown_t *st,
+                                            int64_t now_ms,
+                                            uint32_t timeout_ms) {
+  if (st == NULL) {
+    return;
+  }
+  st->active = true;
+  st->detach_seen = false;
+  st->deadline_ms = now_ms + (int64_t)timeout_ms;
+  st->settle_end_ms = 0;
+}
+
+static inline power_usb_shutdown_result_t power_usb_shutdown_step(
+    power_usb_shutdown_t *st, bool usb_connected, int64_t now_ms,
+    uint32_t post_detach_settle_ms) {
+  if (st == NULL || !st->active) {
+    return POWER_USB_SHUTDOWN_DONE_DETACHED;
+  }
+  if (!usb_connected) {
+    if (!st->detach_seen) {
+      st->detach_seen = true;
+      st->settle_end_ms = now_ms + (int64_t)post_detach_settle_ms;
+    }
+    if (now_ms >= st->settle_end_ms) {
+      power_usb_shutdown_reset(st);
+      return POWER_USB_SHUTDOWN_DONE_DETACHED;
+    }
+  } else {
+    st->detach_seen = false;
+    st->settle_end_ms = 0;
+  }
+  if (now_ms >= st->deadline_ms) {
+    power_usb_shutdown_reset(st);
+    return POWER_USB_SHUTDOWN_DONE_TIMEOUT;
+  }
+  return POWER_USB_SHUTDOWN_PENDING;
+}
+
 #endif  // POWER_LOGIC_H

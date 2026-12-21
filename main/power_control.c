@@ -31,6 +31,8 @@
 /* Timing constants */
 #define POWER_OFF_COOLDOWN_MS 45000U
 #define POWER_OFF_DELAY_MS 10000U
+#define USB_STANDBY_SHUTDOWN_TIMEOUT_MS 2000U
+#define USB_STANDBY_POST_DETACH_SETTLE_MS 150U
 #define USB_CONNECT_TIMEOUT_MS 10000U
 #define TRIGGER_POLL_INTERVAL_MS 25U
 #define TRIGGER_DEBOUNCE_SAMPLES 3U
@@ -471,6 +473,37 @@ static void deenergize_relay(int64_t now, bool *relay_on,
   }
 }
 
+static void begin_relay_shutdown(int64_t now, const char *reason,
+                                 power_usb_shutdown_t *usb_shutdown,
+                                 bool *relay_on, bool *off_delay_active,
+                                 bool *cooldown_active,
+                                 int64_t *cooldown_end_ms,
+                                 bool *usb_wait_active,
+                                 uint8_t *pending_preset) {
+  *off_delay_active = false;
+  *usb_wait_active = false;
+  *pending_preset = 0;
+
+  /* Request USB standby (OUT 0x08 0x00) before opening the mains relay so the
+   * Master FusionAmp transmits POWER OFF to linked Slave speakers and saves
+   * state cleanly before losing 230 V AC. */
+  if (usb_driver_is_connected() && usb_driver_has_valid_state() &&
+      usb_driver_request_standby() == ESP_OK) {
+    power_usb_shutdown_start(usb_shutdown, now,
+                             USB_STANDBY_SHUTDOWN_TIMEOUT_MS);
+    ESP_LOGI(TAG,
+             "%s; requested USB standby for Master & Slaves, waiting up to "
+             "%u ms for USB detach before opening relay.",
+             reason, (unsigned)USB_STANDBY_SHUTDOWN_TIMEOUT_MS);
+    return;
+  }
+
+  ESP_LOGI(TAG, "%s; opening amplifier mains relay.", reason);
+  power_usb_shutdown_reset(usb_shutdown);
+  deenergize_relay(now, relay_on, off_delay_active, cooldown_active,
+                   cooldown_end_ms, usb_wait_active, pending_preset);
+}
+
 static void trigger_monitor_task(void *arg) {
   (void)arg;
   ESP_LOGI(TAG, "Power & trigger monitor task started.");
@@ -514,6 +547,8 @@ static void trigger_monitor_task(void *arg) {
       cooldown_active ? (start_ms + (int64_t)POWER_OFF_COOLDOWN_MS) : 0;
   bool off_delay_active = false;
   int64_t off_delay_end_ms = 0;
+  power_usb_shutdown_t usb_shutdown;
+  power_usb_shutdown_reset(&usb_shutdown);
   bool usb_wait_active = false;
   int64_t usb_wait_end_ms = 0;
   bool usb_timeout_logged = false;
@@ -636,15 +671,37 @@ static void trigger_monitor_task(void *arg) {
       ESP_LOGI(TAG, "Power-off cooldown complete; entering low-power standby.");
     }
 
-    /* Unified mode & trigger state machine (crash lockout acts as FORCE_OFF) */
-    if (eff_mode == POWER_MODE_FORCE_OFF) {
+    /* Complete an in-flight USB standby shutdown before processing new modes
+     * so once OUT 0x08 0x00 has been sent, the relay always finishes opening
+     * cleanly instead of stranding a sleeping amp on relay ON. */
+    if (relay_on && usb_shutdown.active) {
+      off_delay_active = false;
+      pending_preset = 0;
+      power_usb_shutdown_result_t res = power_usb_shutdown_step(
+          &usb_shutdown, usb_driver_is_connected(), now,
+          USB_STANDBY_POST_DETACH_SETTLE_MS);
+      if (res != POWER_USB_SHUTDOWN_PENDING) {
+        if (res == POWER_USB_SHUTDOWN_DONE_DETACHED) {
+          ESP_LOGI(TAG,
+                   "USB detached after standby; opening amplifier mains relay.");
+        } else {
+          ESP_LOGW(TAG,
+                   "USB standby detach timed out (%u ms); opening amplifier "
+                   "mains relay.",
+                   (unsigned)USB_STANDBY_SHUTDOWN_TIMEOUT_MS);
+        }
+        deenergize_relay(now, &relay_on, &off_delay_active, &cooldown_active,
+                         &cooldown_end_ms, &usb_wait_active, &pending_preset);
+      }
+    } else if (eff_mode == POWER_MODE_FORCE_OFF) {
       off_delay_active = false;
       pending_preset = 0;
       last_acted_trigger = 0;
       if (relay_on) {
-        ESP_LOGI(TAG, "Force-off active; disabling amplifier mains relay.");
-        deenergize_relay(now, &relay_on, &off_delay_active, &cooldown_active,
-                         &cooldown_end_ms, &usb_wait_active, &pending_preset);
+        begin_relay_shutdown(now, "Force-off active", &usb_shutdown, &relay_on,
+                             &off_delay_active, &cooldown_active,
+                             &cooldown_end_ms, &usb_wait_active,
+                             &pending_preset);
       }
     } else if (eff_mode == POWER_MODE_FORCE_ON) {
       off_delay_active = false;
@@ -688,10 +745,10 @@ static void trigger_monitor_task(void *arg) {
             off_delay_end_ms = now + (int64_t)POWER_OFF_DELAY_MS;
             ESP_LOGI(TAG, "No 12V trigger active; starting 10 s off-delay.");
           } else if (now >= off_delay_end_ms) {
-            ESP_LOGI(TAG, "10 s off-delay elapsed; powering off amplifier.");
-            deenergize_relay(now, &relay_on, &off_delay_active,
-                             &cooldown_active, &cooldown_end_ms,
-                             &usb_wait_active, &pending_preset);
+            begin_relay_shutdown(now, "10 s off-delay elapsed", &usb_shutdown,
+                                 &relay_on, &off_delay_active, &cooldown_active,
+                                 &cooldown_end_ms, &usb_wait_active,
+                                 &pending_preset);
           }
         }
       } else {
@@ -806,7 +863,7 @@ static void trigger_monitor_task(void *arg) {
     /* Non-blocking USB readiness check & deferred preset application */
     bool usb_connected = usb_driver_is_connected();
     bool usb_ready = usb_connected && usb_driver_has_valid_state();
-    if (relay_on) {
+    if (relay_on && !usb_shutdown.active) {
       if (usb_ready) {
         if (usb_wait_active) {
           ESP_LOGI(TAG, "Amplifier connected and initial state synchronized.");
@@ -851,6 +908,8 @@ static void trigger_monitor_task(void *arg) {
       } else {
         current_state = POWER_STATE_OFF;
       }
+    } else if (usb_shutdown.active) {
+      current_state = POWER_STATE_SHUTTING_DOWN;
     } else if (off_delay_active && now < off_delay_end_ms) {
       off_delay_rem_ms = (uint32_t)(off_delay_end_ms - now);
       current_state = POWER_STATE_SHUTTING_DOWN;

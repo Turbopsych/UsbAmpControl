@@ -60,6 +60,12 @@ int16_t hypex_decode_volume(const uint8_t *pkt);
 void hypex_build_settings_packet(const uint8_t *shadow44, uint8_t *out_pkt64);
 
 /**
+ * @brief Build a 64-byte OUT 0x08 0x00 DSP standby packet (zeroes bytes 2..63;
+ *        never emits EEPROM-writing 0x08 subcommands).
+ */
+bool hypex_build_standby_packet(uint8_t *out_pkt64);
+
+/**
  * @brief Apply @p command onto an already-initialized 64-byte OUT 0x05 packet
  *        (respecting @p amp_channels when 1..3 for Output FIR enablement).
  */

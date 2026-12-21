@@ -1016,6 +1016,22 @@ static void test_report_lengths_channels_boot_fw_and_utf8_truncation(void) {
   TEST_ASSERT_STR_EQ(small_buf, "A");
 }
 
+static void test_dsp_standby_packet_builder(void) {
+  uint8_t pkt[HYPEX_PACKET_SIZE];
+  memset(pkt, 0xFF, sizeof(pkt));
+
+  /* Standby packet: OUT 0x08 0x00, bytes [2..63] zeroed */
+  TEST_ASSERT(hypex_build_standby_packet(pkt));
+  TEST_ASSERT_EQ_INT(pkt[0], HYPEX_REPORT_ID_DSP_ACTION);
+  TEST_ASSERT_EQ_INT(pkt[1], HYPEX_DSP_ACTION_STANDBY);
+  for (size_t i = 2U; i < HYPEX_PACKET_SIZE; i++) {
+    TEST_ASSERT_EQ_INT(pkt[i], 0x00);
+  }
+
+  /* NULL buffer rejected safely */
+  TEST_ASSERT(!hypex_build_standby_packet(NULL));
+}
+
 int main(void) {
   RUN_TEST(test_device_info_fa253_fa251_and_legacy_fw);
   RUN_TEST(test_device_identity_and_ext_product_code);
@@ -1031,5 +1047,6 @@ int main(void) {
   RUN_TEST(test_eeprom_safety_offsets_eq_and_noop_all_actions);
   RUN_TEST(test_telemetry_edge_cases_and_reserved_masks);
   RUN_TEST(test_report_lengths_channels_boot_fw_and_utf8_truncation);
+  RUN_TEST(test_dsp_standby_packet_builder);
   TEST_MAIN_END("test_hypex_codec");
 }
