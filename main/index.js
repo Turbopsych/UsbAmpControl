@@ -488,12 +488,16 @@
                         0,
                         Math.ceil((AppState.power.offDelayRemainingMs - elapsedSinceRx) / 1000)
                     );
-                    this.setBadgeLabel(
-                        badgeEl,
-                        'status-pending',
-                        'Auto-Off Delay',
-                        ` (${remSec}s)`
-                    );
+                    if (remSec > 0) {
+                        this.setBadgeLabel(
+                            badgeEl,
+                            'status-pending',
+                            'Auto-Off Delay',
+                            ` (${remSec}s)`
+                        );
+                    } else {
+                        this.setBadgeLabel(badgeEl, 'status-pending', 'Shutting Down…', '');
+                    }
                     break;
                 }
                 case POWER_STATE.ON:

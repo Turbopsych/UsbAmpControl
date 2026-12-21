@@ -46,6 +46,13 @@ esp_err_t usb_driver_start(UBaseType_t host_lib_prio,
 esp_err_t usb_driver_enqueue_command(control_action_t command);
 
 /**
+ * @brief Enqueue a Hypex USB standby command (OUT 0x08 0x00) to put the Master
+ *        and any Master-Slave linked Slave speakers cleanly into standby before
+ *        opening the mains relay.
+ */
+esp_err_t usb_driver_request_standby(void);
+
+/**
  * @brief Populate @p out_state with an atomic snapshot of the cached amplifier state.
  */
 void usb_driver_get_state(usb_amp_state_t *out_state);

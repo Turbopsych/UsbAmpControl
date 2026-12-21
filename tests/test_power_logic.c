@@ -831,6 +831,60 @@ static void test_standby_levels_and_rtc_guard_edge_cases(void) {
   TEST_ASSERT(power_boot_cooldown_required(&idle, &both, false));
 }
 
+static void test_usb_standby_shutdown_sequence(void) {
+  /* NULL and inactive guards */
+  power_usb_shutdown_reset(NULL);
+  power_usb_shutdown_start(NULL, 0, 2000U);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(NULL, true, 0, 150U),
+                     POWER_USB_SHUTDOWN_DONE_DETACHED);
+
+  power_usb_shutdown_t st;
+  power_usb_shutdown_reset(&st);
+  TEST_ASSERT(!st.active);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 1000, 150U),
+                     POWER_USB_SHUTDOWN_DONE_DETACHED);
+
+  /* Normal flow: USB detaches at +500 ms, settles 150 ms -> DONE_DETACHED at +650 ms */
+  power_usb_shutdown_start(&st, 1000, 2000U);
+  TEST_ASSERT(st.active);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 1000, 150U),
+                     POWER_USB_SHUTDOWN_PENDING);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 1475, 150U),
+                     POWER_USB_SHUTDOWN_PENDING);
+  TEST_ASSERT(!st.detach_seen);
+
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 1500, 150U),
+                     POWER_USB_SHUTDOWN_PENDING);
+  TEST_ASSERT(st.detach_seen);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 1625, 150U),
+                     POWER_USB_SHUTDOWN_PENDING);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 1650, 150U),
+                     POWER_USB_SHUTDOWN_DONE_DETACHED);
+  TEST_ASSERT(!st.active);
+
+  /* Safety timeout: USB never detaches -> DONE_TIMEOUT at hard 2000 ms cap */
+  power_usb_shutdown_start(&st, 5000, 2000U);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 6975, 150U),
+                     POWER_USB_SHUTDOWN_PENDING);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 7000, 150U),
+                     POWER_USB_SHUTDOWN_DONE_TIMEOUT);
+  TEST_ASSERT(!st.active);
+
+  /* Late detach near deadline (at +1950 ms) is still bounded by hard +2000 ms cap */
+  power_usb_shutdown_start(&st, 8000, 2000U);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 9950, 150U),
+                     POWER_USB_SHUTDOWN_PENDING);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 10000, 150U),
+                     POWER_USB_SHUTDOWN_DONE_TIMEOUT);
+  TEST_ASSERT(!st.active);
+
+  /* Zero post-detach settle completes immediately on first detached sample */
+  power_usb_shutdown_start(&st, 12000, 2000U);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 12400, 0U),
+                     POWER_USB_SHUTDOWN_DONE_DETACHED);
+  TEST_ASSERT(!st.active);
+}
+
 int main(void) {
   RUN_TEST(test_trigger_priority_truth_table);
   RUN_TEST(test_debounce_glitch_rejection_and_1_to_3_fallback);
@@ -847,5 +901,6 @@ int main(void) {
   RUN_TEST(test_crash_guard_validation_and_manual_clear_sequence);
   RUN_TEST(test_debounce_step_edge_cases);
   RUN_TEST(test_standby_levels_and_rtc_guard_edge_cases);
+  RUN_TEST(test_usb_standby_shutdown_sequence);
   TEST_MAIN_END("test_power_logic");
 }

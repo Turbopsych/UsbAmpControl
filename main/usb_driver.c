@@ -732,6 +732,13 @@ static void in_transfer_callback(usb_transfer_t *transfer) {
                    "Ignoring truncated extended device info packet (%d bytes).",
                    transfer->actual_num_bytes);
         }
+      } else if (report_id == HYPEX_REPORT_ID_DSP_ACTION) {
+        uint8_t status = (transfer->actual_num_bytes >= 2)
+                             ? transfer->data_buffer[1]
+                             : 0x00U;
+        ESP_LOGI(TAG_CLASS,
+                 "Hypex DSP power action reply (IN 0x08): status=0x%02X (%d bytes).",
+                 (unsigned)status, transfer->actual_num_bytes);
       } else {
         ESP_LOGD(TAG_DRIVER, "Unhandled HID packet (0x%02X, %d bytes).",
                  report_id, transfer->actual_num_bytes);
@@ -939,6 +946,18 @@ esp_err_t usb_driver_enqueue_command(control_action_t command) {
   return ESP_OK;
 }
 
+esp_err_t usb_driver_request_standby(void) {
+  if (!s_dev_opened || !s_has_valid_state) {
+    return ESP_ERR_INVALID_STATE;
+  }
+  usb_driver_clear_pending_volume();
+  control_action_t cmd = {
+      .action = ACTION_SET_USB_POWER,
+      .value = 0,
+  };
+  return usb_driver_enqueue_command(cmd);
+}
+
 static void prepare_command_packet(uint8_t *buf, control_action_t command) {
   uint8_t amp_channels = 0U;
   if (s_state_mutex != NULL &&
@@ -979,6 +998,7 @@ static void action_execute_command(class_driver_t *driver_obj) {
     if (!has_qcmd) {
       dispatch_vol = true;
     } else if (qcmd.cmd.action != ACTION_SET_PRESET &&
+               qcmd.cmd.action != ACTION_SET_USB_POWER &&
                (int32_t)(vol_seq - qcmd.seq) < 0) {
       dispatch_vol = true;
     }
@@ -1067,6 +1087,42 @@ static void action_execute_command(class_driver_t *driver_obj) {
                (unsigned)target_preset);
       return;
     }
+  }
+
+  if (command.action == ACTION_SET_USB_POWER) {
+    uint8_t subcmd = (command.value != 0) ? HYPEX_DSP_ACTION_WAKE
+                                          : HYPEX_DSP_ACTION_STANDBY;
+    if (!hypex_build_dsp_action_packet(subcmd,
+                                       driver_obj->out_transfer->data_buffer)) {
+      queued_command_t dropped;
+      (void)xQueueReceive(s_command_queue, &dropped, 0);
+      driver_obj->cmd_submit_retries = 0U;
+      return;
+    }
+    esp_err_t pwr_err = submit_out_packet(driver_obj);
+    if (pwr_err == ESP_OK) {
+      queued_command_t popped;
+      (void)xQueueReceive(s_command_queue, &popped, 0);
+      driver_obj->cmd_submit_retries = 0U;
+      if (command.value == 0) {
+        usb_driver_clear_pending_volume();
+      }
+      ESP_LOGI(TAG_CLASS, "Sent Hypex USB %s command (OUT 0x08 0x%02X).",
+               (command.value != 0) ? "wake" : "standby", (unsigned)subcmd);
+    } else {
+      driver_obj->cmd_submit_retries++;
+      if (driver_obj->cmd_submit_retries >= MAX_CMD_SUBMIT_RETRIES ||
+          pwr_err == ESP_ERR_NOT_FOUND || pwr_err == ESP_ERR_INVALID_ARG) {
+        queued_command_t dropped;
+        (void)xQueueReceive(s_command_queue, &dropped, 0);
+        driver_obj->cmd_submit_retries = 0U;
+        ESP_LOGW(TAG_DRIVER, "Dropping USB power command after submit error: %s",
+                 esp_err_to_name(pwr_err));
+      } else {
+        vTaskDelay(ms_to_ticks_min1(5U));
+      }
+    }
+    return;
   }
 
   prepare_command_packet(driver_obj->out_transfer->data_buffer, command);
