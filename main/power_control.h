@@ -33,7 +33,7 @@ typedef enum {
   POWER_STATE_COOLDOWN = 1,      /**< Relay OFF, 45 s SMPS NTC cooldown active */
   POWER_STATE_POWERING_ON = 2,   /**< Relay ON, waiting for Hypex USB connection */
   POWER_STATE_ON = 3,            /**< Relay ON, operational */
-  POWER_STATE_SHUTTING_DOWN = 4, /**< Relay ON, 10 s trigger-loss off-delay active */
+  POWER_STATE_SHUTTING_DOWN = 4, /**< Relay ON, 10 s auto-off delay (>0 ms) or USB standby shutdown (0 ms) */
 } power_state_t;
 
 /**
@@ -48,7 +48,7 @@ typedef struct {
   bool eco_sleep_enabled;          /**< Persisted NVS toggle: stop Wi-Fi after 60 s in AUTO off */
   bool eco_sleep_active;           /**< True while Wi-Fi is suspended in Eco Trigger Sleep */
   uint8_t active_trigger_preset;   /**< 0 when no trigger is asserted, else 1..3 */
-  uint32_t off_delay_remaining_ms; /**< Remaining ms before relay turns off */
+  uint32_t off_delay_remaining_ms; /**< Remaining ms of 10 s auto-off delay (0 during USB standby shutdown) */
   uint32_t cooldown_remaining_ms;  /**< Remaining ms before relay may turn on */
 } power_status_t;
 

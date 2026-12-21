@@ -73,15 +73,13 @@ void hypex_build_settings_packet(const uint8_t *shadow44, uint8_t *out_pkt64) {
   hypex_sanitize_shadow_settings(out_pkt64);
 }
 
-bool hypex_build_dsp_action_packet(uint8_t action_subcmd, uint8_t *out_pkt64) {
-  if (out_pkt64 == NULL ||
-      (action_subcmd != HYPEX_DSP_ACTION_STANDBY &&
-       action_subcmd != HYPEX_DSP_ACTION_WAKE)) {
+bool hypex_build_standby_packet(uint8_t *out_pkt64) {
+  if (out_pkt64 == NULL) {
     return false;
   }
   memset(out_pkt64, 0x00, HYPEX_PACKET_SIZE);
   out_pkt64[0] = HYPEX_REPORT_ID_DSP_ACTION;
-  out_pkt64[1] = action_subcmd;
+  out_pkt64[1] = HYPEX_DSP_ACTION_STANDBY;
   return true;
 }
 
@@ -576,7 +574,6 @@ hypex_cmd_validation_t hypex_validate_command(control_action_t *inout_cmd,
     case ACTION_SET_FIR_P1:
     case ACTION_SET_FIR_P2:
     case ACTION_SET_FIR_P3:
-    case ACTION_SET_USB_POWER:
       inout_cmd->value = (inout_cmd->value != 0) ? 1 : 0;
       return HYPEX_CMD_OK;
 

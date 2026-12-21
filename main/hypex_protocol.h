@@ -64,9 +64,8 @@
 #define HYPEX_CMD_GET_FILTER_0 0x03U
 #define HYPEX_CMD_GET_FILTER_1 0x08U
 
-/* Safe DSP3-213 OUT 0x08 power subcommands (never emit EEPROM writes 0x14/0x15) */
+/* Safe DSP3-213 OUT 0x08 standby subcommand (never emit EEPROM writes 0x14/0x15) */
 #define HYPEX_DSP_ACTION_STANDBY 0x00U
-#define HYPEX_DSP_ACTION_WAKE 0x01U
 
 #define HYPEX_VOLUME_MIN_DB (-96)
 #define HYPEX_VOLUME_MAX_DB (18)
@@ -179,7 +178,6 @@ typedef enum {
   ACTION_SET_FIR_P1,     /**< value: 0 (bypass) or 1 (enable loaded FIR) */
   ACTION_SET_FIR_P2,     /**< value: 0 (bypass) or 1 (enable loaded FIR) */
   ACTION_SET_FIR_P3,     /**< value: 0 (bypass) or 1 (enable loaded FIR) */
-  ACTION_SET_USB_POWER,  /**< value: 0 (standby OUT 0x08 0x00) or 1 (wake OUT 0x08 0x01) */
 } control_action_type_t;
 
 /**

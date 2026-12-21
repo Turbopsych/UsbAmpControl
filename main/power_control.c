@@ -481,9 +481,10 @@ static void begin_relay_shutdown(int64_t now, const char *reason,
                                  bool *usb_wait_active,
                                  uint8_t *pending_preset) {
   *off_delay_active = false;
+  *usb_wait_active = false;
   *pending_preset = 0;
 
-  /* Send USB standby (OUT 0x08 0x00) before opening the mains relay so the
+  /* Request USB standby (OUT 0x08 0x00) before opening the mains relay so the
    * Master FusionAmp transmits POWER OFF to linked Slave speakers and saves
    * state cleanly before losing 230 V AC. */
   if (usb_driver_is_connected() && usb_driver_has_valid_state() &&
@@ -491,8 +492,8 @@ static void begin_relay_shutdown(int64_t now, const char *reason,
     power_usb_shutdown_start(usb_shutdown, now,
                              USB_STANDBY_SHUTDOWN_TIMEOUT_MS);
     ESP_LOGI(TAG,
-             "%s; sent USB standby to Master & Slaves, waiting up to %u ms "
-             "for USB detach before opening relay.",
+             "%s; requested USB standby for Master & Slaves, waiting up to "
+             "%u ms for USB detach before opening relay.",
              reason, (unsigned)USB_STANDBY_SHUTDOWN_TIMEOUT_MS);
     return;
   }

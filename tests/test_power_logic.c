@@ -880,8 +880,47 @@ static void test_usb_standby_shutdown_sequence(void) {
 
   /* Zero post-detach settle completes immediately on first detached sample */
   power_usb_shutdown_start(&st, 12000, 2000U);
-  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 12400, 0U),
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 12000, 0U),
                      POWER_USB_SHUTDOWN_DONE_DETACHED);
+  TEST_ASSERT(!st.active);
+
+  /* USB bounce (false -> true -> false) resets settle window */
+  power_usb_shutdown_start(&st, 20000, 2000U);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 20500, 150U),
+                     POWER_USB_SHUTDOWN_PENDING);
+  TEST_ASSERT(st.detach_seen);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 20550, 150U),
+                     POWER_USB_SHUTDOWN_PENDING);
+  TEST_ASSERT(!st.detach_seen);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 20700, 150U),
+                     POWER_USB_SHUTDOWN_PENDING);
+  TEST_ASSERT(st.detach_seen);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 20825, 150U),
+                     POWER_USB_SHUTDOWN_PENDING);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 20850, 150U),
+                     POWER_USB_SHUTDOWN_DONE_DETACHED);
+  TEST_ASSERT(!st.active);
+
+  /* Exact tie settle_end_ms == deadline_ms reports DONE_DETACHED */
+  power_usb_shutdown_start(&st, 30000, 2000U);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 31850, 150U),
+                     POWER_USB_SHUTDOWN_PENDING);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 32000, 150U),
+                     POWER_USB_SHUTDOWN_DONE_DETACHED);
+  TEST_ASSERT(!st.active);
+
+  /* Re-starting mid-settle resets detach_seen cleanly */
+  power_usb_shutdown_start(&st, 40000, 2000U);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 40200, 150U),
+                     POWER_USB_SHUTDOWN_PENDING);
+  TEST_ASSERT(st.detach_seen);
+  power_usb_shutdown_start(&st, 40250, 2000U);
+  TEST_ASSERT(!st.detach_seen);
+
+  /* Zero timeout with USB still connected times out immediately */
+  power_usb_shutdown_start(&st, 50000, 0U);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 50000, 150U),
+                     POWER_USB_SHUTDOWN_DONE_TIMEOUT);
   TEST_ASSERT(!st.active);
 }
 

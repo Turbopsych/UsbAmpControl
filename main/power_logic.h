@@ -447,6 +447,9 @@ static inline power_usb_shutdown_result_t power_usb_shutdown_step(
       power_usb_shutdown_reset(st);
       return POWER_USB_SHUTDOWN_DONE_DETACHED;
     }
+  } else {
+    st->detach_seen = false;
+    st->settle_end_ms = 0;
   }
   if (now_ms >= st->deadline_ms) {
     power_usb_shutdown_reset(st);
