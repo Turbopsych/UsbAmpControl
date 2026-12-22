@@ -935,41 +935,42 @@ static void test_usb_standby_wait_ready_sequence(void) {
   power_usb_shutdown_t st;
   power_usb_shutdown_reset(&st);
 
-  /* 1. Start waiting for USB ready during POWERING_ON (4000 ms cap).
+  /* 1. Start waiting for USB ready during POWERING_ON (7000 ms cap).
    *    Must return WAIT_READY regardless of usb_connected (still settling)
    *    until standby is sent or ready_deadline_ms expires. */
-  power_usb_shutdown_start_wait_ready(&st, 1000, 4000U);
+  power_usb_shutdown_start_wait_ready(&st, 1000, 7000U);
   TEST_ASSERT(st.active);
   TEST_ASSERT(!st.standby_sent);
   TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 1000, 150U),
                      POWER_USB_SHUTDOWN_WAIT_READY);
-  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 2500, 150U),
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 4500, 150U),
                      POWER_USB_SHUTDOWN_WAIT_READY);
-  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 4975, 150U),
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 7975, 150U),
                      POWER_USB_SHUTDOWN_WAIT_READY);
 
-  /* 2. USB settles at t=2800 -> mark_sent() transitions cleanly to detach wait
-   *    with a fresh 2000 ms deadline, then detaches & settles cleanly. */
-  power_usb_shutdown_start_wait_ready(&st, 1000, 4000U);
-  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 1800, 150U),
+  /* 2. USB settles at t=5600 (e.g. after cold-boot recovery) -> mark_sent()
+   *    transitions cleanly to detach wait with a fresh 2000 ms deadline, then
+   *    detaches & settles cleanly. */
+  power_usb_shutdown_start_wait_ready(&st, 1000, 7000U);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 3200, 150U),
                      POWER_USB_SHUTDOWN_WAIT_READY);
-  power_usb_shutdown_mark_sent(&st, 2800, 2000U);
+  power_usb_shutdown_mark_sent(&st, 5600, 2000U);
   TEST_ASSERT(st.active);
   TEST_ASSERT(st.standby_sent);
   TEST_ASSERT(!st.detach_seen);
-  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 3000, 150U),
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 5800, 150U),
                      POWER_USB_SHUTDOWN_PENDING);
-  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 3200, 150U),
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 6000, 150U),
                      POWER_USB_SHUTDOWN_PENDING);
-  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 3350, 150U),
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 6150, 150U),
                      POWER_USB_SHUTDOWN_DONE_DETACHED);
   TEST_ASSERT(!st.active);
 
   /* 3. Ready wait expires at exact ready_deadline_ms -> READY_TIMEOUT */
-  power_usb_shutdown_start_wait_ready(&st, 10000, 4000U);
-  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 13975, 150U),
+  power_usb_shutdown_start_wait_ready(&st, 10000, 7000U);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 16975, 150U),
                      POWER_USB_SHUTDOWN_WAIT_READY);
-  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 14000, 150U),
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 17000, 150U),
                      POWER_USB_SHUTDOWN_READY_TIMEOUT);
   TEST_ASSERT(!st.active);
   TEST_ASSERT(!st.standby_sent);

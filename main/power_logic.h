@@ -190,7 +190,7 @@ static inline void power_vbus_fault_rearm_blanking(power_vbus_fault_state_t *st,
  * @p blanking_ms window to ignore VBUS startup inrush, and requires
  * @p required_samples consecutive matching samples to assert (or clear when
  * @p latch_until_relay_off is false). When @p latch_until_relay_off is true
- * (Rev 2.3 GPIO 21 latched shutoff), once asserted the fault stays latched
+ * (GPIO 21 latched shutoff), once asserted the fault stays latched
  * while @p relay_on remains true — preventing hiccup oscillation after U9.EN
  * is driven low and U9 releases /VBUS_FLT_N back high — and clears only when
  * @p relay_on becomes false.
@@ -317,8 +317,8 @@ static inline uint8_t power_mode_from_stored_byte(uint8_t raw) {
   return (raw <= 2U) ? raw : 0U;
 }
 
-/* Integrity-checked noinit crash-streak counter for relay lockout after
- * repeated consecutive crash resets (threshold: 3). */
+/* Integrity-checked noinit crash-streak counter for amplifier output lockout
+ * after repeated consecutive crash resets (threshold: 3). */
 #define POWER_CRASH_MAGIC 0x5541434CUL
 #define POWER_CRASH_XOR_KEY 0x5AA5A55AUL
 #define POWER_CRASH_LOCKOUT_THRESHOLD 3U

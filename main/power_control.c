@@ -31,7 +31,7 @@
 /* Timing constants */
 #define POWER_OFF_COOLDOWN_MS 3000U
 #define POWER_OFF_DELAY_MS 10000U
-#define USB_STANDBY_READY_WAIT_MS 4000U
+#define USB_STANDBY_READY_WAIT_MS 7000U
 #define USB_STANDBY_SHUTDOWN_TIMEOUT_MS 2000U
 #define USB_STANDBY_POST_DETACH_SETTLE_MS 150U
 #define USB_CONNECT_TIMEOUT_MS 10000U
@@ -332,9 +332,8 @@ static void configure_trigger_gpios(void) {
 }
 
 static void configure_vbus_fault_gpio(void) {
-  /* Active-low open-drain FAULT output from U9 (TPS2553DBVR, Rev 2.2) with
-   * external 10 kOhm pull-up to +3V3. Enabling the internal pull-up keeps
-   * GPIO 13 safely HIGH on Rev 2.0/2.1 boards where the pin is unconnected.
+  /* Active-low open-drain FAULT output from U9 (TPS2553DBVR) with external
+   * 10 kOhm pull-up to +3V3 (internal pull-up enabled as backup).
    * Intentionally not configured as a Light Sleep wakeup source. */
   gpio_config_t fault_io_conf = {
       .pin_bit_mask = (1ULL << POWER_VBUS_FAULT_PIN),
@@ -460,6 +459,7 @@ static void deenergize_amp(int64_t now, bool *amp_on, bool *off_delay_active,
 }
 
 static void begin_amp_shutdown(int64_t now, const char *reason,
+                               bool usb_timed_out,
                                power_usb_shutdown_t *usb_shutdown,
                                bool *amp_on, bool *off_delay_active,
                                bool *cooldown_active, int64_t *cooldown_end_ms,
@@ -489,6 +489,19 @@ static void begin_amp_shutdown(int64_t now, const char *reason,
              "%s; requested USB standby for Master & Slaves, waiting up to "
              "%u ms for USB detach before disabling VBUS.",
              reason, (unsigned)USB_STANDBY_SHUTDOWN_TIMEOUT_MS);
+    return;
+  }
+
+  /* If the initial 10 s USB connect timeout already elapsed with no amplifier
+   * attached (e.g. cable unplugged or rear mains switch off), skip WAIT_READY
+   * and disable VBUS immediately. */
+  if (usb_timed_out && !usb_driver_is_connected()) {
+    ESP_LOGW(TAG,
+             "%s; amplifier never connected on USB, disabling VBUS immediately.",
+             reason);
+    power_usb_shutdown_reset(usb_shutdown);
+    deenergize_amp(now, amp_on, off_delay_active, cooldown_active,
+                   cooldown_end_ms, usb_wait_active, pending_preset);
     return;
   }
 
@@ -739,9 +752,9 @@ static void trigger_monitor_task(void *arg) {
       pending_preset = 0;
       last_acted_trigger = 0;
       if (amp_on) {
-        begin_amp_shutdown(now, "Force-off active", &usb_shutdown, &amp_on,
-                           &off_delay_active, &cooldown_active,
-                           &cooldown_end_ms, &usb_wait_active,
+        begin_amp_shutdown(now, "Force-off active", usb_timeout_logged,
+                           &usb_shutdown, &amp_on, &off_delay_active,
+                           &cooldown_active, &cooldown_end_ms, &usb_wait_active,
                            &pending_preset);
       }
     } else if (eff_mode == POWER_MODE_FORCE_ON) {
@@ -785,8 +798,9 @@ static void trigger_monitor_task(void *arg) {
             off_delay_end_ms = now + (int64_t)POWER_OFF_DELAY_MS;
             ESP_LOGI(TAG, "No 12V trigger active; starting 10 s off-delay.");
           } else if (now >= off_delay_end_ms) {
-            begin_amp_shutdown(now, "10 s off-delay elapsed", &usb_shutdown,
-                               &amp_on, &off_delay_active, &cooldown_active,
+            begin_amp_shutdown(now, "10 s off-delay elapsed",
+                               usb_timeout_logged, &usb_shutdown, &amp_on,
+                               &off_delay_active, &cooldown_active,
                                &cooldown_end_ms, &usb_wait_active,
                                &pending_preset);
           }
