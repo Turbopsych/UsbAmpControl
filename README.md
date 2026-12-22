@@ -44,11 +44,18 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 > [!NOTE]
 > **`main` targets Rev 3.0 relay-less hardware (`GPIO 21` USB VBUS wake/standby; `GPIO 14` mains-relay control has been removed).** Do not flash `main` onto an existing **Rev 2.0–2.4** mains-relay board — use tag [`rev2-relay-final`](https://github.com/Turbopsych/UsbAmpControl/tree/rev2-relay-final) (`d8b98f7`) for the final Rev 2.x relay-compatible firmware.
 
-1. **ESP32-S3 Controller Hardware:** The Rev 3.0 relay-less `98.0 × 56.0 mm` 4-layer 5 V SELV custom PCB (`hardware/usb_amp_control_pcb_v3/BOM.md` + 3D-printed enclosure in `hardware/enclosure_v3/README.md`) or an ESP32-S3 DevKit with dual USB ports / USB-OTG breakout and switchable VBUS.
+1. **ESP32-S3 Controller Hardware:** The Rev 3.0 relay-less `98.0 × 56.0 mm` 4-layer 5 V SELV custom PCB ([BOM & PCBA guide](hardware/usb_amp_control_pcb_v3/BOM.md) + [3D-printed enclosure](hardware/enclosure_v3/README.md)) or an ESP32-S3 DevKit with dual USB ports / USB-OTG breakout and switchable VBUS.
 2. **Hypex Fusion Plate Amplifier** connected via USB to the ESP32-S3 USB-OTG Host port (`J1`); the `0 → 5 V` VBUS rising edge wakes the Master & linked Slave amplifiers from standby, and `OUT 0x08 0x00` puts Master & Slaves cleanly back into standby before VBUS drops.
 3. **(Optional) 12V Optocoupler Trigger Interface** (integrated `3×` `EL817S1(C)(TU)-F` on Rev 3.0 PCB) converting 12V preamp/AVR trigger outputs to active-low 3.3V logic.
 4. **5V USB-C Power Supply** (`J3` on Rev 3.0 PCB, protected by `TPS259631` `5.77 V` OVLO eFuse + `SMF12A` TVS, feeding `LM66200` + `TLV62569` 3.3 V buck).
 5. **Non-Conductive Enclosure** (plastic / 3D-printed PETG/ASA in `hardware/enclosure_v3/`) — keeps the ESP32-S3 onboard PCB Wi-Fi antenna unobstructed and avoids 12V trigger ground loops on the `3.5 mm` jacks.
+
+### Schematics, PCB & Enclosure Files
+
+| Hardware Revision | Target Firmware | Schematic & Renders | PCB, BOM & JLCPCB | 3D-Printable Enclosure |
+| :--- | :--- | :--- | :--- | :--- |
+| **Rev 3.0 (Current, Relay-less 5 V SELV)** | `main` | [KiCad Schematic](hardware/usb_amp_control_pcb_v3/usb_amp_control_pcb_v3.kicad_sch) · [SVG Render](hardware/usb_amp_control_pcb_v3/renders/usb_amp_control_pcb_v3.svg) · [3D Iso](hardware/usb_amp_control_pcb_v3/renders/pcb_3d_iso.png) ([Top](hardware/usb_amp_control_pcb_v3/renders/pcb_3d_top.png) / [Bottom](hardware/usb_amp_control_pcb_v3/renders/pcb_3d_bottom.png)) | [KiCad PCB](hardware/usb_amp_control_pcb_v3/usb_amp_control_pcb_v3.kicad_pcb) · [BOM & Assembly](hardware/usb_amp_control_pcb_v3/BOM.md) · [JLCPCB PCBA](hardware/usb_amp_control_pcb_v3/jlcpcb/) | [Enclosure Guide](hardware/enclosure_v3/README.md) · [STEP / CAD / `.3mf`](hardware/enclosure_v3/) |
+| **Rev 2.4 (Legacy Mains-Relay)** | [`rev2-relay-final`](https://github.com/Turbopsych/UsbAmpControl/tree/rev2-relay-final) | [KiCad Schematic](hardware/usb_amp_control_pcb/usb_amp_control_pcb.kicad_sch) · [SVG Render](hardware/usb_amp_control_pcb/renders/usb_amp_control_pcb.svg) · [3D Iso](hardware/usb_amp_control_pcb/renders/pcb_3d_iso.png) | [KiCad PCB](hardware/usb_amp_control_pcb/usb_amp_control_pcb.kicad_pcb) · [BOM & Assembly](hardware/usb_amp_control_pcb/BOM.md) · [JLCPCB PCBA](hardware/usb_amp_control_pcb/jlcpcb/) | [Enclosure Guide](hardware/enclosure/README.md) · [STEP / CAD / `.3mf`](hardware/enclosure/) |
 
 ### Required Hypex Amplifier Setting
 
