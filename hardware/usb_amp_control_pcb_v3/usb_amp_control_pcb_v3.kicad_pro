@@ -586,6 +586,15 @@
       ],
       "/TRIG3_TIP": [
         "TRIG_12V"
+      ],
+      "/TRIG1_LED_K": [
+        "TRIG_12V"
+      ],
+      "/TRIG2_LED_K": [
+        "TRIG_12V"
+      ],
+      "/TRIG3_LED_K": [
+        "TRIG_12V"
       ]
     },
     "netclass_patterns": [

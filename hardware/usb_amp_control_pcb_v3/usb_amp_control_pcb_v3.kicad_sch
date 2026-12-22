@@ -5006,6 +5006,207 @@
 				)
 				(embedded_fonts no)
 			)
+		(symbol "Device:LED"
+				(pin_numbers
+					(hide yes)
+				)
+				(pin_names
+					(offset 1.016)
+					(hide yes)
+				)
+				(exclude_from_sim no)
+				(in_bom yes)
+				(on_board yes)
+				(in_pos_files yes)
+				(duplicate_pin_numbers_are_jumpers no)
+				(property "Reference" "D"
+					(at 0 2.54 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Value" "LED"
+					(at 0 -2.54 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Footprint" ""
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Datasheet" ""
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Description" "Light emitting diode"
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "Sim.Pins" "1=K 2=A"
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "ki_keywords" "LED diode"
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(property "ki_fp_filters" "LED* LED_SMD:* LED_THT:*"
+					(at 0 0 0)
+					(show_name no)
+					(do_not_autoplace no)
+					(hide yes)
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(symbol "LED_0_1"
+					(polyline
+						(pts
+							(xy -3.048 -0.762) (xy -4.572 -2.286) (xy -3.81 -2.286) (xy -4.572 -2.286) (xy -4.572 -1.524)
+						)
+						(stroke
+							(width 0)
+							(type default)
+						)
+						(fill
+							(type none)
+						)
+					)
+					(polyline
+						(pts
+							(xy -1.778 -0.762) (xy -3.302 -2.286) (xy -2.54 -2.286) (xy -3.302 -2.286) (xy -3.302 -1.524)
+						)
+						(stroke
+							(width 0)
+							(type default)
+						)
+						(fill
+							(type none)
+						)
+					)
+					(polyline
+						(pts
+							(xy -1.27 0) (xy 1.27 0)
+						)
+						(stroke
+							(width 0)
+							(type default)
+						)
+						(fill
+							(type none)
+						)
+					)
+					(polyline
+						(pts
+							(xy -1.27 -1.27) (xy -1.27 1.27)
+						)
+						(stroke
+							(width 0.254)
+							(type default)
+						)
+						(fill
+							(type none)
+						)
+					)
+					(polyline
+						(pts
+							(xy 1.27 -1.27) (xy 1.27 1.27) (xy -1.27 0) (xy 1.27 -1.27)
+						)
+						(stroke
+							(width 0.254)
+							(type default)
+						)
+						(fill
+							(type none)
+						)
+					)
+				)
+				(symbol "LED_1_1"
+					(pin passive line
+						(at -3.81 0 0)
+						(length 2.54)
+						(name "K"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+						(number "1"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+					)
+					(pin passive line
+						(at 3.81 0 180)
+						(length 2.54)
+						(name "A"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+						(number "2"
+							(effects
+								(font
+									(size 1.27 1.27)
+								)
+							)
+						)
+					)
+				)
+				(embedded_fonts no)
+			)
 		(symbol "usb_amp_control_local:SMF12A"
 			(pin_numbers
 				(hide yes)
@@ -6505,7 +6706,7 @@
 		)
 		(uuid "67026edd-bb6c-51de-b2e2-45da8fe1bbfd")
 	)
-	(label "TRIG1_ANODE"
+	(label "TRIG1_LED_K"
 		(at 383.54 43.18 180)
 		(effects
 			(font
@@ -6605,7 +6806,7 @@
 		)
 		(uuid "dfa46fa6-3dd1-5b62-aa90-d7d220780ea4")
 	)
-	(label "TRIG2_ANODE"
+	(label "TRIG2_LED_K"
 		(at 383.54 86.36 180)
 		(effects
 			(font
@@ -6705,7 +6906,7 @@
 		)
 		(uuid "e365bbb2-1c09-5cda-b2b7-c110068e9b22")
 	)
-	(label "TRIG3_ANODE"
+	(label "TRIG3_LED_K"
 		(at 383.54 129.54 180)
 		(effects
 			(font
@@ -14988,6 +15189,189 @@
 				)
 			)
 		)
+	)
+	(label "TRIG1_ANODE"
+		(at 354.33 43.18 180)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "f0e9b934-eaa2-5a7e-89af-78a190909bde")
+	)
+	(wire
+		(pts (xy 354.33 43.18) (xy 359.41 43.18))
+		(stroke (width 0) (type default))
+		(uuid "82175b75-c83e-5298-b76a-723da8ca6d3b")
+	)
+	(symbol
+		(lib_id "Device:LED")
+		(at 363.22 43.18 180)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(uuid "edee5a0a-c82b-528f-ada5-8d1b973153d6")
+		(property "Reference" "D6"
+			(at 363.22 40.01 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "KT-0805G"
+			(at 363.22 46.35 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "LED_SMD:LED_0805_2012Metric"
+			(at 363.22 43.18 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" ""
+			(at 363.22 43.18 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "LCSC" "C2297"
+			(at 363.22 43.18 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(pin "1" (uuid "1335d046-8b79-55de-a7ef-2a4422e12a78"))
+		(pin "2" (uuid "0bb4fb3a-4b3a-590e-b03b-f141daced1e4"))
+		(instances
+			(project "usb_amp_control_pcb_v3"
+				(path "/a0e74ba3-f92c-5233-9fd8-c6b67939106b"
+					(reference "D6")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts (xy 367.03 43.18) (xy 372.11 43.18))
+		(stroke (width 0) (type default))
+		(uuid "e0350a63-1eda-5ef8-ab2e-7a2bf0e06338")
+	)
+	(label "TRIG1_LED_K"
+		(at 372.11 43.18 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "0b3c529d-6825-559f-af97-9d43d86f2556")
+	)
+	(label "TRIG2_ANODE"
+		(at 354.33 86.36 180)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "470e1a3a-4e68-5851-86db-455ddd6294e8")
+	)
+	(wire
+		(pts (xy 354.33 86.36) (xy 359.41 86.36))
+		(stroke (width 0) (type default))
+		(uuid "3787036b-3902-542b-b58a-ea01e259ba6b")
+	)
+	(symbol
+		(lib_id "Device:LED")
+		(at 363.22 86.36 180)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(uuid "0dd74a29-a479-5da1-86f5-0a3032e937ae")
+		(property "Reference" "D7"
+			(at 363.22 83.19 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "KT-0805G"
+			(at 363.22 89.53 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "LED_SMD:LED_0805_2012Metric"
+			(at 363.22 86.36 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" ""
+			(at 363.22 86.36 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "LCSC" "C2297"
+			(at 363.22 86.36 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(pin "1" (uuid "81b58dcc-1878-5d4a-a83b-b4ccfdbc4a6a"))
+		(pin "2" (uuid "0835fe24-3994-5e76-a699-710c743de70d"))
+		(instances
+			(project "usb_amp_control_pcb_v3"
+				(path "/a0e74ba3-f92c-5233-9fd8-c6b67939106b"
+					(reference "D7")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts (xy 367.03 86.36) (xy 372.11 86.36))
+		(stroke (width 0) (type default))
+		(uuid "296d9f45-8c6f-5393-83d5-7f72defebcb8")
+	)
+	(label "TRIG2_LED_K"
+		(at 372.11 86.36 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "82957f35-7e46-5ee8-9322-c27f3c20a3f0")
+	)
+	(label "TRIG3_ANODE"
+		(at 354.33 129.54 180)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "2eb353d2-5a19-5282-8b49-52b5ac1828b1")
+	)
+	(wire
+		(pts (xy 354.33 129.54) (xy 359.41 129.54))
+		(stroke (width 0) (type default))
+		(uuid "8284da14-7a0f-54f1-8227-8878516edccc")
+	)
+	(symbol
+		(lib_id "Device:LED")
+		(at 363.22 129.54 180)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(uuid "763b7dde-6ef1-5991-a451-06b05a714f67")
+		(property "Reference" "D8"
+			(at 363.22 126.36 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "KT-0805G"
+			(at 363.22 132.72 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "LED_SMD:LED_0805_2012Metric"
+			(at 363.22 129.54 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" ""
+			(at 363.22 129.54 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "LCSC" "C2297"
+			(at 363.22 129.54 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(pin "1" (uuid "ad401052-8a27-5fee-a9e3-250336550d55"))
+		(pin "2" (uuid "cbf558b6-1e1c-5064-b82e-a3cc64586598"))
+		(instances
+			(project "usb_amp_control_pcb_v3"
+				(path "/a0e74ba3-f92c-5233-9fd8-c6b67939106b"
+					(reference "D8")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts (xy 367.03 129.54) (xy 372.11 129.54))
+		(stroke (width 0) (type default))
+		(uuid "a62b5b51-237a-52c0-86b0-d1c33f7037b6")
+	)
+	(label "TRIG3_LED_K"
+		(at 372.11 129.54 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "479d835e-9302-53c4-a5b2-e7f8a0925fd0")
 	)
 	(sheet_instances
 		(path "/"

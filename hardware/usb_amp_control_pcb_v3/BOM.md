@@ -5,7 +5,7 @@
 - **Architecture (100% Low-Voltage `5 V` SELV — Zero Mains Circuitry):**
   - Eliminates all `230 V AC` components (`IRM-03-5`, `G2RL-2-ASI-DC5` relay, fuse holder, `TMOV`, Fastons, IEC inlet/outlet, HV creepage slots). Master & linked Slave Hypex FusionAmp speakers are shut down via USB standby (`OUT 0x08 0x00`) and woken via a crisp `0 V → 5 V` `VBUS` rising edge driven by `U9` (`TPS2553DBVR` on `GPIO 21`, locally decoupled by `C23 = 100 nF` at `2.37 mm` and discharged to `< 10 mV` in `150 ms` by `R20 = 1 kΩ`).
   - **Layout B — Single-Edge Rear Cable Harness:** All `5` external cables exit parallel along the **South** edge (`y = 76.0 mm`: `J3` USB-C `5 V` In at `x = 33.0`, `J1` USB-A Host at `x = 51.0` [`18.0 mm` pitch / `6.33 mm` shell gap], `≥ 8.88 mm` isolation moat, `J8–J10` `3×` `3.5 mm` 12 V triggers at `14.8 mm` pitch), keeping the **North** edge (`ESP32-S3` Wi-Fi PCB antenna overhang) 100% opposite all cables and the **West** edge (`SW2` recessed `BOOT/WIFI` button) completely cable-free.
-  - **Factory Pre-Assembled (`F.Cu` Single-Sided Economic PCBA at JLCPCB):** All **`58` SMD components** (`24` unique LCSC feeders: **`12` `\$0`-feeder Basic** + **`12` Extended**; `0` bottom-side SMD parts; `0` hidden BOM designators; `≥ 0.200 mm` copper clearance everywhere) arrive pre-soldered from JLCPCB via `jlcpcb/{gerbers.zip, bom.csv, cpl.csv}`.
+  - **Factory Pre-Assembled (`F.Cu` Single-Sided Economic PCBA at JLCPCB):** All **`61` SMD components** (`25` unique LCSC feeders: **`13` `\$0`-feeder Basic** + **`12` Extended**; `0` bottom-side SMD parts; `0` hidden BOM designators; `≥ 0.200 mm` copper clearance everywhere) arrive pre-soldered from JLCPCB via `jlcpcb/{gerbers.zip, bom.csv, cpl.csv}`.
   - **Home-Soldered Through-Hole (`THT`):** Only **`5` large-pitch THT components** (`J1` horizontal USB-A host receptacle, `SW2` right-angle `BOOT/WIFI` tactile switch, and `J8–J10` `3×` Lumberg `1503 17` `3.5 mm` trigger jacks) are soldered at home.
 - **`5 V` USB-C Power Input & Protection Stage (`J3` → `D1` → `C1` → `U10` → `U8` → `U4` / `U9`):**
   - **`J3` (`TYPE-C-31-M-17`, `C283540`) + `R21/R22` (`2× 5.1 kΩ` `CC1`/`CC2`):** Standard `5 V` sink negotiation on any USB-A-to-C or USB-C-to-C PD charger (including e-marked cables).
@@ -21,7 +21,7 @@
 
 ---
 
-## 1A. Factory Pre-Assembled `F.Cu` SMT Parts (`jlcpcb/bom.csv` & `jlcpcb/cpl.csv` — `58` Placements, `24` Feeders: `12` Basic + `12` Extended)
+## 1A. Factory Pre-Assembled `F.Cu` SMT Parts (`jlcpcb/bom.csv` & `jlcpcb/cpl.csv` — `61` Placements, `25` Feeders: `13` Basic + `12` Extended)
 
 | Ref | Qty | Value / Comment | KiCad Footprint | Manufacturer & MPN | LCSC Part # | JLCPCB Tier | Circuit Function |
 | :--- | :-: | :--- | :--- | :--- | :---: | :---: | :--- |
@@ -37,13 +37,14 @@
 | `U1`, `U2`, `U3` | 3 | `EL817S1(C)(TU)-F` | `Package_DIP:SMDIP-4_W9.53mm_Clearance8mm` | Everlight `EL817S1(C)(TU)-F` (`SMD-4` gull-wing, `5000 Vrms`, CTR `200–400%`) | **`C2912100`** | Extended | Galvanically isolated `12 V` trigger optocouplers (`-> GPIO 1, 2, 42`, `8.03 mm` isolation barrier) |
 | `SW1` | 1 | `TS-1187A (RST)` | `Button_Switch_SMD:SW_Push_1P1T_XKB_TS-1187A` | XKB `TS-1187A-B-A-B` (`5.1 × 5.1 × 1.5 mm` SMD tactile) | **`C318884`** | Extended | Internal `EN` hardware reset pushbutton (through `R18 = 100 Ω` surge limiter) |
 | `D1` | 1 | `SMF12A` | `Diode_SMD:D_SOD-123F` | MDD `SMF12A` (`12.0 V` standoff, `V_BR = 13.3–14.7 V`, `V_C = 19.9 V`, `200 W` uni TVS, `SOD-123FL`) | **`C123800`** | Extended | USB-C `VBUS_RAW` ESD/surge clamp (survives continuous `≤ 12 V` rogue bricks, clamps surges `< 21 V` `U10` max) |
-| `D3`, `D4`, `D5` | 3 | `1N4148WS` | `Diode_SMD:D_SOD-323` | CJ `1N4148WS` (`75 V / 150 mA`, `SOD-323`) | **`C2128`** | **Basic** | Reverse-polarity protection across `U1–U3` optocoupler input LEDs |
+| `D3`, `D4`, `D5` | 3 | `1N4148WS` | `Diode_SMD:D_SOD-323` | CJ `1N4148WS` (`75 V / 150 mA`, `SOD-323`) | **`C2128`** | **Basic** | Reverse-polarity clamp (`≤ 0.75 V`) across `D6–D8` + `U1–U3` series pairs |
+| `D6`, `D7`, `D8` | 3 | `KT-0805G` (`Emerald Green`) | `LED_SMD:LED_0805_2012Metric` | Hubei KENTO Elec `KT-0805G` (`520–525 nm`, `V_f ≈ 2.8 V`, `0805`) | **`C2297`** | **Basic** | Hardware trigger `I`–`III` indicator LEDs in series with `U1–U3` (`2.42 mA` @ `12 V`, zero MCU power; aligned under `Lid` light chimneys) |
 | `C3, C7, C11, C13, C15` | 5 | `22uF` (`25 V X5R 1206`) | `Capacitor_SMD:C_1206_3216Metric` | Samsung `CL31A226KAHNNNE` (`22 µF`, `25 V`, `X5R`, `1206`) | **`C12891`** | **Basic** | Low-derating bulk MLCC bank (`C15` `/+5V_USB_IN`; `C11` `U4` VIN; `C13`/`C3` `+3V3`; `C7` `VBUS_USB`) |
 | `C2, C4, C5, C8, C12, C17–C20, C23` | 10 | `100nF` (`100 V X7R 0805`) | `Capacitor_SMD:C_0805_2012Metric` | Samsung `CL21B104KCFNNNE` (`100 nF`, `100 V`, `X7R`, `0805`) | **`C28233`** | **Basic** | Local HF decoupling (`/+5V_USB_IN`, `U7`, `U4`, `U9.1` `C23`, `J1`), `U10` `dV/dT` soft-start (`C17`), and `1 ms` RC trigger filter (`C18–C20`) |
 | `C1, C6, C9, C22` | 4 | `1uF` (`50 V X7R 0805`) | `Capacitor_SMD:C_0805_2012Metric` | Samsung `CL21B105KBFNNNE` (`1 µF`, `50 V`, `X7R`, `0805`) | **`C28323`** | **Basic** | `C1`: USB-C `VBUS_RAW` (`≤ 10 µF` inrush spec); `C6`: `EN` POR delay; `C9`: `/VBUS_FLASH`; `C22`: `/+5V_SYS` |
 | `C21` | 1 | `10pF` (`50 V C0G 0805`) | `Capacitor_SMD:C_0805_2012Metric` | Samsung `CL21C100JBANNNC` (`10 pF`, `50 V`, `C0G/NP0`, `0805`) | **`C1785`** | **Basic** | `U4` (`TLV62569`) feed-forward phase-lead capacitor across `R14` |
 | `R5, R7, R9–R11, R17, R19, R26` | 8 | `10k` (`1% 0805`) | `Resistor_SMD:R_0805_2012Metric` | UNI-ROYAL `0805W8F1002T5E` (`10 kΩ ±1%`, `1/8 W`) | **`C17414`** | **Basic** | Trigger pull-ups (`R5/7/9`), `EN`/`IO0`/`FAULT#` pull-ups (`R10/11/17`), `VBUS_EN` pull-down (`R19`), `U10` `OVLO` lower (`R26`) |
-| `R4, R6, R8` | 3 | `3.3k_1/4W` (`1% 1206`) | `Resistor_SMD:R_1206_3216Metric` | FH `RS-06K3301FT` (`3.3 kΩ ±1%`, `1/4 W` `1206`) | **`C140029`** | Extended | Derated `12 V` trigger LED current limiters (`5–24 V` safe) |
+| `R4, R6, R8` | 3 | `3.3k_1/4W` (`1% 1206`) | `Resistor_SMD:R_1206_3216Metric` | FH `RS-06K3301FT` (`3.3 kΩ ±1%`, `1/4 W` `1206`) | **`C140029`** | Extended | Derated `12 V` trigger LED + optocoupler current limiters (`6–24 V` safe, `2.42 mA` @ `12 V`) |
 | `R21, R22, R25` | 3 | `5.1k` (`1% 0805`) | `Resistor_SMD:R_0805_2012Metric` | UNI-ROYAL `0805W8F5101T5E` (`5.1 kΩ ±1%`, `1/8 W`) | **`C27834`** | **Basic** | `R21`/`R22`: USB-C `CC1`/`CC2` sink pull-downs; `R25`: `U10` `UVLO`→`OVLO` ladder mid resistor |
 | `R14, R16` | 2 | `150k` (`1% 0805`) | `Resistor_SMD:R_0805_2012Metric` | UNI-ROYAL `0805W8F1503T5E` (`150 kΩ ±1%`, `1/8 W`) | **`C17470`** | **Basic** | `R14`: `U4` upper FB divider (`3.327 V`); `R16`: `U9` `ILIM` set (`154–209 mA`) |
 | `R15, R24` | 2 | `33k` (`1% 0805`) | `Resistor_SMD:R_0805_2012Metric` | UNI-ROYAL `0805W8F3302T5E` (`33 kΩ ±1%`, `1/8 W`) | **`C17633`** | **Basic** | `R15`: `U4` lower FB divider; `R24`: `U10` `UVLO/OVLO` upper ladder resistor |
@@ -79,7 +80,7 @@
 ## 3. Ordering PCBA at JLCPCB (`hardware/usb_amp_control_pcb_v3/jlcpcb/`)
 
 1. Upload **`jlcpcb/gerbers.zip`** (**`98.0 × 56.0 mm`**, **4 layers**, `1.6 mm` FR-4, **`JLC04161H-7628`** stackup, `1 oz` outer / `0.5 oz` inner Cu, **Green** soldermask for Economic PCBA).
-2. Enable **PCB Assembly** → **Top Side Only (`Economic PCBA`)** (`58` SMT placements, `24` feeders: `12` Basic + `12` Extended). *(Note: confirm `J3` `C283540` stays on Economic PCBA in JLCPCB's preview; if JLCPCB flags its THT shell pins as Standard PCBA, uncheck `J3` in BOM and hand-solder it alongside `J1`/`SW2`/`J8–J10`.)*
+2. Enable **PCB Assembly** → **Top Side Only (`Economic PCBA`)** (`61` SMT placements, `25` feeders: `13` Basic + `12` Extended). *(Note: confirm `J3` `C283540` stays on Economic PCBA in JLCPCB's preview; if JLCPCB flags its THT shell pins as Standard PCBA, uncheck `J3` in BOM and hand-solder it alongside `J1`/`SW2`/`J8–J10`.)*
 3. Upload **`jlcpcb/bom.csv`** and **`jlcpcb/cpl.csv`**.
 4. **Mandatory Pre-Order Check in JLCPCB's 3D Component Placement Viewer:** All `ΔRot` and XY centroid offsets below were verified directly against EasyEDA Pro's native LCSC footprint geometry (`pro.easyeda.com`), and must still be visually confirmed in JLCPCB's 3D viewer before checkout:
    - **`U4` (`C141836`, `SOT-23-5`):** `board 0°`, `CPL 180.0°` (`ΔRot = +180°`) — 3-pin side (`1=EN, 2=GND, 3=SW`) **LEFT**, Pin-1 top-left.
@@ -92,4 +93,5 @@
    - **`U7` (`C2913202`, `ESP32-S3-WROOM-1-N16R8`):** `board 0°`, `CPL 0.0°`, centroid `(53.5000, -30.1200) mm` — PCB antenna overhangs **NORTH** edge (`y < 20.0 mm`).
    - **`J2` (`C42372553`, `DC3-6P`):** `board 0°`, `CPL 0.0°` — keying notch facing **SOUTH** (`+Y`).
    - **`U1–U3` (`C2912100`, `EL817S1`):** `board 90°`, `CPL 90.0°` — Pin-1 (`ANODE` dot) **bottom-left** (primary pins `1/2` facing **SOUTH** toward `J8–J10`, secondary pins `3/4` facing **NORTH**).
-   - **`D3–D5` (`C2128`, `1N4148WS`):** `board 270°`, `CPL 270.0°` — cathode band (`Pin 1`, `ANODE`) facing **NORTH** toward `U1–U3`.
+   - **`D3–D5` (`C2128`, `1N4148WS`):** `board 270°`, `CPL 270.0°` — cathode band (`Pin 1`, `/TRIGx_ANODE`) facing **NORTH** toward `U1–U3`.
+   - **`D6–D8` (`C2297`, `KT-0805G`, `LED_0805_2012Metric`):** `board 270°`, `CPL 270.0°` (`ΔRot = 0°`) — verify green cathode bar (`Pin 1`, `/TRIGx_LED_K`) faces **NORTH** toward `U1–U3` in JLCPCB's 3D viewer (flip `+180°` in JLCPCB preview only if the visual cathode mark points South).
