@@ -41,6 +41,9 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 
 ## Hardware Requirements & Pinout
 
+> [!NOTE]
+> **`main` targets Rev 3.0 relay-less hardware (`GPIO 21` USB VBUS wake/standby; `GPIO 14` mains-relay control has been removed).** Do not flash `main` onto an existing **Rev 2.0–2.4** mains-relay board — use tag [`rev2-relay-final`](https://github.com/Turbopsych/UsbAmpControl/tree/rev2-relay-final) (`d8b98f7`) for the final Rev 2.x relay-compatible firmware.
+
 1. **ESP32-S3 Controller Hardware:** The Rev 3.0 relay-less `98.0 × 56.0 mm` 4-layer 5 V SELV custom PCB (`hardware/usb_amp_control_pcb_v3/BOM.md` + 3D-printed enclosure in `hardware/enclosure_v3/README.md`) or an ESP32-S3 DevKit with dual USB ports / USB-OTG breakout and switchable VBUS.
 2. **Hypex Fusion Plate Amplifier** connected via USB to the ESP32-S3 USB-OTG Host port (`J1`); the `0 → 5 V` VBUS rising edge wakes the Master & linked Slave amplifiers from standby, and `OUT 0x08 0x00` puts Master & Slaves cleanly back into standby before VBUS drops.
 3. **(Optional) 12V Optocoupler Trigger Interface** (integrated `3×` `EL817S1(C)(TU)-F` on Rev 3.0 PCB) converting 12V preamp/AVR trigger outputs to active-low 3.3V logic.
