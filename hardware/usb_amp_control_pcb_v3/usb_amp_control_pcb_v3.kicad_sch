@@ -12561,7 +12561,7 @@
 		(exclude_from_sim no)
 		(in_bom yes)
 		(on_board yes)
-		(in_pos_files no)
+		(in_pos_files yes)
 		(dnp no)
 		(uuid "7ff51c88-3a7e-5be3-9e40-a0ea8ad7cfbe")
 		(property "Reference" "J1"
@@ -12599,6 +12599,7 @@
 			)
 		)
 		(property "Description" "USB 2.0 Type-A horizontal THT host receptacle, Jing Extension 902-131A1011D10100 (LCSC C2345)" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "LCSC" "C2345" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(pin "1"
 			(uuid "fd86b05c-ffc1-574f-9507-18e118eea62f")
 		)
@@ -13942,6 +13943,7 @@
 		(property "Footprint" "usb_amp_control_local:SW_Push_RightAngle_GSwitch_GT-TC101A-H055-L1" (at 347.98 353.06 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(property "Datasheet" "https://web-static.partgenie.ai/component/docs/025d360a61a988da59592cd0c0d464b5_2312291743_G-Switch-GT-TC101A-H055-L1_C19725386.pdf" (at 347.98 353.06 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(property "Description" "Right-angle THT tactile switch with grounded bracket, CH=4.0mm, H=5.5mm, G-Switch GT-TC101A-H055-L1 (LCSC C19725386)" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "LCSC" "C19725386" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(pin "1" (uuid "7a532109-ef7d-4f29-a7b3-e985cfae3b09"))
 		(pin "2" (uuid "0004ca83-120a-4f91-a769-11a5f0b25c44"))
 		(pin "3" (uuid "2de15cf5-18fb-4f43-b1e4-b1105fd349e0"))
