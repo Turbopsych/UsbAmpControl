@@ -6,7 +6,7 @@ Compact parametric 3-part support-free enclosure designed in **SolidCraft** for 
 
 | File | Description |
 | :--- | :--- |
-| `usb_amp_control_enclosure_v3_p2s_petg.3mf` | Ready-to-slice Bambu Studio project (`Bambu Lab P2S 0.4 nozzle`, `0.20mm Standard @BBL P2S`, `Bambu PETG HF @BBL P2S 0.4 nozzle`, 4 walls, 4 top/bottom layers, 20% gyroid infill, `arachne`, `enable_support=0`, `outer_only` brim, `0.15 mm` elephant-foot compensation, all 3 parts laid flat on Plate 1) |
+| `usb_amp_control_enclosure_v3_p2s_petg.3mf` | Ready-to-slice Bambu Studio project (`Bambu Lab P2S 0.4 nozzle`, `Textured PEI Plate` `70 °C`, `0.20mm Standard @BBL P2S`, `Bambu PETG HF @BBL P2S 0.4 nozzle`, 4 walls, 4 top/bottom layers, 20% gyroid infill, `arachne`, `enable_support=0`, `outer_only` brim with `≥ 20 mm` part spacing, `0.15 mm` elephant-foot compensation, all 3 parts laid flat on Plate 1) |
 | `usb_amp_control_enclosure_v3.sc` | Native parametric SolidCraft CAD source |
 | `usb_amp_control_enclosure_v3.step` | Assembled 3-body exact B-Rep STEP export (`Base`, `Lid`, `Button_Cap`) |
 | `usb_amp_control_v3_base.step` | Print-oriented STEP laid flat on bottom face (`Z = 0..22.5 mm`) |
@@ -22,7 +22,7 @@ Compact parametric 3-part support-free enclosure designed in **SolidCraft** for 
   - `4×` in symmetrical full-height corner lid bosses at `(±53.8, ±28.8) mm` (`0.80 mm` lateral air gap outside the `98.0 mm` PCB).
 - **Port & Component Features (Layout B — Single-Edge Rear Cable Harness):**
   - **South (Rear) Wall — All 5 Cables Parallel (Straight Slide-In PCB Assembly):**
-    - **`J3` (`5V USB-C`):** `14.5 × 8.5 mm` (`R = 3.0 mm` stadium) boot-relief cutout centered at `x = -36.0 mm`, `Z = 13.25 mm` (`2.50 mm` solid web to `J1`), with debossed `5V USB-C` legend below (`Z = 5.0 mm`).
+    - **`J3` (`USB-C` `5 V` In):** `14.5 × 8.5 mm` (`R = 3.0 mm` stadium) boot-relief cutout centered at `x = -36.0 mm`, `Z = 13.25 mm` (`2.50 mm` solid web to `J1`), with bold debossed `USB-C` legend below (`Z = 5.0 mm`).
     - **`J1` (`USB HOST`):** `16.5 × 9.0 mm` (`R = 1.0 mm`) cutout centered at `x = -18.0 mm`, `Z = 14.65 mm`, with debossed `USB HOST` legend below.
     - **`J8`–`J10` (`TRIG 1` / `TRIG 2` / `TRIG 3`):** `1.30 mm` thin recessed panel (`45.0 × 11.6 mm` with `1.70 mm` `45°` support-free top ramp) + `3× Ø6.4 mm` holes at `14.8 mm` pitch (`x = +5.5, +20.3, +35.1 mm`, `Z = 14.60 mm`) for `Lumberg 1503 17` M6 knurled nuts, with debossed `TRIG 1` / `TRIG 2` / `TRIG 3` legends below.
   - **West Wall (`BOOT / WIFI`, Cable-Free):** Floor-supported internal guide block with `Ø5.60 mm` bore + `45°` captive internal seat (`Ø7.80 mm`) holding the flush `Button_Cap` (`Ø5.20 / Ø6.80 mm`, `10.70 mm` long, `0.10 mm` pre-travel clearance to `SW2` plunger tip) and debossed `BOOT / WIFI` legend.
