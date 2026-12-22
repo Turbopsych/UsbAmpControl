@@ -1,0 +1,9 @@
+(version 1)
+
+(rule "trigger_to_selv_clearance"
+  (condition "A.NetClass == 'TRIG_12V' && !B.hasNetclass('TRIG_12V') && (B.Type != 'Pad' || B.Pad_Type != 'NPTH, mechanical')")
+  (constraint clearance (min 7.7mm)))
+
+(rule "trigger_to_netless_pad"
+  (condition "A.NetClass == 'TRIG_12V' && B.Type == 'Pad' && B.NetName == '' && B.Pad_Type != 'NPTH, mechanical'")
+  (constraint physical_clearance (min 7.7mm)))
