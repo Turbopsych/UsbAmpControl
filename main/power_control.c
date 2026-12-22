@@ -29,15 +29,15 @@
 #include "wifi_manager.h"
 
 /* Timing constants */
-#define POWER_OFF_COOLDOWN_MS 45000U
+#define POWER_OFF_COOLDOWN_MS 3000U
 #define POWER_OFF_DELAY_MS 10000U
+#define USB_STANDBY_READY_WAIT_MS 4000U
 #define USB_STANDBY_SHUTDOWN_TIMEOUT_MS 2000U
 #define USB_STANDBY_POST_DETACH_SETTLE_MS 150U
 #define USB_CONNECT_TIMEOUT_MS 10000U
 #define TRIGGER_POLL_INTERVAL_MS 25U
 #define TRIGGER_DEBOUNCE_SAMPLES 3U
 #define ECO_SLEEP_IDLE_GRACE_MS 60000U
-#define VBUS_ENABLE_STAGGER_MS 50U
 #define VBUS_FAULT_BLANKING_MS 250U
 #define VBUS_FAULT_DEBOUNCE_SAMPLES 3U
 #define POWER_CRASH_STREAK_RESET_MS 3600000U /* 60 min healthy uptime */
@@ -48,7 +48,7 @@
 #define POWER_NVS_KEY_MODE "mode"
 
 /* Persistent noinit guard proving idle standby across clean software/EN resets;
- * cold power-on (invalid guards) or active relay/cooldown enforces 45 s cooldown. */
+ * cold power-on (invalid guards) or active power/cooldown enforces 3 s settle cooldown. */
 static RTC_NOINIT_ATTR power_rtc_guard_t s_rtc_state;
 static __NOINIT_ATTR power_rtc_guard_t s_dram_state;
 static RTC_NOINIT_ATTR power_crash_guard_t s_rtc_crash_guard;
@@ -93,12 +93,12 @@ static void *s_on_change_ctx = NULL;
 static int64_t s_last_activity_ms = 0;
 static uint32_t s_activity_seq = 0U;
 
-/* Rev 2.3 dedicated VBUS switch (GPIO 21 / U9.EN) coordination state (mutex-guarded) */
+/* Rev 3.0 USB VBUS power switch (GPIO 21 / U9.EN) coordination state (mutex-guarded) */
+static _Atomic bool s_amp_powered_on = false;
 static bool s_vbus_host_inhibit = false;
 static bool s_vbus_fault_latched = false;
-static bool s_vbus_stagger_ready = false;
 static bool s_vbus_rearm_blanking = false;
-static bool s_ota_relay_inhibit = false;
+static bool s_ota_power_inhibit = false;
 static uint32_t s_relay_cycles = 0U;
 static uint8_t s_crash_streak = 0U;
 static bool s_crash_lockout = false;
@@ -197,16 +197,6 @@ static void set_active_pm_locks(bool active) {
   }
 }
 
-static void set_relay_level(bool on) {
-  /* Unlatch pad hold before toggling; re-latch low when OFF so Light Sleep
-   * transitions can never float or glitch GPIO 14. */
-  (void)gpio_hold_dis(POWER_RELAY_PIN);
-  gpio_set_level(POWER_RELAY_PIN, on ? 1 : 0);
-  if (!on) {
-    (void)gpio_hold_en(POWER_RELAY_PIN);
-  }
-}
-
 static int8_t s_vbus_en_cached_level = -1;
 
 static void set_vbus_en_level(bool on) {
@@ -215,7 +205,7 @@ static void set_vbus_en_level(bool on) {
     return;
   }
   /* Unlatch pad hold before toggling; re-latch low when OFF so Light Sleep
-   * transitions can never glitch GPIO 21 (U9 /VBUS_EN, Rev 2.3+). */
+   * transitions can never glitch GPIO 21 (U9 /VBUS_EN). */
   (void)gpio_hold_dis(POWER_VBUS_EN_PIN);
   gpio_set_level(POWER_VBUS_EN_PIN, (uint32_t)target);
   if (!on) {
@@ -224,10 +214,9 @@ static void set_vbus_en_level(bool on) {
   s_vbus_en_cached_level = target;
 }
 
-static bool apply_vbus_output_locked(bool relay_on) {
-  bool enable = power_vbus_should_enable(relay_on, s_vbus_fault_latched,
-                                         s_vbus_host_inhibit,
-                                         s_vbus_stagger_ready);
+static bool apply_vbus_output_locked(bool amp_on) {
+  bool enable =
+      power_vbus_should_enable(amp_on, s_vbus_fault_latched, s_vbus_host_inhibit);
   set_vbus_en_level(enable);
   return enable;
 }
@@ -407,22 +396,20 @@ static void crash_streak_timer_cb(void *arg) {
   }
 }
 
-static bool energize_relay(int64_t now, bool *relay_on,
-                           int64_t *relay_energized_ms, bool *usb_wait_active,
-                           int64_t *usb_wait_end_ms, bool *usb_timeout_logged) {
+static bool energize_amp(int64_t now, bool *amp_on, bool *usb_wait_active,
+                         int64_t *usb_wait_end_ms, bool *usb_timeout_logged) {
   if (s_power_mutex != NULL &&
       xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
-    if (s_ota_relay_inhibit || s_crash_lockout) {
+    if (s_ota_power_inhibit || s_crash_lockout) {
       xSemaphoreGive(s_power_mutex);
       return false;
     }
     set_persisted_power_guard(true, false);
     s_vbus_fault_latched = false;
     s_vbus_host_inhibit = false;
-    s_vbus_stagger_ready = false;
-    s_vbus_rearm_blanking = false;
-    set_vbus_en_level(false);
-    set_relay_level(true);
+    s_vbus_rearm_blanking = true;
+    atomic_store_explicit(&s_amp_powered_on, true, memory_order_release);
+    set_vbus_en_level(true);
     s_relay_cycles++;
     xSemaphoreGive(s_power_mutex);
   } else {
@@ -433,34 +420,33 @@ static bool energize_relay(int64_t now, bool *relay_on,
   wifi_manager_set_low_power_standby(false);
   wifi_manager_exit_eco_sleep();
   usb_driver_set_host_enabled(true);
-  *relay_on = true;
-  *relay_energized_ms = now;
+  *amp_on = true;
   *usb_wait_active = true;
   *usb_wait_end_ms = now + (int64_t)USB_CONNECT_TIMEOUT_MS;
   *usb_timeout_logged = false;
   return true;
 }
 
-static void deenergize_relay(int64_t now, bool *relay_on,
-                             bool *off_delay_active, bool *cooldown_active,
-                             int64_t *cooldown_end_ms, bool *usb_wait_active,
-                             uint8_t *pending_preset) {
-  /* Cut dedicated VBUS switch (GPIO 21) before opening mains relay (GPIO 14) */
+static void deenergize_amp(int64_t now, bool *amp_on, bool *off_delay_active,
+                           bool *cooldown_active, int64_t *cooldown_end_ms,
+                           bool *usb_wait_active, uint8_t *pending_preset) {
+  /* Cut dedicated VBUS switch (GPIO 21) and clear logical power state under
+   * s_power_mutex so OTA lock & VBUS recovery observe the transition atomically. */
   if (s_power_mutex != NULL &&
       xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
     s_vbus_fault_latched = false;
     s_vbus_host_inhibit = false;
-    s_vbus_stagger_ready = false;
     s_vbus_rearm_blanking = false;
+    atomic_store_explicit(&s_amp_powered_on, false, memory_order_release);
     set_vbus_en_level(false);
     xSemaphoreGive(s_power_mutex);
   } else {
+    atomic_store_explicit(&s_amp_powered_on, false, memory_order_release);
     set_vbus_en_level(false);
   }
 
-  set_relay_level(false);
   usb_driver_set_host_enabled(false);
-  *relay_on = false;
+  *amp_on = false;
   *off_delay_active = false;
   *cooldown_active = true;
   *cooldown_end_ms = now + (int64_t)POWER_OFF_COOLDOWN_MS;
@@ -473,35 +459,48 @@ static void deenergize_relay(int64_t now, bool *relay_on,
   }
 }
 
-static void begin_relay_shutdown(int64_t now, const char *reason,
-                                 power_usb_shutdown_t *usb_shutdown,
-                                 bool *relay_on, bool *off_delay_active,
-                                 bool *cooldown_active,
-                                 int64_t *cooldown_end_ms,
-                                 bool *usb_wait_active,
-                                 uint8_t *pending_preset) {
+static void begin_amp_shutdown(int64_t now, const char *reason,
+                               power_usb_shutdown_t *usb_shutdown,
+                               bool *amp_on, bool *off_delay_active,
+                               bool *cooldown_active, int64_t *cooldown_end_ms,
+                               bool *usb_wait_active, uint8_t *pending_preset) {
   *off_delay_active = false;
   *usb_wait_active = false;
   *pending_preset = 0;
 
-  /* Request USB standby (OUT 0x08 0x00) before opening the mains relay so the
-   * Master FusionAmp transmits POWER OFF to linked Slave speakers and saves
-   * state cleanly before losing 230 V AC. */
-  if (usb_driver_is_connected() && usb_driver_has_valid_state() &&
-      usb_driver_request_standby() == ESP_OK) {
+  /* If VBUS is already latched off by a U9 overcurrent/thermal fault, USB
+   * cannot deliver OUT 0x08 0x00; finish powering off immediately. */
+  if (power_control_has_vbus_fault()) {
+    ESP_LOGW(TAG, "%s; VBUS fault latched, disabling USB power immediately.",
+             reason);
+    power_usb_shutdown_reset(usb_shutdown);
+    deenergize_amp(now, amp_on, off_delay_active, cooldown_active,
+                   cooldown_end_ms, usb_wait_active, pending_preset);
+    return;
+  }
+
+  /* Request USB standby (OUT 0x08 0x00) before dropping VBUS so the Master
+   * FusionAmp transmits POWER OFF to linked Slave speakers and enters standby
+   * cleanly. */
+  if (usb_driver_request_standby() == ESP_OK) {
     power_usb_shutdown_start(usb_shutdown, now,
                              USB_STANDBY_SHUTDOWN_TIMEOUT_MS);
     ESP_LOGI(TAG,
              "%s; requested USB standby for Master & Slaves, waiting up to "
-             "%u ms for USB detach before opening relay.",
+             "%u ms for USB detach before disabling VBUS.",
              reason, (unsigned)USB_STANDBY_SHUTDOWN_TIMEOUT_MS);
     return;
   }
 
-  ESP_LOGI(TAG, "%s; opening amplifier mains relay.", reason);
-  power_usb_shutdown_reset(usb_shutdown);
-  deenergize_relay(now, relay_on, off_delay_active, cooldown_active,
-                   cooldown_end_ms, usb_wait_active, pending_preset);
+  /* On relay-less hardware, dropping VBUS while USB is still waking/settling
+   * would leave Master & Slaves ON. Hold VBUS HIGH for a bounded window so
+   * OUT 0x08 0x00 is sent as soon as USB settles. */
+  power_usb_shutdown_start_wait_ready(usb_shutdown, now,
+                                      USB_STANDBY_READY_WAIT_MS);
+  ESP_LOGI(TAG,
+           "%s; USB still waking/settling, holding VBUS up to %u ms to send "
+           "standby command.",
+           reason, (unsigned)USB_STANDBY_READY_WAIT_MS);
 }
 
 static void trigger_monitor_task(void *arg) {
@@ -529,7 +528,7 @@ static void trigger_monitor_task(void *arg) {
   int sampled_levels[3] = {1, 1, 1};
   uint8_t raw_boot = sample_trigger_pins(sampled_levels, &multi_active);
   /* Require full 3-sample debounce before acting on an active trigger at boot
-   * so an optocoupler power-up glitch cannot energize the mains relay. */
+   * so an optocoupler power-up glitch cannot wake the amplifier. */
   uint8_t debounced_trigger = 0U;
   uint8_t candidate_trigger = raw_boot;
   uint8_t stable_samples = (raw_boot == 0U) ? TRIGGER_DEBOUNCE_SAMPLES : 1U;
@@ -539,9 +538,8 @@ static void trigger_monitor_task(void *arg) {
       (candidate_hook_mask == 0U) ? TRIGGER_DEBOUNCE_SAMPLES : 1U;
   bool multi_trigger_logged = false;
 
-  bool relay_on = power_control_is_powered_on();
-  int64_t relay_energized_ms = relay_on ? start_ms : 0;
-  usb_driver_set_host_enabled(relay_on);
+  bool amp_on = power_control_is_powered_on();
+  usb_driver_set_host_enabled(amp_on);
   bool cooldown_active = s_boot_force_cooldown;
   int64_t cooldown_end_ms =
       cooldown_active ? (start_ms + (int64_t)POWER_OFF_COOLDOWN_MS) : 0;
@@ -566,7 +564,7 @@ static void trigger_monitor_task(void *arg) {
 
   power_state_t prev_notified_state =
       cooldown_active ? POWER_STATE_COOLDOWN : POWER_STATE_OFF;
-  bool prev_notified_relay = relay_on;
+  bool prev_notified_amp_on = amp_on;
   bool prev_notified_vbus_fault = false;
   bool prev_notified_lockout = power_control_is_crash_locked_out();
   bool prev_notified_eco_cfg = prev_eco_cfg;
@@ -579,7 +577,7 @@ static void trigger_monitor_task(void *arg) {
 
   if (cooldown_active) {
     ESP_LOGW(TAG, "Reset detected after active power/cooldown; enforcing "
-                  "45 s SMPS/Vaux cooldown.");
+                  "3 s USB settle cooldown.");
   }
 
   while (1) {
@@ -662,50 +660,93 @@ static void trigger_monitor_task(void *arg) {
       prev_eco_cfg = eco_cfg;
     }
 
-    /* Expire SMPS NTC cooldown when elapsed */
-    if (!relay_on && cooldown_active && now >= cooldown_end_ms) {
+    /* Expire USB VBUS settle cooldown when elapsed */
+    if (!amp_on && cooldown_active && now >= cooldown_end_ms) {
       cooldown_active = false;
       cooldown_suppressed_logged = false;
       set_persisted_power_guard(false, false);
       last_standby_entry_ms = now;
-      ESP_LOGI(TAG, "Power-off cooldown complete; entering low-power standby.");
+      ESP_LOGI(TAG, "USB settle cooldown complete; entering low-power standby.");
     }
 
-    /* Complete an in-flight USB standby shutdown before processing new modes
-     * so once OUT 0x08 0x00 has been sent, the relay always finishes opening
-     * cleanly instead of stranding a sleeping amp on relay ON. */
-    if (relay_on && usb_shutdown.active) {
+    /* Before OUT 0x08 0x00 has been sent (WAIT_READY), an explicit return to
+     * Force On or an active Auto trigger cancels the pending shutdown cleanly;
+     * once OUT 0x08 0x00 has been sent, always finish disabling VBUS so a
+     * sleeping amp is never left stranded with VBUS HIGH. */
+    if (amp_on && usb_shutdown.active && !usb_shutdown.standby_sent &&
+        ((eff_mode == POWER_MODE_FORCE_ON) ||
+         (eff_mode == POWER_MODE_AUTO && debounced_trigger != 0U))) {
+      ESP_LOGI(TAG, "Power-on requested before USB standby was sent; canceling "
+                    "pending shutdown.");
+      power_usb_shutdown_reset(&usb_shutdown);
+      usb_wait_active =
+          !(usb_driver_is_connected() && usb_driver_has_valid_state());
+      if (usb_wait_active) {
+        usb_wait_end_ms = now + (int64_t)USB_CONNECT_TIMEOUT_MS;
+        usb_timeout_logged = false;
+      }
+    }
+
+    /* Complete an in-flight USB standby shutdown before processing new modes */
+    if (amp_on && usb_shutdown.active) {
       off_delay_active = false;
       pending_preset = 0;
-      power_usb_shutdown_result_t res = power_usb_shutdown_step(
-          &usb_shutdown, usb_driver_is_connected(), now,
-          USB_STANDBY_POST_DETACH_SETTLE_MS);
-      if (res != POWER_USB_SHUTDOWN_PENDING) {
-        if (res == POWER_USB_SHUTDOWN_DONE_DETACHED) {
-          ESP_LOGI(TAG,
-                   "USB detached after standby; opening amplifier mains relay.");
-        } else {
-          ESP_LOGW(TAG,
-                   "USB standby detach timed out (%u ms); opening amplifier "
-                   "mains relay.",
-                   (unsigned)USB_STANDBY_SHUTDOWN_TIMEOUT_MS);
-        }
-        deenergize_relay(now, &relay_on, &off_delay_active, &cooldown_active,
+      if (!usb_shutdown.standby_sent) {
+        if (power_control_has_vbus_fault()) {
+          ESP_LOGW(TAG, "VBUS fault asserted during standby wait; disabling "
+                        "USB power immediately.");
+          power_usb_shutdown_reset(&usb_shutdown);
+          deenergize_amp(now, &amp_on, &off_delay_active, &cooldown_active,
                          &cooldown_end_ms, &usb_wait_active, &pending_preset);
+        } else if (usb_driver_request_standby() == ESP_OK) {
+          power_usb_shutdown_mark_sent(&usb_shutdown, now,
+                                       USB_STANDBY_SHUTDOWN_TIMEOUT_MS);
+          ESP_LOGI(TAG,
+                   "USB ready during shutdown; requested USB standby for Master "
+                   "& Slaves, waiting up to %u ms for detach.",
+                   (unsigned)USB_STANDBY_SHUTDOWN_TIMEOUT_MS);
+        } else {
+          power_usb_shutdown_result_t res = power_usb_shutdown_step(
+              &usb_shutdown, usb_driver_is_connected(), now,
+              USB_STANDBY_POST_DETACH_SETTLE_MS);
+          if (res == POWER_USB_SHUTDOWN_READY_TIMEOUT) {
+            ESP_LOGW(TAG,
+                     "USB not ready within %u ms during shutdown; disabling "
+                     "VBUS without standby confirmation.",
+                     (unsigned)USB_STANDBY_READY_WAIT_MS);
+            deenergize_amp(now, &amp_on, &off_delay_active, &cooldown_active,
+                           &cooldown_end_ms, &usb_wait_active, &pending_preset);
+          }
+        }
+      } else {
+        power_usb_shutdown_result_t res = power_usb_shutdown_step(
+            &usb_shutdown, usb_driver_is_connected(), now,
+            USB_STANDBY_POST_DETACH_SETTLE_MS);
+        if (res != POWER_USB_SHUTDOWN_PENDING) {
+          if (res == POWER_USB_SHUTDOWN_DONE_DETACHED) {
+            ESP_LOGI(TAG, "USB detached after standby; disabling USB VBUS.");
+          } else {
+            ESP_LOGW(TAG,
+                     "USB standby detach timed out (%u ms); disabling USB VBUS.",
+                     (unsigned)USB_STANDBY_SHUTDOWN_TIMEOUT_MS);
+          }
+          deenergize_amp(now, &amp_on, &off_delay_active, &cooldown_active,
+                         &cooldown_end_ms, &usb_wait_active, &pending_preset);
+        }
       }
     } else if (eff_mode == POWER_MODE_FORCE_OFF) {
       off_delay_active = false;
       pending_preset = 0;
       last_acted_trigger = 0;
-      if (relay_on) {
-        begin_relay_shutdown(now, "Force-off active", &usb_shutdown, &relay_on,
-                             &off_delay_active, &cooldown_active,
-                             &cooldown_end_ms, &usb_wait_active,
-                             &pending_preset);
+      if (amp_on) {
+        begin_amp_shutdown(now, "Force-off active", &usb_shutdown, &amp_on,
+                           &off_delay_active, &cooldown_active,
+                           &cooldown_end_ms, &usb_wait_active,
+                           &pending_preset);
       }
     } else if (eff_mode == POWER_MODE_FORCE_ON) {
       off_delay_active = false;
-      if (!relay_on) {
+      if (!amp_on) {
         if (ota_active) {
           if (!ota_suppressed_logged) {
             ESP_LOGW(TAG, "Force-on deferred while OTA update is in progress.");
@@ -715,16 +756,15 @@ static void trigger_monitor_task(void *arg) {
           if (!cooldown_suppressed_logged) {
             uint32_t rem = (uint32_t)(cooldown_end_ms - now);
             ESP_LOGW(TAG,
-                     "Force-on waiting for power-off cooldown (%" PRIu32
+                     "Force-on waiting for USB settle cooldown (%" PRIu32
                      " ms remaining).",
                      rem);
             cooldown_suppressed_logged = true;
           }
         } else {
-          if (energize_relay(now, &relay_on, &relay_energized_ms,
-                             &usb_wait_active, &usb_wait_end_ms,
-                             &usb_timeout_logged)) {
-            ESP_LOGI(TAG, "Force-on active; enabling amplifier mains relay.");
+          if (energize_amp(now, &amp_on, &usb_wait_active, &usb_wait_end_ms,
+                           &usb_timeout_logged)) {
+            ESP_LOGI(TAG, "Force-on active; enabling USB VBUS to wake amplifier.");
             eco_sleep_active = false;
           } else if (!ota_suppressed_logged) {
             ESP_LOGW(TAG, "Force-on deferred while OTA update is in progress.");
@@ -739,16 +779,16 @@ static void trigger_monitor_task(void *arg) {
         pending_preset = 0;
         cooldown_suppressed_logged = false;
 
-        if (relay_on) {
+        if (amp_on) {
           if (!off_delay_active) {
             off_delay_active = true;
             off_delay_end_ms = now + (int64_t)POWER_OFF_DELAY_MS;
             ESP_LOGI(TAG, "No 12V trigger active; starting 10 s off-delay.");
           } else if (now >= off_delay_end_ms) {
-            begin_relay_shutdown(now, "10 s off-delay elapsed", &usb_shutdown,
-                                 &relay_on, &off_delay_active, &cooldown_active,
-                                 &cooldown_end_ms, &usb_wait_active,
-                                 &pending_preset);
+            begin_amp_shutdown(now, "10 s off-delay elapsed", &usb_shutdown,
+                               &amp_on, &off_delay_active, &cooldown_active,
+                               &cooldown_end_ms, &usb_wait_active,
+                               &pending_preset);
           }
         }
       } else {
@@ -759,7 +799,7 @@ static void trigger_monitor_task(void *arg) {
           off_delay_active = false;
         }
 
-        if (!relay_on) {
+        if (!amp_on) {
           if (ota_active) {
             if (!ota_suppressed_logged) {
               ESP_LOGW(TAG,
@@ -777,10 +817,9 @@ static void trigger_monitor_task(void *arg) {
               cooldown_suppressed_logged = true;
             }
           } else {
-            if (energize_relay(now, &relay_on, &relay_energized_ms,
-                               &usb_wait_active, &usb_wait_end_ms,
-                               &usb_timeout_logged)) {
-              ESP_LOGI(TAG, "Powering on amplifier (12V trigger %u active).",
+            if (energize_amp(now, &amp_on, &usb_wait_active, &usb_wait_end_ms,
+                             &usb_timeout_logged)) {
+              ESP_LOGI(TAG, "Waking amplifier via USB VBUS (12V trigger %u active).",
                        (unsigned)debounced_trigger);
               eco_sleep_active = false;
               last_acted_trigger = debounced_trigger;
@@ -808,28 +847,22 @@ static void trigger_monitor_task(void *arg) {
       }
     }
 
-    /* Drive Rev 2.3 dedicated VBUS switch (GPIO 21 / U9.EN) with a 50 ms
-     * post-relay stagger to separate K1 coil inrush from USB VBUS C7 charge,
-     * and monitor active-low /VBUS_FLT_N on GPIO 13. On a debounced fault,
-     * latch GPIO 21 LOW immediately without cutting the 230 V AC mains relay. */
+    /* Drive dedicated USB VBUS switch (GPIO 21 / U9.EN) and monitor active-low
+     * /VBUS_FLT_N on GPIO 13. On a debounced fault, latch GPIO 21 LOW immediately
+     * until amplifier power transitions OFF. */
     bool vbus_monitor_active = false;
     bool rearm_blanking = false;
     if (s_power_mutex != NULL &&
         xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
-      if (relay_on && !s_vbus_stagger_ready &&
-          (now - relay_energized_ms) >= (int64_t)VBUS_ENABLE_STAGGER_MS) {
-        s_vbus_stagger_ready = true;
-        s_vbus_rearm_blanking = true;
-      }
       if (s_vbus_rearm_blanking) {
         rearm_blanking = true;
         s_vbus_rearm_blanking = false;
       }
-      bool vbus_en_now = apply_vbus_output_locked(relay_on);
-      vbus_monitor_active = relay_on && (vbus_en_now || s_vbus_fault_latched);
+      bool vbus_en_now = apply_vbus_output_locked(amp_on);
+      vbus_monitor_active = amp_on && (vbus_en_now || s_vbus_fault_latched);
       xSemaphoreGive(s_power_mutex);
     } else {
-      vbus_monitor_active = relay_on;
+      vbus_monitor_active = amp_on;
     }
 
     if (rearm_blanking) {
@@ -846,24 +879,24 @@ static void trigger_monitor_task(void *arg) {
         if (s_power_mutex != NULL &&
             xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
           s_vbus_fault_latched = true;
-          (void)apply_vbus_output_locked(relay_on);
+          (void)apply_vbus_output_locked(amp_on);
           xSemaphoreGive(s_power_mutex);
         } else {
           set_vbus_en_level(false);
         }
         ESP_LOGE(TAG,
                  "USB VBUS overcurrent/thermal fault detected (GPIO %d low); "
-                 "latching GPIO %d (U9 VBUS_EN) OFF until relay power-cycle.",
+                 "latching GPIO %d (U9 VBUS_EN) OFF until power-cycle.",
                  (int)POWER_VBUS_FAULT_PIN, (int)POWER_VBUS_EN_PIN);
       } else if (fault_ev == POWER_VBUS_FAULT_EVENT_CLEARED) {
-        ESP_LOGI(TAG, "USB VBUS fault latch cleared (relay off).");
+        ESP_LOGI(TAG, "USB VBUS fault latch cleared (amp off).");
       }
     }
 
     /* Non-blocking USB readiness check & deferred preset application */
     bool usb_connected = usb_driver_is_connected();
     bool usb_ready = usb_connected && usb_driver_has_valid_state();
-    if (relay_on && !usb_shutdown.active) {
+    if (amp_on && !usb_shutdown.active) {
       if (usb_ready) {
         if (usb_wait_active) {
           ESP_LOGI(TAG, "Amplifier connected and initial state synchronized.");
@@ -901,7 +934,7 @@ static void trigger_monitor_task(void *arg) {
     uint32_t cooldown_rem_ms = 0;
     power_state_t current_state;
 
-    if (!relay_on) {
+    if (!amp_on) {
       if (cooldown_active && now < cooldown_end_ms) {
         cooldown_rem_ms = (uint32_t)(cooldown_end_ms - now);
         current_state = POWER_STATE_COOLDOWN;
@@ -938,7 +971,7 @@ static void trigger_monitor_task(void *arg) {
       }
     }
 
-    update_cached_status(current_state, relay_on, vbus_fault_state.active,
+    update_cached_status(current_state, amp_on, vbus_fault_state.active,
                          eco_sleep_active, debounced_trigger, off_delay_rem_ms,
                          cooldown_rem_ms);
 
@@ -947,7 +980,7 @@ static void trigger_monitor_task(void *arg) {
     uint32_t cool_sec = (cooldown_rem_ms + 999U) / 1000U;
 
     if (current_state != prev_notified_state ||
-        relay_on != prev_notified_relay ||
+        amp_on != prev_notified_amp_on ||
         vbus_fault_state.active != prev_notified_vbus_fault ||
         crash_lockout != prev_notified_lockout ||
         eco_cfg != prev_notified_eco_cfg ||
@@ -956,7 +989,7 @@ static void trigger_monitor_task(void *arg) {
         mode != prev_notified_mode || off_sec != prev_notified_off_sec ||
         cool_sec != prev_notified_cool_sec) {
       prev_notified_state = current_state;
-      prev_notified_relay = relay_on;
+      prev_notified_amp_on = amp_on;
       prev_notified_vbus_fault = vbus_fault_state.active;
       prev_notified_lockout = crash_lockout;
       prev_notified_eco_cfg = eco_cfg;
@@ -1012,7 +1045,7 @@ static void trigger_monitor_task(void *arg) {
           eco_entered_at_ms = now;
           eco_activity_seq = pre_eco_seq;
           prev_notified_eco_act = true;
-          update_cached_status(current_state, relay_on, false, true,
+          update_cached_status(current_state, amp_on, false, true,
                                debounced_trigger, 0U, 0U);
           notify_power_changed();
           web_server_flush_for_eco_sleep();
@@ -1036,7 +1069,7 @@ static void trigger_monitor_task(void *arg) {
             prev_notified_eco_act = false;
             last_standby_entry_ms = now_ms();
             idle_since_ms = last_standby_entry_ms;
-            update_cached_status(current_state, relay_on, false, false,
+            update_cached_status(current_state, amp_on, false, false,
                                  debounced_trigger, 0U, 0U);
             notify_power_changed();
           }
@@ -1062,7 +1095,7 @@ static void trigger_monitor_task(void *arg) {
           eco_sleep_active = false;
           prev_notified_eco_act = false;
           last_standby_entry_ms = now_ms();
-          update_cached_status(current_state, relay_on, false, false,
+          update_cached_status(current_state, amp_on, false, false,
                                debounced_trigger, 0U, 0U);
           notify_power_changed();
         }
@@ -1084,7 +1117,7 @@ static void trigger_monitor_task(void *arg) {
           prev_notified_eco_act = false;
           last_standby_entry_ms = now_ms();
           idle_since_ms = last_standby_entry_ms;
-          update_cached_status(current_state, relay_on, false, false,
+          update_cached_status(current_state, amp_on, false, false,
                                debounced_trigger, 0U, 0U);
           notify_power_changed();
         }
@@ -1136,31 +1169,25 @@ static void trigger_monitor_task(void *arg) {
 }
 
 void power_control_early_gpio_init(void) {
-  /* Pre-set output registers low and enable GPIO 14 (relay) and GPIO 21
-   * (VBUS_EN, Rev 2.3+) output drivers BEFORE releasing any warm-reset pad
-   * hold so both outputs transition directly from held-low to driven-low
-   * without ever floating. */
-  gpio_set_level(POWER_RELAY_PIN, 0);
+  /* Pre-set output register low and enable GPIO 21 (U9 /VBUS_EN) output driver
+   * BEFORE releasing any warm-reset pad hold so VBUS_EN transitions directly
+   * from held-low to driven-low without ever floating. */
   gpio_set_level(POWER_VBUS_EN_PIN, 0);
   gpio_config_t out_io_conf = {
-      .pin_bit_mask =
-          (1ULL << POWER_RELAY_PIN) | (1ULL << POWER_VBUS_EN_PIN),
+      .pin_bit_mask = (1ULL << POWER_VBUS_EN_PIN),
       .mode = GPIO_MODE_INPUT_OUTPUT,
       .pull_up_en = GPIO_PULLUP_DISABLE,
       .pull_down_en = GPIO_PULLDOWN_ENABLE,
       .intr_type = GPIO_INTR_DISABLE,
   };
   ESP_ERROR_CHECK(gpio_config(&out_io_conf));
-  const gpio_num_t safe_low_pins[2] = {POWER_RELAY_PIN, POWER_VBUS_EN_PIN};
-  for (size_t i = 0; i < 2U; i++) {
-    gpio_num_t pin = safe_low_pins[i];
-    gpio_set_level(pin, 0);
-    (void)gpio_hold_dis(pin);
-    gpio_set_level(pin, 0);
-    (void)gpio_sleep_sel_dis(pin);
-    (void)gpio_hold_en(pin);
-  }
+  gpio_set_level(POWER_VBUS_EN_PIN, 0);
+  (void)gpio_hold_dis(POWER_VBUS_EN_PIN);
+  gpio_set_level(POWER_VBUS_EN_PIN, 0);
+  (void)gpio_sleep_sel_dis(POWER_VBUS_EN_PIN);
+  (void)gpio_hold_en(POWER_VBUS_EN_PIN);
   s_vbus_en_cached_level = 0;
+  atomic_store_explicit(&s_amp_powered_on, false, memory_order_release);
 
   esp_reset_reason_t reason = esp_reset_reason();
   bool abnormal_reset =
@@ -1168,9 +1195,9 @@ void power_control_early_gpio_init(void) {
        reason == ESP_RST_TASK_WDT || reason == ESP_RST_WDT ||
        reason == ESP_RST_BROWNOUT || reason == ESP_RST_PWR_GLITCH ||
        reason == ESP_RST_CPU_LOCKUP);
-  /* Enforce the 45 s SMPS/Vaux cooldown on every cold power-on (wiped noinit
-   * guards), abnormal reset, or reset while relay/cooldown was active. Only an
-   * intact guard proving idle standby skips the boot cooldown. */
+  /* Enforce the 3 s USB VBUS settle cooldown on every cold power-on (wiped
+   * noinit guards), abnormal reset, or reset while power/cooldown was active.
+   * Only an intact guard proving idle standby skips the boot cooldown. */
   s_boot_force_cooldown =
       power_boot_cooldown_required(&s_rtc_state, &s_dram_state, abnormal_reset);
   set_persisted_power_guard(false, s_boot_force_cooldown);
@@ -1236,8 +1263,8 @@ esp_err_t power_control_init(power_state_change_cb_t on_change, void *cb_ctx) {
 
   if (s_crash_lockout) {
     ESP_LOGE(TAG,
-             "Relay locked out after %u consecutive crash resets (clear via "
-             "Web UI or BOOT button).",
+             "Amplifier output locked out after %u consecutive crash resets "
+             "(clear via Web UI or BOOT button).",
              (unsigned)s_crash_streak);
   } else if (s_crash_streak > 0U && s_crash_streak_timer != NULL) {
     (void)esp_timer_start_once(
@@ -1409,7 +1436,7 @@ void power_control_get_status(power_status_t *out_status) {
 }
 
 bool power_control_is_powered_on(void) {
-  return gpio_get_level(POWER_RELAY_PIN) != 0;
+  return atomic_load_explicit(&s_amp_powered_on, memory_order_acquire);
 }
 
 bool power_control_has_vbus_fault(void) {
@@ -1470,7 +1497,9 @@ void power_control_clear_crash_lockout(void) {
   if (!cleared) {
     return;
   }
-  ESP_LOGW(TAG, "Crash lockout cleared; relay re-armed (crash streak set to 2).");
+  ESP_LOGW(TAG,
+           "Crash lockout cleared; amplifier output re-armed (crash streak set "
+           "to 2).");
   if (s_crash_streak_timer != NULL) {
     (void)esp_timer_stop(s_crash_streak_timer);
     (void)esp_timer_start_once(
@@ -1489,8 +1518,8 @@ bool power_control_try_acquire_ota_lock(void) {
   }
   bool acquired = false;
   if (xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
-    if (!power_control_is_powered_on() && !s_ota_relay_inhibit) {
-      s_ota_relay_inhibit = true;
+    if (!power_control_is_powered_on() && !s_ota_power_inhibit) {
+      s_ota_power_inhibit = true;
       acquired = true;
     }
     xSemaphoreGive(s_power_mutex);
@@ -1501,7 +1530,7 @@ bool power_control_try_acquire_ota_lock(void) {
 void power_control_release_ota_lock(void) {
   if (s_power_mutex != NULL &&
       xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
-    s_ota_relay_inhibit = false;
+    s_ota_power_inhibit = false;
     xSemaphoreGive(s_power_mutex);
   }
   if (s_trigger_task_hdl != NULL) {
@@ -1512,12 +1541,12 @@ void power_control_release_ota_lock(void) {
 void power_control_set_vbus_enabled(bool enable) {
   if (s_power_mutex != NULL &&
       xSemaphoreTake(s_power_mutex, portMAX_DELAY) == pdTRUE) {
-    bool relay_on = power_control_is_powered_on();
+    bool amp_on = power_control_is_powered_on();
     s_vbus_host_inhibit = !enable;
-    if (enable && relay_on && !s_vbus_fault_latched) {
+    if (enable && amp_on && !s_vbus_fault_latched) {
       s_vbus_rearm_blanking = true;
     }
-    (void)apply_vbus_output_locked(relay_on);
+    (void)apply_vbus_output_locked(amp_on);
     xSemaphoreGive(s_power_mutex);
   } else if (!enable) {
     set_vbus_en_level(false);

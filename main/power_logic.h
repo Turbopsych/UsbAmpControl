@@ -77,9 +77,9 @@ static inline uint8_t power_trigger_mask_from_levels(const int levels[3]) {
   return mask;
 }
 
-/* Integrity-checked noinit state proving that the relay was OFF with no
+/* Integrity-checked noinit state proving that amplifier output was OFF with no
  * cooldown pending across clean software or EN/RTS resets; cold power-on
- * (invalid guards) or any active flag enforces the 45 s SMPS/Vaux cooldown. */
+ * (invalid guards) or any active flag enforces the 3 s VBUS settle cooldown. */
 #define POWER_RTC_MAGIC 0x55414350UL
 #define POWER_RTC_XOR_KEY 0xA55AA55AUL
 #define POWER_RTC_FLAG_RELAY_ON (1UL << 0)
@@ -262,10 +262,9 @@ static inline power_vbus_fault_event_t power_vbus_fault_step(
 /**
  * @brief Determine whether GPIO 21 (U9 /VBUS_EN) should be driven HIGH.
  */
-static inline bool power_vbus_should_enable(bool relay_on, bool fault_latched,
-                                            bool host_inhibit,
-                                            bool stagger_complete) {
-  return relay_on && !fault_latched && !host_inhibit && stagger_complete;
+static inline bool power_vbus_should_enable(bool amp_on, bool fault_latched,
+                                            bool host_inhibit) {
+  return amp_on && !fault_latched && !host_inhibit;
 }
 
 /**
@@ -394,12 +393,19 @@ static inline void power_crash_evaluate_boot(
 
 /**
  * @brief State for sending Hypex USB standby (OUT 0x08 0x00) to Master + linked
- *        Slave speakers and waiting for clean USB detach before opening the
- *        230 V AC mains relay.
+ *        Slave speakers and waiting for clean USB detach before cutting VBUS.
+ *
+ * On relay-less hardware, if a shutdown is requested while USB is still waking
+ * or settling (POWERING_ON), the state machine first waits in !standby_sent
+ * (holding VBUS HIGH up to ready_deadline_ms) so OUT 0x08 0x00 can be sent as
+ * soon as USB settles, then transitions via power_usb_shutdown_mark_sent() to
+ * wait for USB detach + post-detach settle before cutting VBUS.
  */
 typedef struct {
   bool active;
+  bool standby_sent;
   bool detach_seen;
+  int64_t ready_deadline_ms;
   int64_t deadline_ms;
   int64_t settle_end_ms;
 } power_usb_shutdown_t;
@@ -407,7 +413,9 @@ typedef struct {
 typedef enum {
   POWER_USB_SHUTDOWN_PENDING = 0,       /**< Waiting for detach or settle */
   POWER_USB_SHUTDOWN_DONE_DETACHED = 1, /**< USB detached & settled */
-  POWER_USB_SHUTDOWN_DONE_TIMEOUT = 2,  /**< Safety deadline reached */
+  POWER_USB_SHUTDOWN_DONE_TIMEOUT = 2,  /**< Detach safety deadline reached */
+  POWER_USB_SHUTDOWN_WAIT_READY = 3,    /**< Holding VBUS waiting for USB ready + settle */
+  POWER_USB_SHUTDOWN_READY_TIMEOUT = 4, /**< Ready-wait deadline reached before standby could be sent */
 } power_usb_shutdown_result_t;
 
 static inline void power_usb_shutdown_reset(power_usb_shutdown_t *st) {
@@ -415,7 +423,9 @@ static inline void power_usb_shutdown_reset(power_usb_shutdown_t *st) {
     return;
   }
   st->active = false;
+  st->standby_sent = false;
   st->detach_seen = false;
+  st->ready_deadline_ms = 0;
   st->deadline_ms = 0;
   st->settle_end_ms = 0;
 }
@@ -427,9 +437,31 @@ static inline void power_usb_shutdown_start(power_usb_shutdown_t *st,
     return;
   }
   st->active = true;
+  st->standby_sent = true;
   st->detach_seen = false;
+  st->ready_deadline_ms = 0;
   st->deadline_ms = now_ms + (int64_t)timeout_ms;
   st->settle_end_ms = 0;
+}
+
+static inline void power_usb_shutdown_start_wait_ready(power_usb_shutdown_t *st,
+                                                       int64_t now_ms,
+                                                       uint32_t ready_timeout_ms) {
+  if (st == NULL) {
+    return;
+  }
+  st->active = true;
+  st->standby_sent = false;
+  st->detach_seen = false;
+  st->ready_deadline_ms = now_ms + (int64_t)ready_timeout_ms;
+  st->deadline_ms = 0;
+  st->settle_end_ms = 0;
+}
+
+static inline void power_usb_shutdown_mark_sent(power_usb_shutdown_t *st,
+                                                int64_t now_ms,
+                                                uint32_t detach_timeout_ms) {
+  power_usb_shutdown_start(st, now_ms, detach_timeout_ms);
 }
 
 static inline power_usb_shutdown_result_t power_usb_shutdown_step(
@@ -437,6 +469,13 @@ static inline power_usb_shutdown_result_t power_usb_shutdown_step(
     uint32_t post_detach_settle_ms) {
   if (st == NULL || !st->active) {
     return POWER_USB_SHUTDOWN_DONE_DETACHED;
+  }
+  if (!st->standby_sent) {
+    if (now_ms >= st->ready_deadline_ms) {
+      power_usb_shutdown_reset(st);
+      return POWER_USB_SHUTDOWN_READY_TIMEOUT;
+    }
+    return POWER_USB_SHUTDOWN_WAIT_READY;
   }
   if (!usb_connected) {
     if (!st->detach_seen) {

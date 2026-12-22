@@ -129,7 +129,7 @@ static void confirm_ota_image_valid_once(void) {
 }
 
 void app_main(void) {
-  /* Hold GPIO 14 mains relay low immediately and inspect warm-reset state */
+  /* Hold GPIO 21 USB VBUS_EN low immediately and inspect warm-reset state */
   power_control_early_gpio_init();
 
 #if CONFIG_IDF_TARGET_ESP32S3 && !CONFIG_SPIRAM

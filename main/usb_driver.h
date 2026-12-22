@@ -48,7 +48,7 @@ esp_err_t usb_driver_enqueue_command(control_action_t command);
 /**
  * @brief Request a high-priority Hypex USB standby command (OUT 0x08 0x00) to
  *        put Master and linked Slave speakers cleanly into standby before
- *        opening the mains relay.
+ *        disabling USB VBUS.
  *
  * Latches standby mode on acceptance (flushing queued user commands, rejecting
  * further OUT writes, and suppressing post-standby endpoint/port recovery).
@@ -87,7 +87,7 @@ void usb_driver_unblock_client(void);
 
 /**
  * @brief Enable or suspend the USB-OTG Host root port, internal FSLS analog PHY
- *        pads, and USB_WRAP peripheral clock (gated on amplifier relay power).
+ *        pads, and USB_WRAP peripheral clock (gated on amplifier power state).
  */
 void usb_driver_set_host_enabled(bool enable);
 

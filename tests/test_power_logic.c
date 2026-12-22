@@ -223,16 +223,19 @@ static void test_vbus_fault_blanking_debounce_and_relay_gating(void) {
 
 static void test_vbus_fault_latched_shutoff_and_vbus_enable_gate(void) {
   /* Exhaustive check of GPIO 21 (/VBUS_EN) enable gate */
-  TEST_ASSERT(power_vbus_should_enable(true, false, false, true));
-  TEST_ASSERT(!power_vbus_should_enable(false, false, false, true));
-  TEST_ASSERT(!power_vbus_should_enable(true, true, false, true));
-  TEST_ASSERT(!power_vbus_should_enable(true, false, true, true));
-  TEST_ASSERT(!power_vbus_should_enable(true, false, false, false));
+  TEST_ASSERT(power_vbus_should_enable(true, false, false));
+  TEST_ASSERT(!power_vbus_should_enable(false, false, false));
+  TEST_ASSERT(!power_vbus_should_enable(true, true, false));
+  TEST_ASSERT(!power_vbus_should_enable(true, false, true));
+  TEST_ASSERT(!power_vbus_should_enable(true, true, true));
+  TEST_ASSERT(!power_vbus_should_enable(false, true, false));
+  TEST_ASSERT(!power_vbus_should_enable(false, false, true));
+  TEST_ASSERT(!power_vbus_should_enable(false, true, true));
 
   power_vbus_fault_state_t st;
   power_vbus_fault_init(&st);
 
-  /* Relay turns ON at t=1000; blanking re-armed at t=1050 (after 50 ms stagger) */
+  /* Amp turns ON at t=1000; blanking re-armed at t=1050 (e.g. after VBUS cycle) */
   TEST_ASSERT_EQ_INT(
       power_vbus_fault_step_ex(&st, true, false, 1000, 250U, 3U, true),
       POWER_VBUS_FAULT_EVENT_NONE);
@@ -264,7 +267,7 @@ static void test_vbus_fault_latched_shutoff_and_vbus_enable_gate(void) {
         power_vbus_fault_step_ex(&st, true, false, 1375 + i * 25, 250U, 3U, true),
         POWER_VBUS_FAULT_EVENT_NONE);
     TEST_ASSERT(st.active);
-    TEST_ASSERT(!power_vbus_should_enable(true, st.active, false, true));
+    TEST_ASSERT(!power_vbus_should_enable(true, st.active, false));
   }
 
   /* Turning relay OFF clears the latch cleanly */
@@ -924,6 +927,79 @@ static void test_usb_standby_shutdown_sequence(void) {
   TEST_ASSERT(!st.active);
 }
 
+static void test_usb_standby_wait_ready_sequence(void) {
+  /* NULL guards */
+  power_usb_shutdown_start_wait_ready(NULL, 0, 4000U);
+  power_usb_shutdown_mark_sent(NULL, 0, 2000U);
+
+  power_usb_shutdown_t st;
+  power_usb_shutdown_reset(&st);
+
+  /* 1. Start waiting for USB ready during POWERING_ON (4000 ms cap).
+   *    Must return WAIT_READY regardless of usb_connected (still settling)
+   *    until standby is sent or ready_deadline_ms expires. */
+  power_usb_shutdown_start_wait_ready(&st, 1000, 4000U);
+  TEST_ASSERT(st.active);
+  TEST_ASSERT(!st.standby_sent);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 1000, 150U),
+                     POWER_USB_SHUTDOWN_WAIT_READY);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 2500, 150U),
+                     POWER_USB_SHUTDOWN_WAIT_READY);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 4975, 150U),
+                     POWER_USB_SHUTDOWN_WAIT_READY);
+
+  /* 2. USB settles at t=2800 -> mark_sent() transitions cleanly to detach wait
+   *    with a fresh 2000 ms deadline, then detaches & settles cleanly. */
+  power_usb_shutdown_start_wait_ready(&st, 1000, 4000U);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 1800, 150U),
+                     POWER_USB_SHUTDOWN_WAIT_READY);
+  power_usb_shutdown_mark_sent(&st, 2800, 2000U);
+  TEST_ASSERT(st.active);
+  TEST_ASSERT(st.standby_sent);
+  TEST_ASSERT(!st.detach_seen);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 3000, 150U),
+                     POWER_USB_SHUTDOWN_PENDING);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 3200, 150U),
+                     POWER_USB_SHUTDOWN_PENDING);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 3350, 150U),
+                     POWER_USB_SHUTDOWN_DONE_DETACHED);
+  TEST_ASSERT(!st.active);
+
+  /* 3. Ready wait expires at exact ready_deadline_ms -> READY_TIMEOUT */
+  power_usb_shutdown_start_wait_ready(&st, 10000, 4000U);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 13975, 150U),
+                     POWER_USB_SHUTDOWN_WAIT_READY);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 14000, 150U),
+                     POWER_USB_SHUTDOWN_READY_TIMEOUT);
+  TEST_ASSERT(!st.active);
+  TEST_ASSERT(!st.standby_sent);
+
+  /* 4. Ready wait with zero timeout expires immediately */
+  power_usb_shutdown_start_wait_ready(&st, 20000, 0U);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, false, 20000, 150U),
+                     POWER_USB_SHUTDOWN_READY_TIMEOUT);
+  TEST_ASSERT(!st.active);
+
+  /* 5. Canceling WAIT_READY via reset() (e.g. Force On re-selected) clears cleanly */
+  power_usb_shutdown_start_wait_ready(&st, 30000, 4000U);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 31000, 150U),
+                     POWER_USB_SHUTDOWN_WAIT_READY);
+  power_usb_shutdown_reset(&st);
+  TEST_ASSERT(!st.active);
+  TEST_ASSERT(!st.standby_sent);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 31025, 150U),
+                     POWER_USB_SHUTDOWN_DONE_DETACHED);
+
+  /* 6. mark_sent() followed by missing USB detach still enforces detach timeout */
+  power_usb_shutdown_start_wait_ready(&st, 40000, 4000U);
+  power_usb_shutdown_mark_sent(&st, 41500, 2000U);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 43475, 150U),
+                     POWER_USB_SHUTDOWN_PENDING);
+  TEST_ASSERT_EQ_INT(power_usb_shutdown_step(&st, true, 43500, 150U),
+                     POWER_USB_SHUTDOWN_DONE_TIMEOUT);
+  TEST_ASSERT(!st.active);
+}
+
 int main(void) {
   RUN_TEST(test_trigger_priority_truth_table);
   RUN_TEST(test_debounce_glitch_rejection_and_1_to_3_fallback);
@@ -941,5 +1017,6 @@ int main(void) {
   RUN_TEST(test_debounce_step_edge_cases);
   RUN_TEST(test_standby_levels_and_rtc_guard_edge_cases);
   RUN_TEST(test_usb_standby_shutdown_sequence);
+  RUN_TEST(test_usb_standby_wait_ready_sequence);
   TEST_MAIN_END("test_power_logic");
 }

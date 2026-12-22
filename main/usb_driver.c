@@ -1791,8 +1791,8 @@ static void cycle_root_port_power(void) {
   uint32_t event_flags = 0;
   (void)usb_host_lib_handle_events(0, &event_flags);
 
-  /* On Rev 2.3+, cutting GPIO 21 (/VBUS_EN) physically removes 5 V VBUS via U9
-   * without interrupting the 230 V AC mains relay. Harmless no-op on Rev 2.0-2.2. */
+  /* Cutting GPIO 21 (/VBUS_EN) physically removes 5 V VBUS via U9 during USB
+   * recovery without changing logical amplifier power state. */
   power_control_set_vbus_enabled(false);
 
   if (usb_host_lib_set_root_port_power(false) == ESP_OK) {
@@ -1828,7 +1828,7 @@ static void cycle_root_port_power(void) {
 
 static void usb_host_lib_task(void *arg) {
   SemaphoreHandle_t installed_sem = (SemaphoreHandle_t)arg;
-  ESP_LOGI(TAG_HOST, "Installing USB Host Library (relay-gated)");
+  ESP_LOGI(TAG_HOST, "Installing USB Host Library (power-gated)");
 
   usb_host_config_t host_config = {
       .skip_phy_setup = false,
@@ -1838,7 +1838,7 @@ static void usb_host_lib_task(void *arg) {
   ESP_ERROR_CHECK(usb_host_install(&host_config));
 
   /* Start with FSLS analog PHY pads & USB_WRAP clock gated off in standby
-   * until the amplifier mains relay is energized. */
+   * until the amplifier is powered on. */
   suspend_usb_otg_phy_and_clock();
   portENTER_CRITICAL(&s_usb_pm_mux);
   s_host_active = false;
@@ -1874,7 +1874,7 @@ static void usb_host_lib_task(void *arg) {
 
       if (desired) {
         ESP_LOGI(TAG_HOST,
-                 "Relay ON -> enabling USB-OTG PHY, clock, and root port");
+                 "Amp ON -> enabling USB-OTG PHY, clock, and root port");
         resume_usb_otg_phy_and_clock();
         esp_err_t pwr_err = usb_host_lib_set_root_port_power(true);
         if (pwr_err != ESP_OK) {
@@ -1901,7 +1901,7 @@ static void usb_host_lib_task(void *arg) {
         }
       } else {
         ESP_LOGI(TAG_HOST,
-                 "Relay OFF -> powering down USB-OTG root port and PHY");
+                 "Amp OFF -> powering down USB-OTG root port and PHY");
         portENTER_CRITICAL(&s_usb_pm_mux);
         s_host_active = false;
         s_port_cycle_requested = false;
