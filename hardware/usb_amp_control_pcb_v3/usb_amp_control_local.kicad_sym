@@ -1556,7 +1556,7 @@
 		)
 		(embedded_fonts no)
 	)
-	(symbol "SMF6.0A"
+	(symbol "SMF12A"
 		(pin_numbers
 			(hide yes)
 		)
@@ -1573,7 +1573,7 @@
 			(at 0 2.54 0)
 			(effects (font (size 1.27 1.27)))
 		)
-		(property "Value" "SMF6.0A"
+		(property "Value" "SMF12A"
 			(at 0 -2.54 0)
 			(effects (font (size 1.27 1.27)))
 		)
@@ -1585,11 +1585,11 @@
 			(at 0 0 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "Description" "6.0V 200W unidirectional TVS diode, SOD-123FL"
+		(property "Description" "12V 200W unidirectional TVS diode (V_BR=13.3-14.7V, V_C=19.9V), SOD-123FL"
 			(at 0 0 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "ki_keywords" "tvs diode smf6.0a esd"
+		(property "ki_keywords" "tvs diode smf12a esd"
 			(at 0 0 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -1597,7 +1597,7 @@
 			(at 0 0 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(symbol "SMF6.0A_0_1"
+		(symbol "SMF12A_0_1"
 			(polyline
 				(pts (xy -1.27 1.27) (xy -1.27 -1.27) (xy -0.762 -1.778))
 				(stroke (width 0.254) (type default))
@@ -1619,7 +1619,7 @@
 				(fill (type none))
 			)
 		)
-		(symbol "SMF6.0A_1_1"
+		(symbol "SMF12A_1_1"
 			(pin passive line
 				(at -3.81 0 0)
 				(length 2.54)

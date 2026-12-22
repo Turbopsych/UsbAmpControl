@@ -9,8 +9,8 @@
 		(date "2026-12-22")
 		(rev "3.0")
 		(company "UsbAmpControl (ESP32-S3-WROOM-1-N16R8 Hypex Fusion Controller)")
-		(comment 1 "4-Layer 96x56mm (JLC04161H-7628) Single-Sided F.Cu Economic JLCPCB SMT + 5x THT")
-		(comment 2 "5V USB-C SELV -> TPS259631 eFuse (5.77V OVLO / 0.92A ILIM) -> LM66200 -> TLV62569 + TPS2553; >=8.0mm Trigger Isolation")
+		(comment 1 "4-Layer 98x56mm (JLC04161H-7628) Single-Sided F.Cu Economic JLCPCB SMT + 5x THT")
+		(comment 2 "5V USB-C SELV -> SMF12A + TPS259631 eFuse (5.77V OVLO / 0.92A ILIM, <=12V continuous) -> LM66200 -> TLV62569 + TPS2553; >=8.0mm Trigger Isolation")
 	)
 	(lib_symbols
 		(symbol "power:GND"
@@ -5006,7 +5006,7 @@
 				)
 				(embedded_fonts no)
 			)
-		(symbol "usb_amp_control_local:SMF6.0A"
+		(symbol "usb_amp_control_local:SMF12A"
 			(pin_numbers
 				(hide yes)
 			)
@@ -5023,7 +5023,7 @@
 				(at 0 2.54 0)
 				(effects (font (size 1.27 1.27)))
 			)
-			(property "Value" "SMF6.0A"
+			(property "Value" "SMF12A"
 				(at 0 -2.54 0)
 				(effects (font (size 1.27 1.27)))
 			)
@@ -5035,11 +5035,11 @@
 				(at 0 0 0)
 				(effects (font (size 1.27 1.27)) (hide yes))
 			)
-			(property "Description" "6.0V 200W unidirectional TVS diode, SOD-123FL"
+			(property "Description" "12V 200W unidirectional TVS diode (V_BR=13.3-14.7V, V_C=19.9V), SOD-123FL"
 				(at 0 0 0)
 				(effects (font (size 1.27 1.27)) (hide yes))
 			)
-			(property "ki_keywords" "tvs diode smf6.0a esd"
+			(property "ki_keywords" "tvs diode smf12a esd"
 				(at 0 0 0)
 				(effects (font (size 1.27 1.27)) (hide yes))
 			)
@@ -5047,7 +5047,7 @@
 				(at 0 0 0)
 				(effects (font (size 1.27 1.27)) (hide yes))
 			)
-			(symbol "SMF6.0A_0_1"
+			(symbol "SMF12A_0_1"
 				(polyline
 					(pts (xy -1.27 1.27) (xy -1.27 -1.27) (xy -0.762 -1.778))
 					(stroke (width 0.254) (type default))
@@ -5069,7 +5069,7 @@
 					(fill (type none))
 				)
 			)
-			(symbol "SMF6.0A_1_1"
+			(symbol "SMF12A_1_1"
 				(pin passive line
 					(at -3.81 0 0)
 					(length 2.54)
@@ -13839,7 +13839,7 @@
 		(effects (font (size 2.032 2.032) bold) (justify left bottom))
 		(uuid "b3f66402-cffb-59c5-bf67-b1d49d89ddf9")
 	)
-	(text "USB-C 5V SELV Input: R21/R22 5.1k CC1/CC2 -> D1 SMF6.0A (V_RWM=6.0V, <1uA @ 5.5V) + C1 1uF (<=10uF USB-C spec)\nU10 TPS259631DDAR (21V abs max, Auto-Retry, 193uA Iq): R24=33k/R25=5.1k/R26=10k -> UVLO=3.82V, OVLO=5.77V (1.3us cutoff),\nR27=1k -> ILIM=0.92A, C17=100nF dV/dT -> 11.9ms soft-start (19mA inrush into 45uF downstream). Protects 6.0V abs-max U8 & U4."
+	(text "USB-C 5V SELV Input: R21/R22 5.1k CC1/CC2 -> D1 SMF12A (V_RWM=12V, V_BR=13.3-14.7V, V_C=19.9V < 21V U10 max) + C1 1uF (<=10uF USB-C spec)\nU10 TPS259631DDAR (2.7-19V rec / 21V abs max, Auto-Retry, 193uA Iq): R24=33k/R25=5.1k/R26=10k -> UVLO=3.82V, OVLO=5.77V (1.3us cutoff),\nR27=1k -> ILIM=0.92A, C17=100nF dV/dT -> 11.9ms soft-start (19mA inrush). Survives continuous <=12V rogue adapters & clamps ESD <=19.9V."
 		(exclude_from_sim no)
 		(at 17.78 109.22 0)
 		(effects (font (size 1.27 1.27)) (justify left bottom))
@@ -14221,7 +14221,7 @@
 		(uuid "75df76b0-a60b-5623-9151-a3a88daaf505")
 	)
 	(symbol
-		(lib_id "usb_amp_control_local:SMF6.0A")
+		(lib_id "usb_amp_control_local:SMF12A")
 		(at 81.28 52.07 270)
 		(unit 1)
 		(exclude_from_sim no)
@@ -14234,7 +14234,7 @@
 			(at 76.20 50.80 0)
 			(effects (font (size 1.27 1.27)))
 		)
-		(property "Value" "SMF6.0A"
+		(property "Value" "SMF12A"
 			(at 76.20 53.34 0)
 			(effects (font (size 1.27 1.27)))
 		)
@@ -14246,7 +14246,7 @@
 			(at 81.28 52.07 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "LCSC" "C123790"
+		(property "LCSC" "C123800"
 			(at 81.28 52.07 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -14881,6 +14881,109 @@
 			(project "usb_amp_control_pcb_v3"
 				(path "/a0e74ba3-f92c-5233-9fd8-c6b67939106b"
 					(reference "#PWR109")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(junction
+		(at 518.16 317.50)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "705397a3-cbe2-5ada-80ed-8cccbc5d2ab2")
+	)
+	(wire
+		(pts (xy 518.16 317.50) (xy 513.08 317.50))
+		(stroke (width 0) (type default))
+		(uuid "5ff22a43-5615-59d0-8753-efadec6125a7")
+	)
+	(wire
+		(pts (xy 513.08 317.50) (xy 513.08 302.26))
+		(stroke (width 0) (type default))
+		(uuid "1dc1cc41-2a90-543d-b483-2db4cc025f04")
+	)
+	(wire
+		(pts (xy 513.08 302.26) (xy 508.00 302.26))
+		(stroke (width 0) (type default))
+		(uuid "8658e17f-eec8-56bc-a777-b7c967f11376")
+	)
+	(wire
+		(pts (xy 508.00 302.26) (xy 508.00 303.53))
+		(stroke (width 0) (type default))
+		(uuid "397f2979-011a-5a17-b99e-125cf80cc8ef")
+	)
+	(symbol
+		(lib_id "Device:C")
+		(at 508.00 307.34 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(uuid "2e198f85-9e53-5ccc-853e-d643881755ed")
+		(property "Reference" "C23"
+			(at 504.19 306.07 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Value" "100nF"
+			(at 504.19 308.61 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" "Capacitor_SMD:C_0805_2012Metric"
+			(at 508.00 307.34 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" ""
+			(at 508.00 307.34 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "LCSC" "C28233"
+			(at 508.00 307.34 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(pin "1" (uuid "df5ece7b-923f-531d-8ae9-35ca13eacc6d"))
+		(pin "2" (uuid "d175c6dd-7198-5821-96d8-395ced8c9b19"))
+		(instances
+			(project "usb_amp_control_pcb_v3"
+				(path "/a0e74ba3-f92c-5233-9fd8-c6b67939106b"
+					(reference "C23")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 508.00 311.15 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board no)
+		(dnp no)
+		(fields_autoplaced yes)
+		(uuid "c3f9e5ef-00da-519f-a3f3-086cebdd1738")
+		(property "Reference" "#PWR110"
+			(at 508.00 307.34 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Value" "GND"
+			(at 508.00 314.96 0)
+			(effects (font (size 1.27 1.27)))
+		)
+		(property "Footprint" ""
+			(at 508.00 311.15 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(property "Datasheet" ""
+			(at 508.00 311.15 0)
+			(effects (font (size 1.27 1.27)) (hide yes))
+		)
+		(pin "1" (uuid "57868372-64bf-5ceb-852a-d6010d235872"))
+		(instances
+			(project "usb_amp_control_pcb_v3"
+				(path "/a0e74ba3-f92c-5233-9fd8-c6b67939106b"
+					(reference "#PWR110")
 					(unit 1)
 				)
 			)
