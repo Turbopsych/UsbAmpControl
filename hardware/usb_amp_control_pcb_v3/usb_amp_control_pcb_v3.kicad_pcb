@@ -12962,7 +12962,7 @@
 				)
 			)
 		)
-		(property "Value" "10pF"
+		(property "Value" "22pF"
 			(at 0 1.68 90)
 			(layer "F.Fab")
 			(uuid "255de7b7-bf06-42b1-8af5-dfe32027500b")
@@ -13007,7 +13007,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C1785"
+		(property "LCSC" "C1804"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)

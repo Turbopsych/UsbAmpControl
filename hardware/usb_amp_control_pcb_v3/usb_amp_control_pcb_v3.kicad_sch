@@ -13483,7 +13483,7 @@
 				)
 			)
 		)
-		(property "Value" "10pF"
+		(property "Value" "22pF"
 			(at 266.7 297.18 0)
 			(effects
 				(font
@@ -13509,7 +13509,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C1785"
+		(property "LCSC" "C1804"
 			(at 261.62 294.64 0)
 			(hide yes)
 			(effects
