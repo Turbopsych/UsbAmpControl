@@ -868,6 +868,10 @@
             if (detailEl) {
                 detailEl.textContent = '';
             }
+            const scopeHintEl = document.getElementById(`firScopeHint${presetNum}`);
+            if (scopeHintEl) {
+                scopeHintEl.hidden = true;
+            }
         },
 
         syncSourceSelectOptions(selectEl, allowedMask, currentPresetSource) {
@@ -1091,6 +1095,10 @@
                         const detailEl = document.getElementById(`firDetail${presetNum}`);
                         if (detailEl) {
                             detailEl.textContent = desc.detail.replace(/^Preset \d FIR: /, '');
+                        }
+                        const scopeHintEl = document.getElementById(`firScopeHint${presetNum}`);
+                        if (scopeHintEl) {
+                            scopeHintEl.hidden = desc.empty;
                         }
                     }
 
