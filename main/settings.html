@@ -1363,7 +1363,7 @@
                 <h2>Power</h2>
                 <dl class="info-grid">
                     <div class="info-row">
-                        <dt>Relay Cycles</dt>
+                        <dt>Power Cycles</dt>
                         <dd id="diagRelayCycles">--</dd>
                     </div>
                     <div class="info-row">
@@ -2642,7 +2642,7 @@
                         }
                         if (Date.now() >= deadline) {
                             otaState.turningOff = false;
-                            showOtaError('Timed out waiting for amplifier relay to turn off.');
+                            showOtaError('Timed out waiting for amplifier to enter standby.');
                             syncOtaUi();
                             return;
                         }

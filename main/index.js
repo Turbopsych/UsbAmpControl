@@ -470,11 +470,11 @@
                         this.setBadgeLabel(
                             badgeEl,
                             'status-pending',
-                            'SMPS Cooldown',
+                            'USB Settle',
                             ` (${remSec}s)`
                         );
                     } else {
-                        this.setBadgeLabel(badgeEl, 'status-standby', 'Standby (Relay OFF)', '');
+                        this.setBadgeLabel(badgeEl, 'status-standby', 'Standby (USB OFF)', '');
                     }
                     break;
                 }
@@ -482,7 +482,7 @@
                     this.setBadgeLabel(
                         badgeEl,
                         'status-pending',
-                        'Powering On — Waiting for USB…',
+                        'Waking Amp (USB)…',
                         ''
                     );
                     break;
@@ -517,7 +517,7 @@
                         this.setBadgeLabel(
                             badgeEl,
                             'status-pending',
-                            'Relay ON — Waiting for USB…',
+                            'Waking Amp (USB)…',
                             ''
                         );
                     }
@@ -534,7 +534,7 @@
                             ''
                         );
                     } else {
-                        this.setBadgeLabel(badgeEl, 'status-standby', 'Standby (Relay OFF)', '');
+                        this.setBadgeLabel(badgeEl, 'status-standby', 'Standby (USB OFF)', '');
                     }
                     break;
             }
