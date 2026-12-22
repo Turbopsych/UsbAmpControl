@@ -9,17 +9,18 @@ Compact parametric 3-part support-free enclosure designed in **SolidCraft** for 
 | `usb_amp_control_enclosure_v3_p2s_petg.3mf` | Ready-to-slice **2-color** Bambu Studio project (`Bambu Lab P2S 0.4 nozzle`, `Textured PEI Plate` `70 °C`, `0.20mm Standard @BBL P2S`, `2×` `Bambu PETG HF @BBL P2S 0.4 nozzle` [Slot 1 `#24282E` dark enclosure + Slot 2 `#F2F4F7` crisp white flush lid legends], 4 walls, 4 top/bottom layers, 20% gyroid infill, `arachne`, `initial_layer_line_width=0.40 mm`, `initial_layer_speed=25 mm/s`, `enable_support=0`, `outer_only` brim with `≥ 21 mm` part spacing, `0.15 mm` elephant-foot compensation, prime tower enabled, **3 filament swaps total** on Layers 1–3 only) |
 | `usb_amp_control_enclosure_v3.sc` | Native parametric SolidCraft CAD source (`4` closed B-Rep bodies: `Base`, `Lid`, `Lid_Text`, `Button_Cap`) |
 | `usb_amp_control_enclosure_v3.step` | Assembled 4-body exact B-Rep STEP export (`Base`, `Lid`, `Lid_Text`, `Button_Cap`) |
-| `usb_amp_control_v3_base.step` | Print-oriented STEP laid flat on bottom face (`Z = 0..22.5 mm`, clean smooth side walls) |
-| `usb_amp_control_v3_lid.step` | Print-oriented 2-body STEP (`Lid` + flush `Lid_Text` inlay) laid upside-down on top face (`Z = 0..5.0 mm`, `Lid_Text` at `Z = 0..0.60 mm`, `2.0 mm` interlocking lip facing up) |
+| `usb_amp_control_v3_base.step` | Print-oriented STEP laid flat on bottom face (`Z = 0..22.5 mm`, clean smooth side walls, `4×` flush `DIN 7991` bottom `M3` countersinks) |
+| `usb_amp_control_v3_lid.step` | Print-oriented 2-body STEP (`Lid` + flush `Lid_Text` inlay) laid upside-down on top face (`Z = 0..22.3 mm`, `Lid_Text` at `Z = 0..0.60 mm`, continuous `2.0 mm` interlocking lip and `4×` vertical corner insert pillars facing up) |
 | `usb_amp_control_v3_button_cap.step` | Print-oriented STEP laid flat on front face (`Z = 0..10.7 mm`, `Ø5.20 mm` flush shaft flaring at `45°` to `Ø6.80 mm` captive rear flange) |
 
 ## Key Mechanical Specs
 
 - **External Envelope:** **`122.0 × 72.0 × 25.5 mm`** (`~224 cm³` — **59% smaller volume** than Rev 2.4's `134 × 88 × 46 mm` mains-relay enclosure; uniform `3.0 mm` walls/floor/lid, `R = 4.0 mm` vertical corners, `1.0 mm` top & bottom `45°` perimeter chamfers).
-- **Zero-Overhang Printability (`enable_support=0`):** All 3 parts print flat on `Z = 0` with no supports (`4×` full-height corner lid bosses, floor-supported `SW2` West guide block, `45°` top ramp above the `J8–J10` recessed trigger panel, `45°` internal captive `Button_Cap` seat, short `≤ 14.5 mm` USB bridges).
+- **Zero-Overhang Printability (`enable_support=0`):** All 3 parts print flat on `Z = 0` with no supports (`4×` `45°` bottom `DIN 7991` countersinks in `Base`, `4×` vertical corner pillars on `Lid`, floor-supported `SW2` West guide block, `45°` top ramp above the `J8–J10` recessed trigger panel, `45°` internal captive `Button_Cap` seat, short `≤ 14.5 mm` USB bridges).
 - **Heat-Set Inserts (`8×`):** Ruthex `RX-M3x5.7` / CNC Kitchen `M3 Standard` (`M3 × 5.7 mm`, `OD 4.6 mm`) in `Ø4.0 × 7.0 mm` blind pilot holes:
-  - `4×` in `Ø8.0 mm` PCB standoffs (`7.0 mm` tall, `90.0 × 48.0 mm` pattern matching `H1`–`H4`, leaving **`3.0 mm`** solid unbroken floor beneath the inserts and `8.9 mm` vertical headroom from PCB top to the `Lid` lip).
-  - `4×` in symmetrical full-height corner lid bosses at `(±53.8, ±28.8) mm` (`0.80 mm` lateral air gap outside the `98.0 mm` PCB).
+  - `4×` in `Base` `Ø8.0 mm` PCB standoffs (`7.0 mm` tall, `90.0 × 48.0 mm` pattern matching `H1`–`H4`, leaving **`3.0 mm`** solid unbroken floor beneath the inserts and `8.9 mm` vertical headroom from PCB top to the `Lid` lip).
+  - `4×` in `Lid` `Ø8.0 × 19.3 mm` vertical corner pillars at `(±53.8, ±28.8) mm` (`0.80 mm` lateral air gap outside the `98.0 mm` PCB, `0.20 mm` clamping gap above `Base`'s `3.0 mm` floor so the lid seats dead-flush, and **`15.3 mm`** solid PETG behind each insert to prevent any heat-set dimpling on the visible top surface).
+- **Hidden Bottom Fasteners (`Base`):** `4×` flush `DIN 7991 / ISO 10642` `M3` countersinks (`Ø3.4 / Ø6.4 mm`, `90°`, `1.5 mm` solid bearing wall) on the underside of `Base` at `(±53.8, ±28.8) mm`, keeping the top face completely seamless and screw-free.
 - **Port & Component Features (Layout B — Single-Edge Rear Cable Harness):**
   - **South (Rear) Wall — All 5 Cables Parallel (Straight Slide-In PCB Assembly, Clean Smooth Exterior):**
     - **`J3` (`power_input` `5 V` USB-C In):** `14.5 × 8.5 mm` (`R = 3.0 mm` stadium) boot-relief cutout centered at `x = -36.0 mm`, `Z = 13.25 mm` (`2.50 mm` solid web to `J1`).
@@ -27,21 +28,21 @@ Compact parametric 3-part support-free enclosure designed in **SolidCraft** for 
     - **`J8`–`J10` (`I` / `II` / `III` 12V Triggers):** `1.30 mm` thin recessed panel (`45.0 × 11.6 mm` with `1.70 mm` `45°` support-free top ramp) + `3× Ø6.4 mm` holes at `14.8 mm` pitch (`x = +5.5, +20.3, +35.1 mm`, `Z = 14.60 mm`) for `Lumberg 1503 17` M6 knurled nuts.
   - **West Wall (`wifi` BOOT / Wi-Fi Button, Cable-Free):** Floor-supported internal guide block with `Ø5.60 mm` bore + `45°` captive internal seat (`Ø7.80 mm`) holding the flush `Button_Cap` (`Ø5.20 / Ø6.80 mm`, `10.70 mm` long, `0.10 mm` pre-travel clearance to `SW2` plunger tip).
   - **North Wall (Front, Cable-Free):** `9.70 mm` internal clearance behind the PCB North edge (**`3.45 mm` free air** past the `6.25 mm` overhanging `ESP32-S3-WROOM-1` PCB Wi-Fi antenna).
-  - **Interlocking 2-Color Lid (`Lid` + `Lid_Text`):** `3.0 mm` top plate with `4×` `DIN 7991 / ISO 10642` `M3` countersinks (`Ø3.4 / Ø6.4 mm`, `90°`, `1.5 mm` solid bearing wall), `2.0 × 2.0 mm` segmented perimeter lip (`0.20 mm` radial clearance to `Base` inner walls), and **flush `0.60 mm`-deep (3-layer) 2-color top-face port icons & Roman numerals** tuned for a `0.4 mm` nozzle and aligned directly on the perimeter screw axes (South `Y = -28.8 mm`: Google Material **`power_input`** [`9.5 × 3.0 mm`, `1.00 mm` bars/gaps], Google Material **`speaker`** [`5.6 × 8.0 mm`, `0.80 mm` walls/ring gap, `Ø1.6 mm` tweeter, `Ø2.4 mm` woofer cone], and `Arial Bold` `5.0 mm` **`I`**, **`II`**, **`III`** [`0.83 mm` stroke]; West `X = -53.8 mm`: Google Material **`wifi`** [`8.2 × 6.2 mm`, `~1.04 mm` arcs/gaps]). Printing face-down on the Textured PEI Plate requires only **3 filament swaps total** (Layers 1–3; `~77.5 g` body + `~1.7 g` inlay, `~2 h 31 min`).
+  - **Screw-Free Interlocking 2-Color Lid (`Lid` + `Lid_Text`):** Seamless `3.0 mm` top plate (no visible screw heads), continuous `2.0 × 2.0 mm` interlocking perimeter lip (`0.20 mm` radial clearance to `Base` inner walls, merging tangentially into the `4×` corner pillar roots), and **flush `0.60 mm`-deep (3-layer) 2-color top-face port icons & Roman numerals** tuned for a `0.4 mm` nozzle and aligned cleanly on the corner pillar axes (South `Y = -28.8 mm`: Google Material **`power_input`** [`9.5 × 3.0 mm`, `1.00 mm` bars/gaps], Google Material **`speaker`** [`5.6 × 8.0 mm`, `0.80 mm` walls/ring gap, `Ø1.6 mm` tweeter, `Ø2.4 mm` woofer cone], and `Arial Bold` `5.0 mm` **`I`**, **`II`**, **`III`** [`0.83 mm` stroke]; West `X = -53.8 mm`: Google Material **`wifi`** [`8.2 × 6.2 mm`, `~1.04 mm` arcs/gaps]). Printing face-down on the Textured PEI Plate requires only **3 filament swaps total** (Layers 1–3; `~79.0 g` body + `~1.7 g` inlay, `~2 h 29 min`).
 
 ## Fastener BOM (Identical Kit to Rev 2.4)
 
 | Qty | Fastener | Purpose |
 | :-: | :--- | :--- |
-| `8` | `M3 × 5.7 mm` brass heat-set inserts (`OD 4.6 mm`, Ruthex `RX-M3x5.7` / CNC Kitchen) | `4×` PCB standoffs + `4×` corner lid bosses |
+| `8` | `M3 × 5.7 mm` brass heat-set inserts (`OD 4.6 mm`, Ruthex `RX-M3x5.7` / CNC Kitchen) | `4×` `Base` PCB standoffs + `4×` `Lid` corner pillars |
 | `4` | `M3 × 6 mm` stainless steel pan/button/socket head screws (`DIN 7985` / `ISO 7380-1` / `DIN 912`) | Fasten Rev 3.0 PCB to `H1`–`H4` standoffs *(use bare screw heads without steel washers, especially at `H4` beside `J10.T`)* |
-| `4` | `M3 × 8 mm` stainless steel countersunk screws (`DIN 7991` / `ISO 10642`) | Fasten `Lid` to `Base` corner bosses |
+| `4` | `M3 × 8 mm` stainless steel countersunk screws (`DIN 7991` / `ISO 10642`) | Fasten `Lid` from underneath through `Base` bottom countersinks |
 
 ## Assembly Sequence
 
 1. **Print:** Open `usb_amp_control_enclosure_v3_p2s_petg.3mf` in Bambu Studio, map Filament 1 (body) and Filament 2 (contrasting flush lid legends) to your AMS slots using **PETG** (default `Bambu PETG HF` profile included) or **ASA** (`enable_support=0`), and slice/print. Remove the outer brim cleanly after cooling.
-2. **Heat-Set Inserts (`8×`):** Press `8×` `M3 × 5.7 mm` brass inserts flush into the `4×` PCB standoffs and `4×` corner lid bosses.
+2. **Heat-Set Inserts (`8×`):** Press `4×` `M3 × 5.7 mm` brass inserts flush into the `Base` PCB standoffs and `4×` flush into the tips of the `Lid` corner pillars.
 3. **Install `Button_Cap` & PCB:** Slide `Button_Cap` (narrow `Ø5.20 mm` end first) into the internal West-wall seat until flush with the outer face. Unscrew the `3×` knurled M6 nuts from `J8`–`J10`, insert the Rev 3.0 PCB South-edge-first through the `3× Ø6.4 mm` trigger holes, drop it onto the `4×` standoffs (capturing `Button_Cap` cleanly against `SW2`'s plunger), fasten with `4× M3 × 6 mm` screws (no washers), and thread the `3×` knurled nuts back onto `J8`–`J10` externally.
-4. **Close Lid:** Seat `Lid` onto `Base` (interlocking lip aligns the perimeter cleanly) and fasten with `4× M3 × 8 mm` countersunk screws.
+4. **Close Lid:** Seat `Lid` onto `Base` (the continuous interlocking lip and `4×` corner pillars align the perimeter cleanly), flip the enclosure over, and fasten from the bottom with `4× M3 × 8 mm` flush countersunk screws.
 
 See [BOM.md](../usb_amp_control_pcb_v3/BOM.md) for the Rev 3.0 PCB bill of materials and JLCPCB ordering instructions.
