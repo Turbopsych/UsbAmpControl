@@ -3,10 +3,10 @@
 	(generator "pcbnew")
 	(generator_version "10.0")
 	(layer "F.Cu")
-	(descr "USB 2.0 Type-A horizontal THT host receptacle, Jing Extension 902-131A1011D10100 (LCSC C2345). Signal pins 2.50/2.00/2.50mm (7.00mm span, drill 0.95mm), shell pegs 14.00mm span 2.71mm toward mouth (drill 2.20mm), front flange 10.15mm from pin row.")
+	(descr "USB 2.0 Type-A horizontal THT host receptacle, Jing Extension 902-131A1011D10100 (LCSC C2345). Signal pins 2.50/2.00/2.50mm (7.00mm span, drill 0.95mm), shell pegs 14.00mm span 2.71mm toward mouth (drill 2.20mm), body 14.0mm (-1.14mm rear to +12.86mm front from pin row; 3.85mm rear / 10.15mm front from shell pegs).")
 	(tags "USB A receptacle female horizontal right-angle THT 902-131A1011D10100 C2345")
 	(property "Reference" "REF**"
-		(at 0 -5.2 0)
+		(at 0 -2.6 0)
 		(layer "F.SilkS")
 		(uuid "23450000-0001-4000-8000-000000000001")
 		(effects
@@ -17,7 +17,7 @@
 		)
 	)
 	(property "Value" "902-131A1011D10100"
-		(at 0 11.4 0)
+		(at 0 14.1 0)
 		(layer "F.Fab")
 		(uuid "23450000-0002-4000-8000-000000000002")
 		(effects
@@ -53,11 +53,11 @@
 			)
 		)
 	)
-	(attr through_hole exclude_from_pos_files)
+	(attr through_hole)
 	(duplicate_pad_numbers_are_jumpers no)
 	(fp_rect
-		(start -7.2 -3.85)
-		(end 7.2 10.15)
+		(start -7.2 -1.14)
+		(end 7.2 12.86)
 		(stroke
 			(width 0.1)
 			(type solid)
@@ -67,8 +67,8 @@
 		(uuid "23450000-0010-4000-8000-000000000010")
 	)
 	(fp_line
-		(start -7.32 -3.97)
-		(end 7.32 -3.97)
+		(start -7.32 -1.26)
+		(end 7.32 -1.26)
 		(stroke
 			(width 0.12)
 			(type solid)
@@ -77,7 +77,7 @@
 		(uuid "23450000-0011-4000-8000-000000000011")
 	)
 	(fp_line
-		(start -7.32 -3.97)
+		(start -7.32 -1.26)
 		(end -7.32 0.75)
 		(stroke
 			(width 0.12)
@@ -87,7 +87,7 @@
 		(uuid "23450000-0012-4000-8000-000000000012")
 	)
 	(fp_line
-		(start 7.32 -3.97)
+		(start 7.32 -1.26)
 		(end 7.32 0.75)
 		(stroke
 			(width 0.12)
@@ -98,7 +98,7 @@
 	)
 	(fp_line
 		(start -7.32 4.7)
-		(end -7.32 8.6)
+		(end -7.32 11.3)
 		(stroke
 			(width 0.12)
 			(type solid)
@@ -108,7 +108,7 @@
 	)
 	(fp_line
 		(start 7.32 4.7)
-		(end 7.32 8.6)
+		(end 7.32 11.3)
 		(stroke
 			(width 0.12)
 			(type solid)
@@ -118,7 +118,7 @@
 	)
 	(fp_poly
 		(pts
-			(xy -3.5 -4.25) (xy -3.9 -4.85) (xy -3.1 -4.85)
+			(xy -3.5 -1.55) (xy -3.9 -2.15) (xy -3.1 -2.15)
 		)
 		(stroke
 			(width 0.12)
@@ -129,8 +129,8 @@
 		(uuid "23450000-0016-4000-8000-000000000016")
 	)
 	(fp_rect
-		(start -8.85 -4.35)
-		(end 8.85 10.4)
+		(start -8.85 -1.64)
+		(end 8.85 13.11)
 		(stroke
 			(width 0.05)
 			(type solid)
@@ -140,7 +140,7 @@
 		(uuid "23450000-0020-4000-8000-000000000020")
 	)
 	(fp_text user "${REFERENCE}"
-		(at 0 4 0)
+		(at 0 6.7 0)
 		(layer "F.Fab")
 		(uuid "23450000-0021-4000-8000-000000000021")
 		(effects
@@ -202,7 +202,7 @@
 	(embedded_fonts no)
 	(model "${KIPRJMOD}/3dmodels/USB_A_JingExtension_902-131A1011D10100_Horizontal.step"
 		(offset
-			(xyz 0 0 0)
+			(xyz 0 -2.71 0)
 		)
 		(scale
 			(xyz 1 1 1)
