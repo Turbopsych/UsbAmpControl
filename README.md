@@ -10,6 +10,26 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 
 ---
 
+## Screenshots
+
+### Main Control Dashboard (`http://amp.local`)
+
+![UsbAmpControl Main Control Dashboard](docs/screenshots/ui-main.png)
+
+### Preset Controls & Blind Listening Tests
+
+| Preset Settings (Input Source, EQ & FIR) | Blind ABX Listening Test |
+| :---: | :---: |
+| ![Preset Settings Bottom Sheet](docs/screenshots/ui-preset-sheet.png) | ![Blind ABX Active Trial](docs/screenshots/ui-abx.png) |
+
+### Settings, Trigger Webhooks & Diagnostics (`/settings`)
+
+| Settings & LAN OTA | Trigger Webhooks | Diagnostics |
+| :---: | :---: | :---: |
+| ![Settings and LAN OTA](docs/screenshots/ui-settings.png) | ![Trigger Webhooks](docs/screenshots/ui-webhooks.png) | ![Runtime Diagnostics](docs/screenshots/ui-diagnostics.png) |
+
+---
+
 ## Features
 
 - **Mobile Captive-Portal Wi-Fi Onboarding (NVS-Backed):**
@@ -51,6 +71,10 @@ It replaces or complements the standard Hypex IR remote by speaking the native 6
 5. **Non-Conductive Enclosure** (plastic / 3D-printed PETG/ASA in [`hardware/enclosure_v3/`](hardware/enclosure_v3/)) — keeps the ESP32-S3 onboard PCB Wi-Fi antenna unobstructed and avoids 12V trigger ground loops on the `3.5 mm` jacks.
 
 ### Schematics, PCB & Enclosure Files
+
+| Rev 3.0 4-Layer Relay-less PCB (`98 × 56 mm`) | Compact 2-Color 3D-Printed Enclosure (`122 × 72 × 25.5 mm`) |
+| :---: | :---: |
+| ![UsbAmpControl Rev 3.0 4-Layer PCB](hardware/usb_amp_control_pcb_v3/renders/pcb_3d_iso.png) | ![UsbAmpControl Rev 3.0 3D-Printed Enclosure](docs/screenshots/hardware-enclosure.png) |
 
 | Hardware Revision | Target Firmware | Schematic & Renders | PCB, BOM & JLCPCB | 3D-Printable Enclosure |
 | :--- | :--- | :--- | :--- | :--- |
