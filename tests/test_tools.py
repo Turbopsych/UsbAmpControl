@@ -115,7 +115,7 @@ def _make_in_0x05_state(
     buf[6] = byte6
     buf[11] = byte11
     buf[12], buf[13], buf[14] = preset_bytes
-    buf[23] = 0x55  # One-shot trigger (zeroed on OUT)
+    buf[23] = 0x55  # 4-bit EEPROM-commit mask (zeroed on OUT to avoid EEPROM wear)
     buf[26] = 0x77  # Zeroed on OUT
     buf[27] = byte27
     buf[28], buf[29], buf[30] = fir_bytes

@@ -22,7 +22,7 @@ typedef struct {
   uint8_t product_id;             /**< Byte 1: productnr (e.g. 0x11 FA251, 0x12 FA253) */
   uint8_t fw_major;               /**< Byte 2: DSP firmware major version (e.g. 5) */
   uint8_t fw_minor;               /**< Byte 3: DSP firmware minor version (e.g. 6) */
-  uint8_t fw_build;               /**< Byte 4: DSP firmware build number */
+  uint8_t fw_build;               /**< Byte 4: Peripheral status mask (app) / BCD bootloader version (fw_major == 0x63) */
   uint8_t channels;               /**< Byte 5: Amplifier output channel count (1..3) */
   uint8_t analog_inputs;          /**< Byte 13: Analog input count (2 or 3) */
   bool has_digital_inputs;        /**< Byte 14 bit 0 */

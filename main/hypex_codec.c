@@ -25,11 +25,11 @@ void hypex_sanitize_shadow_settings(uint8_t *buf) {
     return;
   }
   buf[0] = HYPEX_REPORT_ID_STATE;
-  buf[1] = 0x00U;
+  buf[1] = 0x00U;   /* Non-zero aborts OUT 0x05 writes in DSP3-213 (0x9D008C52) */
   buf[5] = 0x00U;
-  buf[6] &= 0x87U;  /* DSP3-213 OUT 0x05 only writes bits 0..2 and bit 7 (mute) */
-  buf[11] &= 0x0FU; /* System option flags low nibble */
-  buf[23] = 0x00U;  /* Clear one-shot DSP action triggers */
+  buf[6] &= 0x87U;  /* DSP3-213 OUT 0x05 only uses bits 0..2 and bit 7 (mute) */
+  buf[11] &= 0x0FU; /* HFD system option flags low nibble */
+  buf[23] = 0x00U;  /* 4-bit EEPROM-commit mask (bits 0..3 -> bytes 24..27, 35..36); keep 0 */
   buf[26] = 0x00U;
   buf[27] &= 0x0FU; /* Digital channel select low nibble */
   buf[31] &= 0x07U; /* Per-preset FIR mode bits 0..2 */
