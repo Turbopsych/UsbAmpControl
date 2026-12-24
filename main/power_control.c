@@ -34,6 +34,7 @@
 #define USB_STANDBY_SHUTDOWN_TIMEOUT_MS 2000U
 #define USB_STANDBY_POST_DETACH_SETTLE_MS 150U
 #define USB_CONNECT_TIMEOUT_MS 10000U
+#define WAKE_PRESET_SETTLE_MS 1000U
 #define TRIGGER_POLL_INTERVAL_MS 25U
 #define TRIGGER_DEBOUNCE_SAMPLES 3U
 #define ECO_SLEEP_IDLE_GRACE_MS 60000U
@@ -558,6 +559,8 @@ static void trigger_monitor_task(void *arg) {
   bool immediate_rescan = true;
   power_vbus_fault_state_t vbus_fault_state;
   power_vbus_fault_init(&vbus_fault_state);
+  power_wake_preset_gate_t wake_preset_gate;
+  power_wake_preset_gate_reset(&wake_preset_gate);
 
   uint8_t last_acted_trigger = 0;
   uint8_t pending_preset = 0;
@@ -863,6 +866,9 @@ static void trigger_monitor_task(void *arg) {
     /* Non-blocking USB readiness check & deferred preset application */
     bool usb_connected = usb_driver_is_connected();
     bool usb_ready = usb_connected && usb_driver_has_valid_state();
+    bool wake_preset_ready = power_wake_preset_gate_step(
+        &wake_preset_gate, relay_on && !usb_shutdown.active, usb_ready, now,
+        WAKE_PRESET_SETTLE_MS);
     if (relay_on && !usb_shutdown.active) {
       if (usb_ready) {
         if (usb_wait_active) {
@@ -870,7 +876,7 @@ static void trigger_monitor_task(void *arg) {
           usb_wait_active = false;
           usb_timeout_logged = false;
         }
-        if (pending_preset != 0) {
+        if (pending_preset != 0 && wake_preset_ready) {
           if (blind_test_is_active()) {
             ESP_LOGW(TAG,
                      "Dropping queued trigger preset %u because blind test is "

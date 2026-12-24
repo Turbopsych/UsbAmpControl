@@ -1032,6 +1032,70 @@ static void test_dsp_standby_packet_builder(void) {
   TEST_ASSERT(!hypex_build_standby_packet(NULL));
 }
 
+static void test_fixed_source_mismatch_detection(void) {
+  uint8_t pkt[HYPEX_PACKET_SIZE];
+  memset(pkt, 0x00, sizeof(pkt));
+  pkt[0] = HYPEX_REPORT_ID_STATE;
+  pkt[2] = PRESET_3;
+  pkt[12] = 0x10U | (uint8_t)SOURCE_RCA;   /* P1 = RCA */
+  pkt[13] = 0x10U | (uint8_t)SOURCE_XLR;   /* P2 = XLR */
+  pkt[14] = 0x10U | (uint8_t)SOURCE_SPDIF; /* P3 = SPDIF */
+
+  /* Matching active source -> no mismatch */
+  pkt[50] = (uint8_t)SOURCE_SPDIF;
+  TEST_ASSERT(
+      !hypex_state_has_fixed_source_mismatch(pkt, NULL, NULL, NULL));
+
+  /* P3 configured SPDIF but DSP active source stuck on RCA -> mismatch! */
+  pkt[50] = (uint8_t)SOURCE_RCA;
+  preset_t p = PRESET_NONE;
+  input_source_t exp = SOURCE_SCAN;
+  input_source_t act = SOURCE_SCAN;
+  TEST_ASSERT(hypex_state_has_fixed_source_mismatch(pkt, &p, &exp, &act));
+  TEST_ASSERT_EQ_INT(p, PRESET_3);
+  TEST_ASSERT_EQ_INT(exp, SOURCE_SPDIF);
+  TEST_ASSERT_EQ_INT(act, SOURCE_RCA);
+
+  /* Symmetric case: P1 configured RCA, DSP active source stuck on SPDIF */
+  pkt[2] = PRESET_1;
+  pkt[50] = (uint8_t)SOURCE_SPDIF;
+  TEST_ASSERT(hypex_state_has_fixed_source_mismatch(pkt, &p, &exp, &act));
+  TEST_ASSERT_EQ_INT(p, PRESET_1);
+  TEST_ASSERT_EQ_INT(exp, SOURCE_RCA);
+  TEST_ASSERT_EQ_INT(act, SOURCE_SPDIF);
+
+  /* Active source == SOURCE_SCAN (0 / unlocked) must NOT trigger false alarm */
+  pkt[50] = (uint8_t)SOURCE_SCAN;
+  TEST_ASSERT(
+      !hypex_state_has_fixed_source_mismatch(pkt, NULL, NULL, NULL));
+
+  /* Preset configured to SOURCE_SCAN (0) must NOT trigger mismatch */
+  pkt[12] = 0x10U | (uint8_t)SOURCE_SCAN;
+  pkt[50] = (uint8_t)SOURCE_RCA;
+  TEST_ASSERT(
+      !hypex_state_has_fixed_source_mismatch(pkt, NULL, NULL, NULL));
+
+  /* NULL, wrong report ID, invalid preset, and out-of-range active source */
+  TEST_ASSERT(
+      !hypex_state_has_fixed_source_mismatch(NULL, NULL, NULL, NULL));
+  pkt[12] = 0x10U | (uint8_t)SOURCE_RCA;
+  pkt[50] = (uint8_t)SOURCE_SPDIF;
+  pkt[0] = HYPEX_REPORT_ID_DEVICE_INFO;
+  TEST_ASSERT(
+      !hypex_state_has_fixed_source_mismatch(pkt, NULL, NULL, NULL));
+  pkt[0] = HYPEX_REPORT_ID_STATE;
+  pkt[2] = 0U;
+  TEST_ASSERT(
+      !hypex_state_has_fixed_source_mismatch(pkt, NULL, NULL, NULL));
+  pkt[2] = 4U;
+  TEST_ASSERT(
+      !hypex_state_has_fixed_source_mismatch(pkt, NULL, NULL, NULL));
+  pkt[2] = PRESET_1;
+  pkt[50] = 0xFFU;
+  TEST_ASSERT(
+      !hypex_state_has_fixed_source_mismatch(pkt, NULL, NULL, NULL));
+}
+
 int main(void) {
   RUN_TEST(test_device_info_fa253_fa251_and_legacy_fw);
   RUN_TEST(test_device_identity_and_ext_product_code);
@@ -1048,5 +1112,6 @@ int main(void) {
   RUN_TEST(test_telemetry_edge_cases_and_reserved_masks);
   RUN_TEST(test_report_lengths_channels_boot_fw_and_utf8_truncation);
   RUN_TEST(test_dsp_standby_packet_builder);
+  RUN_TEST(test_fixed_source_mismatch_detection);
   TEST_MAIN_END("test_hypex_codec");
 }

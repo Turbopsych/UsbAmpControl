@@ -114,6 +114,9 @@ typedef struct {
   bool close_port_cycle_sent;
   uint8_t cmd_submit_retries;
   bool shadow_resync_ready;
+  uint8_t last_mismatch_preset;
+  uint8_t last_mismatch_expected;
+  uint8_t last_mismatch_active;
 } class_driver_t;
 
 static const char *TAG_HOST = "USB_HOST";
@@ -670,7 +673,16 @@ static void in_transfer_callback(usb_transfer_t *transfer) {
       uint8_t report_id = transfer->data_buffer[0];
       if (report_id == HYPEX_REPORT_ID_STATE) {
         if ((size_t)transfer->actual_num_bytes == HYPEX_PACKET_SIZE) {
+          int64_t now_ms = usb_now_ms();
+          if (driver_obj != NULL &&
+              boot_settle_remaining_ms(driver_obj, now_ms) > 0U) {
+            ESP_LOGD(TAG_DRIVER,
+                     "Ignoring pre-settle unsolicited IN 0x05 (%u ms remaining).",
+                     (unsigned)boot_settle_remaining_ms(driver_obj, now_ms));
+            return;
+          }
           bool sync_shadow = true;
+          bool in_settle_window = false;
           if (driver_obj != NULL) {
             if ((driver_obj->actions & ACTION_GET_STATE) != 0U) {
               driver_obj->actions &= ~ACTION_GET_STATE;
@@ -679,8 +691,7 @@ static void in_transfer_callback(usb_transfer_t *transfer) {
             driver_obj->awaiting_state_ack = false;
             driver_obj->reopen_retries = 0U;
             driver_obj->reopen_addr = 0U;
-            int64_t now_ms = usb_now_ms();
-            bool in_settle_window =
+            in_settle_window =
                 (settings_settle_remaining_ms(driver_obj, now_ms) > 0U);
             sync_shadow = !driver_obj->out_inflight && !in_settle_window &&
                           !has_pending_volume() &&
@@ -697,6 +708,34 @@ static void in_transfer_callback(usb_transfer_t *transfer) {
           }
           bool preset_changed =
               cache_hypex_state_buffer(transfer->data_buffer, sync_shadow);
+          if (driver_obj != NULL && !driver_obj->out_inflight &&
+              !in_settle_window) {
+            preset_t mm_preset = PRESET_NONE;
+            input_source_t mm_expected = SOURCE_SCAN;
+            input_source_t mm_active = SOURCE_SCAN;
+            if (hypex_state_has_fixed_source_mismatch(
+                    transfer->data_buffer, &mm_preset, &mm_expected,
+                    &mm_active)) {
+              if (!blind_test_should_mask_state() &&
+                  (driver_obj->last_mismatch_preset != (uint8_t)mm_preset ||
+                   driver_obj->last_mismatch_expected != (uint8_t)mm_expected ||
+                   driver_obj->last_mismatch_active != (uint8_t)mm_active)) {
+                driver_obj->last_mismatch_preset = (uint8_t)mm_preset;
+                driver_obj->last_mismatch_expected = (uint8_t)mm_expected;
+                driver_obj->last_mismatch_active = (uint8_t)mm_active;
+                ESP_LOGW(TAG_CLASS,
+                         "Active source mismatch on Preset %u: configured=%u, "
+                         "DSP active(B50)=%u, echo(B1)=%u",
+                         (unsigned)mm_preset, (unsigned)mm_expected,
+                         (unsigned)mm_active,
+                         (unsigned)(transfer->data_buffer[1] & 0x0FU));
+              }
+            } else {
+              driver_obj->last_mismatch_preset = 0U;
+              driver_obj->last_mismatch_expected = 0U;
+              driver_obj->last_mismatch_active = 0U;
+            }
+          }
           /* Official HFD re-queries 0x03 0x08 after preset switches; suppress
            * during blind tests so USB/UART/WS traffic stays indistinguishable. */
           if (preset_changed && driver_obj != NULL &&
@@ -1429,6 +1468,9 @@ static bool action_open_dev(class_driver_t *driver_obj) {
   driver_obj->close_port_cycle_sent = false;
   driver_obj->cmd_submit_retries = 0U;
   driver_obj->shadow_resync_ready = false;
+  driver_obj->last_mismatch_preset = 0U;
+  driver_obj->last_mismatch_expected = 0U;
+  driver_obj->last_mismatch_active = 0U;
 
   portENTER_CRITICAL(&s_usb_pm_mux);
   s_port_cycle_requested = false;
@@ -1559,6 +1601,9 @@ static bool action_close_dev(class_driver_t *driver_obj) {
   driver_obj->shadow_resync_ready = false;
   driver_obj->close_deferred = false;
   driver_obj->close_port_cycle_sent = false;
+  driver_obj->last_mismatch_preset = 0U;
+  driver_obj->last_mismatch_expected = 0U;
+  driver_obj->last_mismatch_active = 0U;
 
   was_connected = was_connected || s_device_connected || s_has_valid_state;
   clear_caches();
