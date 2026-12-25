@@ -674,15 +674,18 @@ static void in_transfer_callback(usb_transfer_t *transfer) {
       if (report_id == HYPEX_REPORT_ID_STATE) {
         if ((size_t)transfer->actual_num_bytes == HYPEX_PACKET_SIZE) {
           int64_t now_ms = usb_now_ms();
-          if (driver_obj != NULL &&
-              boot_settle_remaining_ms(driver_obj, now_ms) > 0U) {
-            ESP_LOGD(TAG_DRIVER,
-                     "Ignoring pre-settle unsolicited IN 0x05 (%u ms remaining).",
-                     (unsigned)boot_settle_remaining_ms(driver_obj, now_ms));
-            return;
+          if (driver_obj != NULL) {
+            uint32_t boot_rem_ms = boot_settle_remaining_ms(driver_obj, now_ms);
+            if (boot_rem_ms > 0U) {
+              ESP_LOGD(
+                  TAG_DRIVER,
+                  "Ignoring pre-settle unsolicited IN 0x05 (%u ms remaining).",
+                  (unsigned)boot_rem_ms);
+              return;
+            }
           }
           bool sync_shadow = true;
-          bool in_settle_window = false;
+          bool post_settings_echo = true;
           if (driver_obj != NULL) {
             if ((driver_obj->actions & ACTION_GET_STATE) != 0U) {
               driver_obj->actions &= ~ACTION_GET_STATE;
@@ -691,15 +694,17 @@ static void in_transfer_callback(usb_transfer_t *transfer) {
             driver_obj->awaiting_state_ack = false;
             driver_obj->reopen_retries = 0U;
             driver_obj->reopen_addr = 0U;
-            in_settle_window =
+            bool in_settle_window =
                 (settings_settle_remaining_ms(driver_obj, now_ms) > 0U);
+            post_settings_echo =
+                !driver_obj->has_sent_settings_out ||
+                (now_ms - driver_obj->last_settings_out_ms) >= 80LL;
             sync_shadow = !driver_obj->out_inflight && !in_settle_window &&
                           !has_pending_volume() &&
                           (uxQueueMessagesWaiting(s_command_queue) == 0U);
             if (sync_shadow) {
               driver_obj->shadow_resync_ready = false;
-            } else if (!driver_obj->has_sent_settings_out ||
-                       (now_ms - driver_obj->last_settings_out_ms) >= 80LL) {
+            } else if (post_settings_echo) {
               /* Mark the +135.5 ms DSP-committed IN 0x05 (or any unsolicited
                * IR/front-panel report outside the +2.3 ms echo) for deferred
                * shadow sync once the write settle window expires. */
@@ -709,7 +714,7 @@ static void in_transfer_callback(usb_transfer_t *transfer) {
           bool preset_changed =
               cache_hypex_state_buffer(transfer->data_buffer, sync_shadow);
           if (driver_obj != NULL && !driver_obj->out_inflight &&
-              !in_settle_window) {
+              post_settings_echo && !is_standby_latched()) {
             preset_t mm_preset = PRESET_NONE;
             input_source_t mm_expected = SOURCE_SCAN;
             input_source_t mm_active = SOURCE_SCAN;
