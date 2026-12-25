@@ -1064,13 +1064,32 @@ static void test_fixed_source_mismatch_detection(void) {
   TEST_ASSERT_EQ_INT(exp, SOURCE_RCA);
   TEST_ASSERT_EQ_INT(act, SOURCE_SPDIF);
 
+  /* Preset 2 with FA251-style upper-nibble flag (0x80) + SOURCE_HIGH_LEVEL */
+  pkt[2] = PRESET_2;
+  pkt[13] = 0x80U | (uint8_t)SOURCE_HIGH_LEVEL;
+  pkt[50] = (uint8_t)SOURCE_RCA;
+  TEST_ASSERT(hypex_state_has_fixed_source_mismatch(pkt, &p, &exp, &act));
+  TEST_ASSERT_EQ_INT(p, PRESET_2);
+  TEST_ASSERT_EQ_INT(exp, SOURCE_HIGH_LEVEL);
+  TEST_ASSERT_EQ_INT(act, SOURCE_RCA);
+  pkt[50] = (uint8_t)SOURCE_HIGH_LEVEL;
+  TEST_ASSERT(
+      !hypex_state_has_fixed_source_mismatch(pkt, NULL, NULL, NULL));
+
   /* Active source == SOURCE_SCAN (0 / unlocked) must NOT trigger false alarm */
+  pkt[2] = PRESET_1;
   pkt[50] = (uint8_t)SOURCE_SCAN;
   TEST_ASSERT(
       !hypex_state_has_fixed_source_mismatch(pkt, NULL, NULL, NULL));
 
   /* Preset configured to SOURCE_SCAN (0) must NOT trigger mismatch */
   pkt[12] = 0x10U | (uint8_t)SOURCE_SCAN;
+  pkt[50] = (uint8_t)SOURCE_RCA;
+  TEST_ASSERT(
+      !hypex_state_has_fixed_source_mismatch(pkt, NULL, NULL, NULL));
+
+  /* Invalid configured source low nibble (8, just above SOURCE_EXT) */
+  pkt[12] = 0x18U;
   pkt[50] = (uint8_t)SOURCE_RCA;
   TEST_ASSERT(
       !hypex_state_has_fixed_source_mismatch(pkt, NULL, NULL, NULL));
@@ -1091,6 +1110,9 @@ static void test_fixed_source_mismatch_detection(void) {
   TEST_ASSERT(
       !hypex_state_has_fixed_source_mismatch(pkt, NULL, NULL, NULL));
   pkt[2] = PRESET_1;
+  pkt[50] = 8U; /* Exact upper boundary just above SOURCE_EXT (7) */
+  TEST_ASSERT(
+      !hypex_state_has_fixed_source_mismatch(pkt, NULL, NULL, NULL));
   pkt[50] = 0xFFU;
   TEST_ASSERT(
       !hypex_state_has_fixed_source_mismatch(pkt, NULL, NULL, NULL));
