@@ -581,3 +581,35 @@ hypex_cmd_validation_t hypex_validate_command(control_action_t *inout_cmd,
       return HYPEX_CMD_ERR_UNKNOWN_ACTION;
   }
 }
+
+bool hypex_state_has_fixed_source_mismatch(const uint8_t *pkt64,
+                                           preset_t *out_preset,
+                                           input_source_t *out_expected,
+                                           input_source_t *out_active) {
+  if (pkt64 == NULL || pkt64[0] != HYPEX_REPORT_ID_STATE) {
+    return false;
+  }
+  uint8_t raw_preset = pkt64[2];
+  if (raw_preset < (uint8_t)PRESET_1 || raw_preset > (uint8_t)PRESET_3) {
+    return false;
+  }
+  int expected_raw = (int)(pkt64[11U + (size_t)raw_preset] & 0x0FU);
+  int active_raw = (int)pkt64[50];
+  if (expected_raw == (int)SOURCE_SCAN ||
+      !usb_driver_is_valid_source(expected_raw) ||
+      active_raw == (int)SOURCE_SCAN ||
+      !usb_driver_is_valid_source(active_raw) ||
+      active_raw == expected_raw) {
+    return false;
+  }
+  if (out_preset != NULL) {
+    *out_preset = (preset_t)raw_preset;
+  }
+  if (out_expected != NULL) {
+    *out_expected = (input_source_t)expected_raw;
+  }
+  if (out_active != NULL) {
+    *out_active = (input_source_t)active_raw;
+  }
+  return true;
+}

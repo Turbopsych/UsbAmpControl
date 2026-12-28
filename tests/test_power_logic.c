@@ -1001,6 +1001,48 @@ static void test_usb_standby_wait_ready_sequence(void) {
   TEST_ASSERT(!st.active);
 }
 
+static void test_wake_preset_settle_gate(void) {
+  /* NULL guard */
+  power_wake_preset_gate_reset(NULL);
+  TEST_ASSERT(!power_wake_preset_gate_step(NULL, true, true, 1000, 1000U));
+
+  power_wake_preset_gate_t gate;
+  power_wake_preset_gate_reset(&gate);
+
+  /* Amp off or USB not ready keeps gate closed and reset */
+  TEST_ASSERT(!power_wake_preset_gate_step(&gate, false, false, 1000, 1000U));
+  TEST_ASSERT(!power_wake_preset_gate_step(&gate, true, false, 1500, 1000U));
+  TEST_ASSERT(!gate.usb_was_ready);
+
+  /* USB ready rising edge latches ready_since_ms and holds for settle_ms */
+  TEST_ASSERT(!power_wake_preset_gate_step(&gate, true, true, 1800, 1000U));
+  TEST_ASSERT(gate.usb_was_ready);
+  TEST_ASSERT_EQ_INT((int)gate.ready_since_ms, 1800);
+  TEST_ASSERT(!power_wake_preset_gate_step(&gate, true, true, 2775, 1000U));
+  TEST_ASSERT(!power_wake_preset_gate_step(&gate, true, true, 2799, 1000U));
+
+  /* Exact boundary (elapsed == settle_ms) opens gate; subsequent awake switches
+   * stay open immediately with 0 ms added delay. */
+  TEST_ASSERT(power_wake_preset_gate_step(&gate, true, true, 2800, 1000U));
+  TEST_ASSERT(power_wake_preset_gate_step(&gate, true, true, 5000, 1000U));
+
+  /* USB drop (e.g. cold-boot stale-address recovery) resets gate and enforces a
+   * fresh settle window on reconnect. */
+  TEST_ASSERT(!power_wake_preset_gate_step(&gate, true, false, 5200, 1000U));
+  TEST_ASSERT(!gate.usb_was_ready);
+  TEST_ASSERT(!power_wake_preset_gate_step(&gate, true, true, 7000, 1000U));
+  TEST_ASSERT(!power_wake_preset_gate_step(&gate, true, true, 7999, 1000U));
+  TEST_ASSERT(power_wake_preset_gate_step(&gate, true, true, 8000, 1000U));
+
+  /* Amp shutdown / off resets gate cleanly */
+  TEST_ASSERT(!power_wake_preset_gate_step(&gate, false, true, 9000, 1000U));
+  TEST_ASSERT(!gate.usb_was_ready);
+
+  /* Zero settle opens immediately on rising edge; negative elapsed stays closed */
+  TEST_ASSERT(power_wake_preset_gate_step(&gate, true, true, 10000, 0U));
+  TEST_ASSERT(!power_wake_preset_gate_step(&gate, true, true, 9999, 1000U));
+}
+
 int main(void) {
   RUN_TEST(test_trigger_priority_truth_table);
   RUN_TEST(test_debounce_glitch_rejection_and_1_to_3_fallback);
@@ -1019,5 +1061,6 @@ int main(void) {
   RUN_TEST(test_standby_levels_and_rtc_guard_edge_cases);
   RUN_TEST(test_usb_standby_shutdown_sequence);
   RUN_TEST(test_usb_standby_wait_ready_sequence);
+  RUN_TEST(test_wake_preset_settle_gate);
   TEST_MAIN_END("test_power_logic");
 }

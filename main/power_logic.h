@@ -497,4 +497,44 @@ static inline power_usb_shutdown_result_t power_usb_shutdown_step(
   return POWER_USB_SHUTDOWN_PENDING;
 }
 
+/**
+ * @brief Gate for deferring a wake-time 12V-trigger preset switch until
+ *        DSP3-213 finishes its post-wake input-source & Master->Slave init.
+ *
+ * On every USB ready rising edge (initial wake or post-recovery reconnect),
+ * holds trigger preset dispatch for @p settle_ms. Once elapsed, subsequent
+ * trigger preset switches while already awake dispatch with 0 ms added delay.
+ */
+typedef struct {
+  bool usb_was_ready;
+  int64_t ready_since_ms;
+} power_wake_preset_gate_t;
+
+static inline void power_wake_preset_gate_reset(
+    power_wake_preset_gate_t *gate) {
+  if (gate == NULL) {
+    return;
+  }
+  gate->usb_was_ready = false;
+  gate->ready_since_ms = 0;
+}
+
+static inline bool power_wake_preset_gate_step(power_wake_preset_gate_t *gate,
+                                               bool amp_on, bool usb_ready,
+                                               int64_t now_ms,
+                                               uint32_t settle_ms) {
+  if (gate == NULL) {
+    return false;
+  }
+  if (!amp_on || !usb_ready) {
+    power_wake_preset_gate_reset(gate);
+    return false;
+  }
+  if (!gate->usb_was_ready) {
+    gate->usb_was_ready = true;
+    gate->ready_since_ms = now_ms;
+  }
+  return (now_ms - gate->ready_since_ms) >= (int64_t)settle_ms;
+}
+
 #endif  // POWER_LOGIC_H

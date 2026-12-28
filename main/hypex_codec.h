@@ -131,4 +131,14 @@ bool hypex_parse_ext_device_info(const uint8_t *pkt, size_t actual_bytes,
 hypex_cmd_validation_t hypex_validate_command(control_action_t *inout_cmd,
                                               uint8_t supported_sources_mask);
 
+/**
+ * @brief Return true if a 64-byte IN 0x05 report has an active fixed (non-SCAN)
+ *        preset source in Bytes 12..14 that disagrees with the concrete active
+ *        hardware input source reported in Byte 50.
+ */
+bool hypex_state_has_fixed_source_mismatch(const uint8_t *pkt64,
+                                           preset_t *out_preset,
+                                           input_source_t *out_expected,
+                                           input_source_t *out_active);
+
 #endif  // HYPEX_CODEC_H
