@@ -581,6 +581,21 @@ void usb_driver_get_state(usb_amp_state_t *out_state) {
   }
 }
 
+preset_t usb_driver_get_active_preset(void) {
+  preset_t active = PRESET_NONE;
+  if (s_state_mutex != NULL &&
+      xSemaphoreTake(s_state_mutex, portMAX_DELAY) == pdTRUE) {
+    if (s_has_valid_state) {
+      uint8_t raw = s_state_cache[2];
+      if (raw >= (uint8_t)PRESET_1 && raw <= (uint8_t)PRESET_3) {
+        active = (preset_t)raw;
+      }
+    }
+    xSemaphoreGive(s_state_mutex);
+  }
+  return active;
+}
+
 void usb_driver_get_filter_name(char *out_name, size_t max_len) {
   if (out_name == NULL || max_len == 0U) {
     return;
