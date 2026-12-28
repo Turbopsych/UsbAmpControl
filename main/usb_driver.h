@@ -63,6 +63,12 @@ esp_err_t usb_driver_request_standby(void);
 void usb_driver_get_state(usb_amp_state_t *out_state);
 
 /**
+ * @brief Return the cached active preset (PRESET_1..PRESET_3) from the latest
+ *        confirmed IN 0x05 report, or PRESET_NONE when state is not yet valid.
+ */
+preset_t usb_driver_get_active_preset(void);
+
+/**
  * @brief Copy the cached active DSP filter name into @p out_name (NUL-terminated).
  */
 void usb_driver_get_filter_name(char *out_name, size_t max_len);
