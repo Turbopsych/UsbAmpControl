@@ -1180,6 +1180,51 @@ static void test_preset_delivery_confirmation_and_recovery(void) {
       POWER_PRESET_ACTION_NONE);
   TEST_ASSERT_EQ_INT(st.target_preset, 0U);
   TEST_ASSERT(!st.dispatched);
+
+  /* Mid-flight re-arming with a new trigger resets dispatched & attempts */
+  power_preset_delivery_arm(&st, 3U);
+  power_preset_delivery_mark_sent(&st, 16000);
+  TEST_ASSERT_EQ_INT(st.attempts, 1U);
+  power_preset_delivery_arm(&st, 2U);
+  TEST_ASSERT_EQ_INT(st.target_preset, 2U);
+  TEST_ASSERT(!st.dispatched);
+  TEST_ASSERT_EQ_INT(st.attempts, 0U);
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, true, false, 1U, 16100, 1500U,
+                                 4U),
+      POWER_PRESET_ACTION_SEND);
+
+  /* USB drop after exhausting max_attempts gives up on reconnect if unconfirmed */
+  power_preset_delivery_arm(&st, 3U);
+  power_preset_delivery_mark_sent(&st, 17000);
+  power_preset_delivery_mark_sent(&st, 18500);
+  TEST_ASSERT_EQ_INT(st.attempts, 2U);
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, false, false, false, 0U, 18600,
+                                 1500U, 2U),
+      POWER_PRESET_ACTION_NONE);
+  TEST_ASSERT(!st.dispatched);
+  TEST_ASSERT_EQ_INT(st.attempts, 2U);
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, true, false, 1U, 21000, 1500U,
+                                 2U),
+      POWER_PRESET_ACTION_GIVE_UP);
+  TEST_ASSERT_EQ_INT(st.target_preset, 0U);
+
+  /* USB drop after an attempt that actually took effect still confirms post-reconnect */
+  power_preset_delivery_arm(&st, 3U);
+  power_preset_delivery_mark_sent(&st, 22000);
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, false, false, false, 0U, 22100,
+                                 1500U, 2U),
+      POWER_PRESET_ACTION_NONE);
+  TEST_ASSERT(!st.dispatched);
+  TEST_ASSERT_EQ_INT(st.attempts, 1U);
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, true, false, 3U, 24000, 1500U,
+                                 2U),
+      POWER_PRESET_ACTION_CONFIRMED);
+  TEST_ASSERT_EQ_INT(st.target_preset, 0U);
 }
 
 int main(void) {
