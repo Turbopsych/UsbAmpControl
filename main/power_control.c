@@ -711,6 +711,7 @@ static void trigger_monitor_task(void *arg) {
       }
     } else if (eff_mode == POWER_MODE_FORCE_ON) {
       off_delay_active = false;
+      power_preset_delivery_reset(&preset_delivery);
       if (!relay_on) {
         if (ota_active) {
           if (!ota_suppressed_logged) {
@@ -896,6 +897,7 @@ static void trigger_monitor_task(void *arg) {
     }
     uint8_t target_preset = preset_delivery.target_preset;
     bool was_dispatched = preset_delivery.dispatched;
+    uint8_t prev_attempts = preset_delivery.attempts;
     power_preset_action_t preset_act = power_preset_delivery_step(
         &preset_delivery, relay_active, usb_ready, wake_preset_ready,
         blind_active, active_preset, now, PRESET_CONFIRM_TIMEOUT_MS,
@@ -906,7 +908,7 @@ static void trigger_monitor_task(void *arg) {
                "active.",
                (unsigned)target_preset);
     } else if (preset_act == POWER_PRESET_ACTION_CONFIRMED) {
-      if (was_dispatched) {
+      if (was_dispatched || prev_attempts > 0U) {
         ESP_LOGI(TAG, "Confirmed preset %u from 12V trigger.",
                  (unsigned)target_preset);
       } else {
