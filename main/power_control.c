@@ -36,6 +36,8 @@
 #define USB_STANDBY_POST_DETACH_SETTLE_MS 150U
 #define USB_CONNECT_TIMEOUT_MS 10000U
 #define WAKE_PRESET_SETTLE_MS 1000U
+#define PRESET_CONFIRM_TIMEOUT_MS 1500U
+#define PRESET_MAX_ATTEMPTS 4U
 #define TRIGGER_POLL_INTERVAL_MS 25U
 #define TRIGGER_DEBOUNCE_SAMPLES 3U
 #define ECO_SLEEP_IDLE_GRACE_MS 60000U
@@ -429,7 +431,8 @@ static bool energize_amp(int64_t now, bool *amp_on, bool *usb_wait_active,
 
 static void deenergize_amp(int64_t now, bool *amp_on, bool *off_delay_active,
                            bool *cooldown_active, int64_t *cooldown_end_ms,
-                           bool *usb_wait_active, uint8_t *pending_preset) {
+                           bool *usb_wait_active,
+                           power_preset_delivery_t *preset_delivery) {
   /* Cut dedicated VBUS switch (GPIO 21) and clear logical power state under
    * s_power_mutex so OTA lock & VBUS recovery observe the transition atomically. */
   if (s_power_mutex != NULL &&
@@ -451,7 +454,7 @@ static void deenergize_amp(int64_t now, bool *amp_on, bool *off_delay_active,
   *cooldown_active = true;
   *cooldown_end_ms = now + (int64_t)POWER_OFF_COOLDOWN_MS;
   *usb_wait_active = false;
-  *pending_preset = 0;
+  power_preset_delivery_reset(preset_delivery);
   set_persisted_power_guard(false, true);
 
   if (blind_test_is_active()) {
@@ -464,10 +467,11 @@ static void begin_amp_shutdown(int64_t now, const char *reason,
                                power_usb_shutdown_t *usb_shutdown,
                                bool *amp_on, bool *off_delay_active,
                                bool *cooldown_active, int64_t *cooldown_end_ms,
-                               bool *usb_wait_active, uint8_t *pending_preset) {
+                               bool *usb_wait_active,
+                               power_preset_delivery_t *preset_delivery) {
   *off_delay_active = false;
   *usb_wait_active = false;
-  *pending_preset = 0;
+  power_preset_delivery_reset(preset_delivery);
 
   /* If VBUS is already latched off by a U9 overcurrent/thermal fault, USB
    * cannot deliver OUT 0x08 0x00; finish powering off immediately. */
@@ -476,7 +480,7 @@ static void begin_amp_shutdown(int64_t now, const char *reason,
              reason);
     power_usb_shutdown_reset(usb_shutdown);
     deenergize_amp(now, amp_on, off_delay_active, cooldown_active,
-                   cooldown_end_ms, usb_wait_active, pending_preset);
+                   cooldown_end_ms, usb_wait_active, preset_delivery);
     return;
   }
 
@@ -502,7 +506,7 @@ static void begin_amp_shutdown(int64_t now, const char *reason,
              reason);
     power_usb_shutdown_reset(usb_shutdown);
     deenergize_amp(now, amp_on, off_delay_active, cooldown_active,
-                   cooldown_end_ms, usb_wait_active, pending_preset);
+                   cooldown_end_ms, usb_wait_active, preset_delivery);
     return;
   }
 
@@ -572,9 +576,10 @@ static void trigger_monitor_task(void *arg) {
   power_vbus_fault_init(&vbus_fault_state);
   power_wake_preset_gate_t wake_preset_gate;
   power_wake_preset_gate_reset(&wake_preset_gate);
+  power_preset_delivery_t preset_delivery;
+  power_preset_delivery_reset(&preset_delivery);
 
   uint8_t last_acted_trigger = 0;
-  uint8_t pending_preset = 0;
   power_mode_t prev_mode = power_control_get_mode();
   bool prev_eco_cfg = power_control_get_eco_sleep();
 
@@ -706,14 +711,14 @@ static void trigger_monitor_task(void *arg) {
     /* Complete an in-flight USB standby shutdown before processing new modes */
     if (amp_on && usb_shutdown.active) {
       off_delay_active = false;
-      pending_preset = 0;
+      power_preset_delivery_reset(&preset_delivery);
       if (!usb_shutdown.standby_sent) {
         if (power_control_has_vbus_fault()) {
           ESP_LOGW(TAG, "VBUS fault asserted during standby wait; disabling "
                         "USB power immediately.");
           power_usb_shutdown_reset(&usb_shutdown);
           deenergize_amp(now, &amp_on, &off_delay_active, &cooldown_active,
-                         &cooldown_end_ms, &usb_wait_active, &pending_preset);
+                         &cooldown_end_ms, &usb_wait_active, &preset_delivery);
         } else if (usb_driver_request_standby() == ESP_OK) {
           power_usb_shutdown_mark_sent(&usb_shutdown, now,
                                        USB_STANDBY_SHUTDOWN_TIMEOUT_MS);
@@ -731,7 +736,8 @@ static void trigger_monitor_task(void *arg) {
                      "VBUS without standby confirmation.",
                      (unsigned)USB_STANDBY_READY_WAIT_MS);
             deenergize_amp(now, &amp_on, &off_delay_active, &cooldown_active,
-                           &cooldown_end_ms, &usb_wait_active, &pending_preset);
+                           &cooldown_end_ms, &usb_wait_active,
+                           &preset_delivery);
           }
         }
       } else {
@@ -747,21 +753,22 @@ static void trigger_monitor_task(void *arg) {
                      (unsigned)USB_STANDBY_SHUTDOWN_TIMEOUT_MS);
           }
           deenergize_amp(now, &amp_on, &off_delay_active, &cooldown_active,
-                         &cooldown_end_ms, &usb_wait_active, &pending_preset);
+                         &cooldown_end_ms, &usb_wait_active, &preset_delivery);
         }
       }
     } else if (eff_mode == POWER_MODE_FORCE_OFF) {
       off_delay_active = false;
-      pending_preset = 0;
+      power_preset_delivery_reset(&preset_delivery);
       last_acted_trigger = 0;
       if (amp_on) {
         begin_amp_shutdown(now, "Force-off active", usb_timeout_logged,
                            &usb_shutdown, &amp_on, &off_delay_active,
                            &cooldown_active, &cooldown_end_ms, &usb_wait_active,
-                           &pending_preset);
+                           &preset_delivery);
       }
     } else if (eff_mode == POWER_MODE_FORCE_ON) {
       off_delay_active = false;
+      power_preset_delivery_reset(&preset_delivery);
       if (!amp_on) {
         if (ota_active) {
           if (!ota_suppressed_logged) {
@@ -792,7 +799,7 @@ static void trigger_monitor_task(void *arg) {
       /* POWER_MODE_AUTO: follow active-low 12V triggers (GPIO 1/2/42) */
       if (debounced_trigger == 0) {
         last_acted_trigger = 0;
-        pending_preset = 0;
+        power_preset_delivery_reset(&preset_delivery);
         cooldown_suppressed_logged = false;
 
         if (amp_on) {
@@ -805,7 +812,7 @@ static void trigger_monitor_task(void *arg) {
                                usb_timeout_logged, &usb_shutdown, &amp_on,
                                &off_delay_active, &cooldown_active,
                                &cooldown_end_ms, &usb_wait_active,
-                               &pending_preset);
+                               &preset_delivery);
           }
         }
       } else {
@@ -841,7 +848,7 @@ static void trigger_monitor_task(void *arg) {
               eco_sleep_active = false;
               last_acted_trigger = debounced_trigger;
               if (!blind_test_is_active()) {
-                pending_preset = debounced_trigger;
+                power_preset_delivery_arm(&preset_delivery, debounced_trigger);
               }
             } else if (!ota_suppressed_logged) {
               ESP_LOGW(TAG,
@@ -858,7 +865,7 @@ static void trigger_monitor_task(void *arg) {
                      "blind test.",
                      (unsigned)debounced_trigger);
           } else {
-            pending_preset = debounced_trigger;
+            power_preset_delivery_arm(&preset_delivery, debounced_trigger);
           }
         }
       }
@@ -910,42 +917,68 @@ static void trigger_monitor_task(void *arg) {
       }
     }
 
-    /* Non-blocking USB readiness check & deferred preset application */
+    /* Non-blocking USB readiness check & confirmed trigger preset delivery */
     bool usb_connected = usb_driver_is_connected();
     bool usb_ready = usb_connected && usb_driver_has_valid_state();
+    bool amp_active = amp_on && !usb_shutdown.active;
     bool wake_preset_ready = power_wake_preset_gate_step(
-        &wake_preset_gate, amp_on && !usb_shutdown.active, usb_ready, now,
-        WAKE_PRESET_SETTLE_MS);
-    if (amp_on && !usb_shutdown.active) {
+        &wake_preset_gate, amp_active, usb_ready, now, WAKE_PRESET_SETTLE_MS);
+    if (amp_active) {
       if (usb_ready) {
         if (usb_wait_active) {
           ESP_LOGI(TAG, "Amplifier connected and initial state synchronized.");
           usb_wait_active = false;
           usb_timeout_logged = false;
         }
-        if (pending_preset != 0 && wake_preset_ready) {
-          if (blind_test_is_active()) {
-            ESP_LOGW(TAG,
-                     "Dropping queued trigger preset %u because blind test is "
-                     "active.",
-                     (unsigned)pending_preset);
-            pending_preset = 0;
-          } else {
-            control_action_t cmd = {
-                .action = ACTION_SET_PRESET,
-                .value = (int16_t)pending_preset,
-            };
-            if (usb_driver_enqueue_command(cmd) == ESP_OK) {
-              ESP_LOGI(TAG, "Selected preset %u from 12V trigger.",
-                       (unsigned)pending_preset);
-              pending_preset = 0;
-            }
-          }
-        }
       } else if (usb_wait_active && !usb_timeout_logged &&
                  now >= usb_wait_end_ms) {
         ESP_LOGE(TAG, "Amplifier not detected via USB within 10 s timeout.");
         usb_timeout_logged = true;
+      }
+    }
+
+    uint8_t active_preset = 0U;
+    bool blind_active = false;
+    if (preset_delivery.target_preset != 0U) {
+      blind_active = blind_test_is_active();
+      if (usb_ready && !blind_active) {
+        active_preset = (uint8_t)usb_driver_get_active_preset();
+      }
+    }
+    uint8_t target_preset = preset_delivery.target_preset;
+    bool was_dispatched = preset_delivery.dispatched;
+    uint8_t prev_attempts = preset_delivery.attempts;
+    power_preset_action_t preset_act = power_preset_delivery_step(
+        &preset_delivery, amp_active, usb_ready, wake_preset_ready,
+        blind_active, active_preset, now, PRESET_CONFIRM_TIMEOUT_MS,
+        PRESET_MAX_ATTEMPTS);
+    if (preset_act == POWER_PRESET_ACTION_DROP_BLIND) {
+      ESP_LOGW(TAG,
+               "Dropping queued trigger preset %u because blind test is "
+               "active.",
+               (unsigned)target_preset);
+    } else if (preset_act == POWER_PRESET_ACTION_CONFIRMED) {
+      if (was_dispatched || prev_attempts > 0U) {
+        ESP_LOGI(TAG, "Confirmed preset %u from 12V trigger.",
+                 (unsigned)target_preset);
+      } else {
+        ESP_LOGI(TAG, "Amplifier already on trigger preset %u.",
+                 (unsigned)target_preset);
+      }
+    } else if (preset_act == POWER_PRESET_ACTION_GIVE_UP) {
+      ESP_LOGW(TAG,
+               "Trigger preset %u not confirmed after %u attempts; giving up.",
+               (unsigned)target_preset, (unsigned)PRESET_MAX_ATTEMPTS);
+    } else if (preset_act == POWER_PRESET_ACTION_SEND) {
+      control_action_t cmd = {
+          .action = ACTION_SET_PRESET,
+          .value = (int16_t)target_preset,
+      };
+      if (usb_driver_enqueue_command(cmd) == ESP_OK) {
+        power_preset_delivery_mark_sent(&preset_delivery, now);
+        ESP_LOGI(TAG, "Selected preset %u from 12V trigger (attempt %u/%u).",
+                 (unsigned)target_preset, (unsigned)preset_delivery.attempts,
+                 (unsigned)PRESET_MAX_ATTEMPTS);
       }
     }
 

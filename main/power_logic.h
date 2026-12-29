@@ -537,4 +537,110 @@ static inline bool power_wake_preset_gate_step(power_wake_preset_gate_t *gate,
   return (now_ms - gate->ready_since_ms) >= (int64_t)settle_ms;
 }
 
+/**
+ * @brief Confirmed delivery state machine for 12V-trigger preset switches.
+ *
+ * Keeps a pending trigger preset armed until the DSP's confirmed IN 0x05 state
+ * reports @c active_preset == @c target_preset. If USB disconnects or resets
+ * (e.g. cold-boot ~2.6 s address-0 recovery) after enqueueing ACTION_SET_PRESET
+ * but before DSP confirmation, clears @c dispatched while preserving
+ * @c target_preset so it re-dispatches automatically once USB recovers and
+ * settles. Once confirmed, clears @c target_preset so subsequent manual Web UI
+ * or IR preset changes are never overridden.
+ */
+typedef struct {
+  uint8_t target_preset;    /**< 0 = none, 1..3 = desired trigger preset */
+  bool dispatched;          /**< True while awaiting DSP IN 0x05 confirmation */
+  int64_t dispatched_at_ms; /**< Timestamp of most recent enqueue */
+  uint8_t attempts;         /**< Enqueue attempts made for this trigger event */
+} power_preset_delivery_t;
+
+typedef enum {
+  POWER_PRESET_ACTION_NONE = 0,       /**< Wait (nothing to do this tick) */
+  POWER_PRESET_ACTION_SEND = 1,       /**< Enqueue ACTION_SET_PRESET */
+  POWER_PRESET_ACTION_CONFIRMED = 2,  /**< DSP active_preset matches target */
+  POWER_PRESET_ACTION_DROP_BLIND = 3, /**< Blind test active; dropped */
+  POWER_PRESET_ACTION_GIVE_UP = 4,    /**< Max attempts exhausted; dropped */
+} power_preset_action_t;
+
+static inline void power_preset_delivery_reset(power_preset_delivery_t *st) {
+  if (st == NULL) {
+    return;
+  }
+  st->target_preset = 0U;
+  st->dispatched = false;
+  st->dispatched_at_ms = 0;
+  st->attempts = 0U;
+}
+
+static inline void power_preset_delivery_arm(power_preset_delivery_t *st,
+                                             uint8_t preset) {
+  if (st == NULL) {
+    return;
+  }
+  if (preset < 1U || preset > 3U) {
+    power_preset_delivery_reset(st);
+    return;
+  }
+  st->target_preset = preset;
+  st->dispatched = false;
+  st->dispatched_at_ms = 0;
+  st->attempts = 0U;
+}
+
+static inline void power_preset_delivery_mark_sent(power_preset_delivery_t *st,
+                                                   int64_t now_ms) {
+  if (st == NULL || st->target_preset == 0U) {
+    return;
+  }
+  st->dispatched = true;
+  st->dispatched_at_ms = now_ms;
+  if (st->attempts < 255U) {
+    st->attempts++;
+  }
+}
+
+static inline power_preset_action_t power_preset_delivery_step(
+    power_preset_delivery_t *st, bool amp_active, bool usb_ready,
+    bool wake_preset_ready, bool blind_test_active, uint8_t active_preset,
+    int64_t now_ms, uint32_t confirm_timeout_ms, uint8_t max_attempts) {
+  if (st == NULL || st->target_preset == 0U) {
+    return POWER_PRESET_ACTION_NONE;
+  }
+  if (!amp_active) {
+    power_preset_delivery_reset(st);
+    return POWER_PRESET_ACTION_NONE;
+  }
+  if (blind_test_active) {
+    power_preset_delivery_reset(st);
+    return POWER_PRESET_ACTION_DROP_BLIND;
+  }
+  if (!usb_ready) {
+    /* USB dropped/reset before confirmation: clear in-flight flag but keep
+     * target_preset armed so it retries cleanly after USB reconnects. */
+    st->dispatched = false;
+    st->dispatched_at_ms = 0;
+    return POWER_PRESET_ACTION_NONE;
+  }
+  if (active_preset == st->target_preset &&
+      (st->dispatched || wake_preset_ready)) {
+    power_preset_delivery_reset(st);
+    return POWER_PRESET_ACTION_CONFIRMED;
+  }
+  if (!wake_preset_ready) {
+    return POWER_PRESET_ACTION_NONE;
+  }
+  if (st->dispatched) {
+    if ((now_ms - st->dispatched_at_ms) < (int64_t)confirm_timeout_ms) {
+      return POWER_PRESET_ACTION_NONE;
+    }
+    st->dispatched = false;
+  }
+  if (st->attempts >= max_attempts) {
+    power_preset_delivery_reset(st);
+    return POWER_PRESET_ACTION_GIVE_UP;
+  }
+  return POWER_PRESET_ACTION_SEND;
+}
+
 #endif  // POWER_LOGIC_H

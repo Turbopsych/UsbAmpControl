@@ -1043,6 +1043,190 @@ static void test_wake_preset_settle_gate(void) {
   TEST_ASSERT(!power_wake_preset_gate_step(&gate, true, true, 9999, 1000U));
 }
 
+static void test_preset_delivery_confirmation_and_recovery(void) {
+  /* NULL & invalid preset guards */
+  power_preset_delivery_reset(NULL);
+  power_preset_delivery_arm(NULL, 1U);
+  power_preset_delivery_mark_sent(NULL, 1000);
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(NULL, true, true, true, false, 1U, 1000, 1500U,
+                                 4U),
+      POWER_PRESET_ACTION_NONE);
+
+  power_preset_delivery_t st;
+  power_preset_delivery_reset(&st);
+  power_preset_delivery_arm(&st, 0U);
+  TEST_ASSERT_EQ_INT(st.target_preset, 0U);
+  power_preset_delivery_arm(&st, 4U);
+  TEST_ASSERT_EQ_INT(st.target_preset, 0U);
+
+  /* Cold-boot wake on P1 with Trigger 3 active -> USB resets at ~2.6 s right
+   * after attempt 1 is enqueued -> reconnects -> retries -> confirms P3. */
+  power_preset_delivery_arm(&st, 3U);
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, false, false, false, 0U, 1000,
+                                 1500U, 4U),
+      POWER_PRESET_ACTION_NONE);
+  /* USB ready at 1900 ms, still inside 1000 ms wake settle gate */
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, false, false, 1U, 2500, 1500U,
+                                 4U),
+      POWER_PRESET_ACTION_NONE);
+  /* Gate opens at 2900 ms -> Attempt 1 sent */
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, true, false, 1U, 2900, 1500U,
+                                 4U),
+      POWER_PRESET_ACTION_SEND);
+  power_preset_delivery_mark_sent(&st, 2900);
+  TEST_ASSERT(st.dispatched);
+  TEST_ASSERT_EQ_INT(st.attempts, 1U);
+  /* While awaiting confirmation before timeout -> NONE */
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, true, false, 1U, 3000, 1500U,
+                                 4U),
+      POWER_PRESET_ACTION_NONE);
+  /* Cold-boot USB address-0 reset drops USB -> dispatched clears, target stays 3 */
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, false, false, false, 0U, 3100,
+                                 1500U, 4U),
+      POWER_PRESET_ACTION_NONE);
+  TEST_ASSERT(!st.dispatched);
+  TEST_ASSERT_EQ_INT(st.target_preset, 3U);
+  TEST_ASSERT_EQ_INT(st.attempts, 1U);
+  /* Reconnects at 5000 ms (still settling) -> NONE */
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, false, false, 1U, 5500, 1500U,
+                                 4U),
+      POWER_PRESET_ACTION_NONE);
+  /* Reconnect settles at 6000 ms -> Attempt 2 sent */
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, true, false, 1U, 6000, 1500U,
+                                 4U),
+      POWER_PRESET_ACTION_SEND);
+  power_preset_delivery_mark_sent(&st, 6000);
+  TEST_ASSERT_EQ_INT(st.attempts, 2U);
+  /* DSP confirms Preset 3 at 6140 ms -> CONFIRMED & cleared (future manual
+   * switches will never be overridden) */
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, true, false, 3U, 6140, 1500U,
+                                 4U),
+      POWER_PRESET_ACTION_CONFIRMED);
+  TEST_ASSERT_EQ_INT(st.target_preset, 0U);
+  TEST_ASSERT(!st.dispatched);
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, true, false, 1U, 7000, 1500U,
+                                 4U),
+      POWER_PRESET_ACTION_NONE);
+
+  /* Already on target preset on wake -> waits for settle, then CONFIRMED with
+   * 0 sends (no redundant OUT 0x05). */
+  power_preset_delivery_arm(&st, 2U);
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, false, false, 2U, 8000, 1500U,
+                                 4U),
+      POWER_PRESET_ACTION_NONE);
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, true, false, 2U, 9000, 1500U,
+                                 4U),
+      POWER_PRESET_ACTION_CONFIRMED);
+  TEST_ASSERT_EQ_INT(st.target_preset, 0U);
+  TEST_ASSERT_EQ_INT(st.attempts, 0U);
+
+  /* Confirm-timeout retry without USB drop up to max_attempts, then GIVE_UP */
+  power_preset_delivery_arm(&st, 1U);
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, true, false, 3U, 10000, 1500U,
+                                 2U),
+      POWER_PRESET_ACTION_SEND);
+  power_preset_delivery_mark_sent(&st, 10000);
+  /* Boundary: elapsed == 1499 ms still waits; negative elapsed still waits */
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, true, false, 3U, 9999, 1500U,
+                                 2U),
+      POWER_PRESET_ACTION_NONE);
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, true, false, 3U, 11499, 1500U,
+                                 2U),
+      POWER_PRESET_ACTION_NONE);
+  /* Exact boundary: elapsed == 1500 ms triggers retry 2 */
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, true, false, 3U, 11500, 1500U,
+                                 2U),
+      POWER_PRESET_ACTION_SEND);
+  power_preset_delivery_mark_sent(&st, 11500);
+  TEST_ASSERT_EQ_INT(st.attempts, 2U);
+  /* After attempt 2 times out, max_attempts (2) is exhausted -> GIVE_UP */
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, true, false, 3U, 13000, 1500U,
+                                 2U),
+      POWER_PRESET_ACTION_GIVE_UP);
+  TEST_ASSERT_EQ_INT(st.target_preset, 0U);
+
+  /* Blind test active drops pending preset even while awaiting confirmation */
+  power_preset_delivery_arm(&st, 3U);
+  power_preset_delivery_mark_sent(&st, 14000);
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, true, true, 1U, 14100, 1500U,
+                                 4U),
+      POWER_PRESET_ACTION_DROP_BLIND);
+  TEST_ASSERT_EQ_INT(st.target_preset, 0U);
+
+  /* Amp off / shutdown resets delivery state cleanly */
+  power_preset_delivery_arm(&st, 3U);
+  power_preset_delivery_mark_sent(&st, 15000);
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, false, true, true, false, 1U, 15100,
+                                 1500U, 4U),
+      POWER_PRESET_ACTION_NONE);
+  TEST_ASSERT_EQ_INT(st.target_preset, 0U);
+  TEST_ASSERT(!st.dispatched);
+
+  /* Mid-flight re-arming with a new trigger resets dispatched & attempts */
+  power_preset_delivery_arm(&st, 3U);
+  power_preset_delivery_mark_sent(&st, 16000);
+  TEST_ASSERT_EQ_INT(st.attempts, 1U);
+  power_preset_delivery_arm(&st, 2U);
+  TEST_ASSERT_EQ_INT(st.target_preset, 2U);
+  TEST_ASSERT(!st.dispatched);
+  TEST_ASSERT_EQ_INT(st.attempts, 0U);
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, true, false, 1U, 16100, 1500U,
+                                 4U),
+      POWER_PRESET_ACTION_SEND);
+
+  /* USB drop after exhausting max_attempts gives up on reconnect if unconfirmed */
+  power_preset_delivery_arm(&st, 3U);
+  power_preset_delivery_mark_sent(&st, 17000);
+  power_preset_delivery_mark_sent(&st, 18500);
+  TEST_ASSERT_EQ_INT(st.attempts, 2U);
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, false, false, false, 0U, 18600,
+                                 1500U, 2U),
+      POWER_PRESET_ACTION_NONE);
+  TEST_ASSERT(!st.dispatched);
+  TEST_ASSERT_EQ_INT(st.attempts, 2U);
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, true, false, 1U, 21000, 1500U,
+                                 2U),
+      POWER_PRESET_ACTION_GIVE_UP);
+  TEST_ASSERT_EQ_INT(st.target_preset, 0U);
+
+  /* USB drop after an attempt that actually took effect still confirms post-reconnect */
+  power_preset_delivery_arm(&st, 3U);
+  power_preset_delivery_mark_sent(&st, 22000);
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, false, false, false, 0U, 22100,
+                                 1500U, 2U),
+      POWER_PRESET_ACTION_NONE);
+  TEST_ASSERT(!st.dispatched);
+  TEST_ASSERT_EQ_INT(st.attempts, 1U);
+  TEST_ASSERT_EQ_INT(
+      power_preset_delivery_step(&st, true, true, true, false, 3U, 24000, 1500U,
+                                 2U),
+      POWER_PRESET_ACTION_CONFIRMED);
+  TEST_ASSERT_EQ_INT(st.target_preset, 0U);
+}
+
 int main(void) {
   RUN_TEST(test_trigger_priority_truth_table);
   RUN_TEST(test_debounce_glitch_rejection_and_1_to_3_fallback);
@@ -1062,5 +1246,6 @@ int main(void) {
   RUN_TEST(test_usb_standby_shutdown_sequence);
   RUN_TEST(test_usb_standby_wait_ready_sequence);
   RUN_TEST(test_wake_preset_settle_gate);
+  RUN_TEST(test_preset_delivery_confirmation_and_recovery);
   TEST_MAIN_END("test_power_logic");
 }
